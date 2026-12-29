@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { CORE_TOOLS, defineTool, type ToolDefinition, ToolRegistry } from '../src/index.ts';
+import {
+  BUILT_IN_PACKS,
+  builtInRegistry,
+  defineTool,
+  type Pack,
+  type ToolDefinition,
+  ToolRegistry,
+} from '../src/index.ts';
 
 const tool = (over: Partial<ToolDefinition> = {}): ToolDefinition =>
   defineTool({
@@ -18,10 +25,38 @@ const tool = (over: Partial<ToolDefinition> = {}): ToolDefinition =>
   } as ToolDefinition);
 
 describe('registry', () => {
-  it('accepts every built-in tool', () => {
-    const r = new ToolRegistry();
-    for (const t of CORE_TOOLS) r.register(t);
-    expect(r.list().map((t) => t.name)).toEqual(['whoami']);
+  it('accepts every built-in pack', () => {
+    const r = builtInRegistry();
+    expect(r.packs().map((p) => p.id)).toEqual(BUILT_IN_PACKS.map((p) => p.id));
+    expect(r.list().length).toBeGreaterThan(0);
+  });
+
+  it.each<[string, Partial<Pack>, RegExp]>([
+    ['the id of a built-in pack', { id: 'core' }, /registered twice/],
+    ['a bad id', { id: 'My Pack' }, /kebab-case/],
+    ['no title', { title: ' ' }, /title/],
+    ['no tools', { tools: [] }, /no tools/],
+    ['a tool of another pack', { tools: [tool({ pack: 'other' })] }, /another pack/],
+    ['the name of a built-in tool', { tools: [tool({ name: 'whoami' })] }, /registered twice/],
+  ])('refuses a pack with %s', (_what, over, message) => {
+    const pack: Pack = { id: 'things', title: 'Things', byDefault: true, tools: [tool()], ...over };
+    expect(() => builtInRegistry().registerPack(pack)).toThrow(message);
+  });
+
+  it('knows which packs are on', () => {
+    const pack = (id: string, byDefault: boolean): Pack => ({
+      id,
+      title: id,
+      byDefault,
+      tools: [tool({ name: `get_${id}`, pack: id })],
+    });
+    const r = new ToolRegistry().registerPack(pack('a', true)).registerPack(pack('b', false));
+    expect([r.packOn('a', undefined), r.packOn('b', undefined), r.packOn('x', undefined)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect([r.packOn('a', ['b']), r.packOn('b', ['b']), r.packOn('core', [])]).toEqual([false, true, true]);
   });
 
   it.each([

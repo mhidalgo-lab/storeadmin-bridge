@@ -78,7 +78,10 @@ const restSchema = z.strictObject({
   rest: z
     .string()
     .max(200)
-    .regex(/^GET \/V[1-9](?:\/(?:[A-Za-z0-9_-]+|\{[A-Za-z]\w*\}))+$/, 'must be "GET /V1/..."'),
+    .regex(
+      /^GET \/V[1-9]\/[A-Za-z0-9_-]+(?:\/(?:[A-Za-z0-9_-]+|\{[A-Za-z]\w*\}))*$/,
+      'must be "GET /V1/name/...", and the name cannot be a parameter',
+    ),
   search: z
     .record(FIELD, z.array(z.enum(CONDITIONS)).min(1))
     .optional()
@@ -207,7 +210,7 @@ export interface ToolArgument {
 }
 
 /** Paths that hand out or manage access are never an operation, whatever their method. */
-const DENIED_PATH_RE =
+export const DENIED_PATH_RE: RegExp =
   /^\/V\d\/(?:integration|tfa|adminuisdk|applepay|payments-sdk|payments-config)(?:\/|$)/i;
 const PERSONAL_RE =
   /(?:^|[_.])(?:email|name|firstname|lastname|nickname|phone|telephone|street|address|city|postcode|comment|text|message|ip|dob|taxvat)$/i;

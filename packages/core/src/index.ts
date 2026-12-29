@@ -4,6 +4,7 @@ export * from './commerce/admin-login.ts';
 export { at, pickFields, type Row } from './commerce/answer.ts';
 export * from './commerce/connection.ts';
 export { encodeQuery, oauthHeader, percentEncode, type Query } from './commerce/oauth.ts';
+export * from './commerce/profile.ts';
 export type { Condition, Filter, OperationInput } from './commerce/request.ts';
 export { type OperationResult, type RunOptions, runOperation } from './commerce/run.ts';
 export { restUrl } from './commerce/send.ts';
@@ -26,10 +27,15 @@ export * from './registry.ts';
 export { Secret } from './secret.ts';
 export {
   type BuildServerOptions,
+  buildChangingServer,
   buildMcpServer,
+  type ChangingServer,
   SERVER_INSTRUCTIONS,
   type ToolCallEvent,
 } from './server.ts';
+export { defineStoreTool, type StoreCall, type StoreToolSpec } from './store-tool.ts';
 export * from './tool.ts';
-export { CORE_TOOLS } from './tools/index.ts';
+export { ACCESS, type Access } from './tools/access.ts';
+export { BUILT_IN_PACKS, builtInRegistry } from './tools/index.ts';
+export * from './toolset.ts';
 export { USER_AGENT, VERSION } from './version.ts';

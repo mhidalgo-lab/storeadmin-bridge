@@ -1,0 +1,158 @@
+{
+  "cases": [
+    {
+      "q": "Is the connection to the store working?",
+      "tool": "whoami"
+    },
+    {
+      "q": "Which Magento version does this store run?",
+      "tool": "whoami"
+    },
+    {
+      "q": "The store was upgraded, look again at what it can do",
+      "tool": "whoami"
+    },
+    {
+      "q": "Which connections are configured?",
+      "tool": "whoami"
+    },
+    {
+      "q": "Which store views and languages do we have?",
+      "tool": "list_stores"
+    },
+    {
+      "q": "What is the code of the French store view?",
+      "tool": "list_stores"
+    },
+    {
+      "q": "Which currency and timezone does each website use?",
+      "tool": "list_stores"
+    },
+    {
+      "q": "Find products with mug in the name",
+      "tool": "search_products"
+    },
+    {
+      "q": "Which products are disabled?",
+      "tool": "search_products"
+    },
+    {
+      "q": "Products of category 42 that cost more than 100",
+      "tool": "search_products"
+    },
+    {
+      "q": "Which products changed since yesterday?",
+      "tool": "search_products"
+    },
+    {
+      "q": "Show me every attribute value of SKU MUG-1",
+      "tool": "get_product"
+    },
+    {
+      "q": "Which websites and categories is SKU MUG-1 assigned to?",
+      "tool": "get_product"
+    },
+    {
+      "q": "What are the variants of this configurable product?",
+      "tool": "get_product"
+    },
+    {
+      "q": "Which subcategories does category 12 have?",
+      "tool": "list_categories"
+    },
+    {
+      "q": "Is the category Kitchen active and in the menu?",
+      "tool": "list_categories"
+    },
+    {
+      "q": "Show the category tree from the root",
+      "tool": "list_categories"
+    },
+    {
+      "q": "What options does the color attribute have?",
+      "tool": "get_attribute"
+    },
+    {
+      "q": "Is the size attribute used as a filter in search?",
+      "tool": "get_attribute"
+    },
+    {
+      "q": "What is the label of option id 7 of material?",
+      "tool": "get_attribute"
+    },
+    {
+      "q": "Orders with status processing created this week",
+      "tool": "search_orders"
+    },
+    {
+      "q": "Show the newest orders of the German store view",
+      "tool": "search_orders"
+    },
+    {
+      "q": "Which orders are above 500 euro?",
+      "tool": "search_orders"
+    },
+    {
+      "q": "What is in order 000000012?",
+      "tool": "get_order"
+    },
+    {
+      "q": "Which payment method and coupon did order 000000012 use?",
+      "tool": "get_order"
+    },
+    {
+      "q": "How many lines of order 000000012 were refunded?",
+      "tool": "get_order",
+      "also": ["list_order_documents"]
+    },
+    {
+      "q": "What is the tracking number of order 000000012?",
+      "tool": "list_order_documents",
+      "also": ["diagnose_order"]
+    },
+    {
+      "q": "List the invoices and credit memos of order 000000012",
+      "tool": "list_order_documents"
+    },
+    {
+      "q": "When was this order shipped?",
+      "tool": "list_order_documents"
+    },
+    {
+      "q": "How many units of MUG-1 can still be sold?",
+      "tool": "get_stock"
+    },
+    {
+      "q": "Quantity of MUG-1 in each warehouse source",
+      "tool": "get_stock"
+    },
+    {
+      "q": "Does this SKU allow backorders?",
+      "tool": "get_stock"
+    },
+    {
+      "q": "Why can shoppers not see product MUG-1?",
+      "tool": "diagnose_product"
+    },
+    {
+      "q": "Why does MUG-1 not appear on the storefront?",
+      "tool": "diagnose_product"
+    },
+    {
+      "q": "A shopper cannot buy this product, what is wrong?",
+      "tool": "diagnose_product"
+    },
+    {
+      "q": "Why is order 000000012 stuck?",
+      "tool": "diagnose_order"
+    },
+    {
+      "q": "What is this order waiting for?",
+      "tool": "diagnose_order"
+    },
+    {
+      "q": "Is order 000000012 on hold or in payment review?",
+      "tool": "diagnose_order"
+    }
+  ]
+}

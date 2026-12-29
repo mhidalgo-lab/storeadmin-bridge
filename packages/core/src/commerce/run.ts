@@ -123,7 +123,17 @@ const unexpected = () =>
     hint: 'Another module or a page in front of the store may have changed the answer.',
   });
 
-function restFailure(op: Operation, got: Received): SabError {
+/** Told apart by the platform's own words, the same in Mage-OS 4.2 and Adobe Commerce 2.4.9 (RESEARCH.md). */
+const BAD_TOKEN_RE = /^The token length is invalid/;
+const NO_VIEW_REST_RE = /^Specified request cannot be processed/;
+export const NO_VIEW_GRAPHQL_RE: RegExp = /^Requested store is not found/;
+
+const noSuchView = () =>
+  new SabError(ErrorCode.InputInvalid, 'The store has no store view with this code, or it is not active.', {
+    hint: 'list_stores shows the codes. When the question named none, the one in the configuration is wrong.',
+  });
+
+function restFailure(op: Operation, got: Received, inView: boolean): SabError {
   const { status, body } = got;
   if (status === 404 && got.json) {
     if (NO_ROUTE_RE.test(String(at(body, 'message') ?? '')))
@@ -143,6 +153,12 @@ function restFailure(op: Operation, got: Received): SabError {
       hint: 'Check the id or number, and the store view.',
     });
   }
+  const said = String(at(body, 'message') ?? '');
+  if (status === 400 && inView && NO_VIEW_REST_RE.test(said)) return noSuchView();
+  if (status === 400 && BAD_TOKEN_RE.test(said))
+    return new SabError(ErrorCode.UpstreamAuth, 'The access token of this integration is not complete.', {
+      hint: 'Copy the four values of the integration again: this one has the wrong length.',
+    });
   if (status === 400)
     return new SabError(ErrorCode.UpstreamRejected, 'The store refused the request.', {
       hint: 'Check the values of the arguments.',
@@ -178,7 +194,8 @@ export async function runOperation(
   if ('rest' in op) {
     const request = restRequest(op, input, paging);
     const got = await withRetries(ctx, session, op, () => session.get({ ...request, ...view }, ctx), options);
-    if (got.status !== 200) throw restFailure(op, got);
+    if (got.status !== 200)
+      throw restFailure(op, got, (input.storeView ?? session.connection.storeView) !== undefined);
     if (!got.json) throw unexpected();
     body = got.body;
   } else {
@@ -189,6 +206,7 @@ export async function runOperation(
     const got = await withRetries(ctx, session, op, () => session.graphql(request, ctx), options);
     const errors = at(got.body, 'errors');
     if (got.status !== 200) throw graphqlClosed(got);
+    if (NO_VIEW_GRAPHQL_RE.test(String(at(errors, '0.message') ?? ''))) throw noSuchView();
     if (Array.isArray(errors) && errors.length > 0)
       throw new SabError(ErrorCode.UpstreamRejected, 'The store refused the GraphQL query.', {
         hint: 'Check the values of the arguments. The module this needs may be missing or have another version.',
@@ -224,8 +242,9 @@ function readAnswer(
 
   const where = answer?.rows ?? ('rest' in op && op.search !== undefined ? 'items' : undefined);
   if (where === undefined && !Array.isArray(body)) {
-    if (body === null || typeof body !== 'object') throw unexpected();
-    return { kind: 'record', record: pickFields(body, fields) };
+    if (body === null || body === undefined) throw unexpected();
+    // Some endpoints answer with a bare number, text or true: that is the field `value`.
+    return { kind: 'record', record: pickFields(typeof body === 'object' ? body : { value: body }, fields) };
   }
   if (where !== undefined && (body === null || typeof body !== 'object')) throw unexpected();
   const found = rowsOf(where === undefined ? body : at(body, where), answer?.keyed === true);

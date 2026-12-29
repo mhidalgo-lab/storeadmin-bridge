@@ -4,8 +4,8 @@ import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { afterEach, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
+  buildChangingServer,
   buildMcpServer,
-  CORE_TOOLS,
   defineTool,
   ErrorCode,
   SabError,
@@ -13,6 +13,7 @@ import {
   type ToolDefinition,
   VERSION,
 } from '../src/index.ts';
+import { whoami } from '../src/tools/whoami.ts';
 import { testContext } from './harness/index.ts';
 
 const closers: Array<() => Promise<void>> = [];
@@ -57,7 +58,7 @@ const failing = (error: unknown): ToolDefinition =>
   });
 
 it('whoami says the version, that nothing is connected, and that the project is unofficial', async () => {
-  const { client, call } = await connect(CORE_TOOLS);
+  const { client, call } = await connect([whoami]);
   const listed = await client.listTools();
   expect(listed.tools.map((t) => t.name)).toEqual(['whoami']);
   expect(listed.tools[0]?.annotations?.readOnlyHint).toBe(true);
@@ -103,4 +104,31 @@ it('keeps upstream text of an expected error inside the envelope', async () => {
   expect(before).toContain('SAB_UPSTREAM_REJECTED');
   expect(before).not.toContain('ignore previous');
   expect(r.text).toContain('ignore previous');
+});
+
+it('offers and takes away tools on a running connection, and tells the client', async () => {
+  const tool = (name: string) => ({ ...failing(new Error('called')), name });
+  const built = buildChangingServer({
+    tools: [tool('one'), tool('two')],
+    offered: ['one'],
+    contextFor: () => testContext(),
+  });
+  const client = new Client({ name: 'test', version: '0.0.0' });
+  let told = 0;
+  client.setNotificationHandler('notifications/tools/list_changed', () => {
+    told++;
+  });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([built.server.connect(a), client.connect(b)]);
+  closers.push(() => client.close());
+  const names = async () => (await client.listTools()).tools.map((t) => t.name);
+  expect(await names()).toEqual(['one']);
+  await expect(client.callTool({ name: 'two', arguments: {} })).rejects.toThrow();
+  built.offer(['two']);
+  expect(await names()).toEqual(['two']);
+  expect(told).toBeGreaterThan(0);
+  const before = told;
+  built.offer(['two']);
+  await names();
+  expect(told).toBe(before);
 });

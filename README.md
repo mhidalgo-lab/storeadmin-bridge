@@ -3,11 +3,13 @@
 Unofficial MCP server for Adobe Commerce and Magento Open Source, over their REST and GraphQL APIs. Not affiliated
 with Adobe.
 
-**Status: phase 0.** Nothing is released yet. Decisions made so far: [phase 0](docs/pending-decisions/phase-0.md).
+**Status: phase 1.** Nothing is released yet.
 
+- [Getting started](docs/guide/getting-started.md): the integration, its permissions, and your MCP client
 - [Roadmap](docs/ROADMAP.md): phases and tasks
 - [Research](docs/RESEARCH.md): similar projects and API facts
 - [ADR-0003](docs/adr/0003-extensions.md): extensions, and turning them on per project
 - [Contributing](CONTRIBUTING.md), [security policy](SECURITY.md), [rules for changes](AGENTS.md)
 
-The code so far is the server shell with one tool, `whoami`. It can be connected to a store, but has no tools that read it yet.
+Twelve read-only tools: stores, products, categories, attributes, orders and their documents, stock, and two that explain
+why a product cannot be bought or an order does not move. See [configuration](docs/reference/configuration.md).

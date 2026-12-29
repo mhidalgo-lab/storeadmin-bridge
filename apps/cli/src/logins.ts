@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Where `storeadmin-bridge login` keeps the token of an admin user: a file only this user can read. It holds no
 // password and no code, and its tokens end by themselves (one hour by default in the store).
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { type Connection, type SavedLogins, Secret, tokenExpiry } from '@storeadmin-bridge/core';
 import type { Env } from './config.ts';
+import { writePrivate } from './private-file.ts';
+
+const FILE = 'logins.json';
 
 export function stateDir(env: Env, platform: NodeJS.Platform = process.platform): string {
   if (env['SAB_STATE_DIR']) return env['SAB_STATE_DIR'];
@@ -23,7 +26,7 @@ export class LoginFile implements SavedLogins {
 
   constructor(dir: string) {
     this.#dir = dir;
-    this.#file = join(dir, 'logins.json');
+    this.#file = join(dir, FILE);
   }
 
   #load(): Record<string, string> {
@@ -48,16 +51,6 @@ export class LoginFile implements SavedLogins {
       ([, t]) => (tokenExpiry(t) ?? Number.POSITIVE_INFINITY) * 1000 > now,
     );
     const all = { ...Object.fromEntries(live), [keyOf(connection)]: token.reveal() };
-    mkdirSync(this.#dir, { recursive: true, mode: 0o700 });
-    chmodSync(this.#dir, 0o700);
-    // Written aside and renamed, so a server reading it never sees half a file.
-    const temporary = `${this.#file}.${process.pid}.tmp`;
-    try {
-      writeFileSync(temporary, JSON.stringify(all), { mode: 0o600, flag: 'wx' });
-      renameSync(temporary, this.#file);
-    } catch (error) {
-      rmSync(temporary, { force: true });
-      throw error;
-    }
+    writePrivate(this.#dir, FILE, JSON.stringify(all));
   }
 }

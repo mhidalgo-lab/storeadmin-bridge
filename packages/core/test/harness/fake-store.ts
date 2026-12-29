@@ -58,7 +58,7 @@ function cut(value: unknown, fields: string): unknown {
   return one(value);
 }
 
-function search(rows: readonly Row[], q: URLSearchParams): FakeReply {
+export function search(rows: readonly Row[], q: URLSearchParams): FakeReply {
   let found = [...rows];
   for (let g = 0; q.has(`searchCriteria[filterGroups][${g}][filters][0][field]`); g++) {
     const at = (k: string) => q.get(`searchCriteria[filterGroups][${g}][filters][0][${k}]`) ?? '';
@@ -133,7 +133,9 @@ export function fakeStore(
       builtIn(r) ?? [404, { message: 'Request does not match any route.' }];
     const fields = r.query.get('fields');
     const shown = status === 200 && fields !== null ? cut(body, fields) : body;
-    const text = typeof shown === 'string' && shown.startsWith('<') ? shown : JSON.stringify(shown);
+    // The version page is text, and so is a web page in place of an answer.
+    const raw = typeof shown === 'string' && (shown.startsWith('<') || r.path === '/magento_version');
+    const text = raw ? shown : JSON.stringify(shown);
     return new Response(text, { status, headers: more ?? {} });
   };
   const session = new StoreSession({

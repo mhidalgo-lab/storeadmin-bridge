@@ -2,6 +2,7 @@
 import type { ToolAnnotations } from '@modelcontextprotocol/server';
 import type { z } from 'zod';
 import type { ToolContext } from './context.ts';
+import type { Operation } from './extensions/manifest.ts';
 
 /** Read tools only (ADR-0011). Writes come in phase 9, through an approval pipeline. */
 export type ToolKind = 'read';
@@ -41,6 +42,8 @@ export interface ToolDefinition<I extends InputSchema = InputSchema, O = unknown
   readonly storeScope: StoreScope;
   /** Worst-case upstream requests per call, retries excluded (each retry spends the call budget too). */
   readonly cost: number;
+  /** What the store must offer for this tool to be listed (ADR-0013). Absent: it needs no store. */
+  readonly needs?: readonly Operation[];
   readonly inputSchema: I;
   readonly handler: (input: z.infer<I>, ctx: ToolContext) => Promise<ToolOutput<O>>;
 }

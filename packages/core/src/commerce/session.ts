@@ -74,7 +74,7 @@ export class StoreSession {
    * Sends one GET. Any answer except a refused credential, a redirect or a blocked request is the caller's to read,
    * errors of the store included.
    */
-  async get(request: StoreRequest, ctx: CallContext): Promise<Response> {
+  async get(request: StoreRequest | 'schema', ctx: CallContext): Promise<Response> {
     let used: Secret | undefined;
     const first = await this.#attempt(request, ctx, (token) => {
       used = token;
@@ -124,14 +124,32 @@ export class StoreSession {
     );
   }
 
+  /** The page that names the product and its version. It needs no credential, so none is sent. */
+  async version(ctx: CallContext): Promise<Response> {
+    this.#checkPlatform();
+    ctx.budget.spend(1);
+    return send(
+      `${this.connection.url}/magento_version`,
+      { method: 'GET', headers: { accept: 'text/plain, */*' } },
+      { fetch: this.#o.fetch, timeoutMs: ctx.limits.requestTimeoutMs, signal: ctx.signal },
+    );
+  }
+
   async #attempt(
-    request: StoreRequest,
+    request: StoreRequest | 'schema',
     ctx: CallContext,
     onToken?: (token: Secret | undefined) => void,
   ): Promise<Response> {
-    if (request.storeView !== undefined && !STORE_VIEW_RE.test(request.storeView)) throw badStoreView();
-    const url = restUrl(this.connection, request.path, request.storeView);
-    const query = request.query ?? [];
+    let url: string;
+    let query: Query;
+    if (request === 'schema') {
+      url = `${this.connection.url}/rest/all/schema`;
+      query = [['services', 'all']];
+    } else {
+      if (request.storeView !== undefined && !STORE_VIEW_RE.test(request.storeView)) throw badStoreView();
+      url = restUrl(this.connection, request.path, request.storeView);
+      query = request.query ?? [];
+    }
     const authorization = await this.#authorization(url, query, ctx);
     onToken?.(this.#token);
     ctx.budget.spend(1);

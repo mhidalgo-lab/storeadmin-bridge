@@ -20,6 +20,7 @@ Other PHP modules (Freento, miniOrange, Rise Commerce, Yu-dev) also run inside t
 [Scandiweb](https://scandiweb.com/blog/adobe-commerce-ai-features/)), still "Coming Soon", with editions, price and
 tools unpublished. They describe it as data for building shopping agents. Adobe's announcement page could not be read.
 This is the largest risk to the project: check its status at the end of every phase.
+Looked at again on 2026-12-29: web search still finds no release, only the "coming soon" label. The plan does not change.
 
 **Conclusion: build, for the combination nobody was found to offer.** One external server for many stores, with
 per-person access, and store-specific tools switched per project without deploying anything into the store. A team
@@ -215,3 +216,18 @@ Local Adobe Commerce 2.4.9 with B2B 1.5.3, `spikes/store-profile`, 2026-12-29.
 - Both have returns, with different paths and fields: `/V1/returns` on Commerce, `/V1/rma` from the Mage-OS module.
   Only the paths tell which one a store has.
 - The edition says `B2B` when that extension is installed.
+
+## Permissions and wrong settings (2026-12-29)
+
+- Twelve permissions are enough for every built-in tool, and `GET /V1/modules` works with any of them: checked with an
+  integration that had exactly those, and one that had two. The names in the admin come from the modules' `acl.xml`.
+- A list of modules answers for any permission, but the schema only lists what the credential may read: 94 endpoints with
+  the twelve, 43 with two, 216 with all.
+- An access token of the wrong length is a 400, not a 401: "The token length is invalid". A store view that does not
+  exist is a 400 "Specified request cannot be processed" over REST and "Requested store is not found" over GraphQL. Mage-OS
+  4.2 and Adobe Commerce 2.4.9 say the same.
+- A SKU with a slash works in the address when it is encoded, on both. The server searches for it instead, so that a value
+  can never change the path.
+- What is left to ship after a refund depends on the version. Mage-OS 4.2 and Adobe Commerce 2.4.9 count ordered - shipped -
+  refunded - canceled; a copy of `module-sales` 103.0.7-p8 takes off only the larger of shipped and refunded. Where the
+  two differ, `diagnose_order` says that it is not known.

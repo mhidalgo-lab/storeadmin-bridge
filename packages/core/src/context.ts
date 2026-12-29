@@ -4,6 +4,7 @@
 import type { Stores } from './commerce/stores.ts';
 import { ErrorCode, SabError } from './errors.ts';
 import type { Logger } from './logger.ts';
+import type { Toolset } from './toolset.ts';
 
 export interface Clock {
   now(): number;
@@ -101,6 +102,8 @@ export interface ToolContext {
   readonly limits: Limits;
   /** The stores this caller may use. */
   readonly stores: Stores;
+  /** Which tools may be used where. Absent: all of them (tests). */
+  readonly toolset?: Toolset;
   /** Names of the tools this caller holds. */
   readonly grantedTools: readonly string[];
   /** Aborted when the host's time limit for this call is over: upstream requests, retries and waits stop. */

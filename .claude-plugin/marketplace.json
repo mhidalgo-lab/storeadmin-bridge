@@ -1,0 +1,16 @@
+{
+  "name": "storeadmin-bridge",
+  "owner": {
+    "name": "Matias Hidalgo",
+    "url": "https://github.com/mhidalgo-lab"
+  },
+  "description": "storeadmin-bridge, an unofficial MCP server for Adobe Commerce and Magento Open Source, as a Claude Code plugin.",
+  "plugins": [
+    {
+      "name": "storeadmin-bridge",
+      "source": "./plugins/storeadmin-bridge",
+      "description": "Look up products, orders and stock of a Magento store, read-only.",
+      "category": "development"
+    }
+  ]
+}

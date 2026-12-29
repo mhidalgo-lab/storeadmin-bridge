@@ -49,7 +49,8 @@ stock:
 
 The first two take `argument`, to give it another name, and `description`.
 
-An answer that is a plain list is read as rows without saying so.
+An answer that is a plain list is read as rows without saying so. One that is a bare number, text or `true` is a record
+with the field `value`.
 
 `answer` has `format` (`json`, or `json-string` for JSON inside a string), `rows` (where the list is), `keyed` (the rows
 are an object keyed by name), `total` and `error` (a field present only when a 200 answer is really a failure).

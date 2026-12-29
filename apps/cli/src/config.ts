@@ -6,6 +6,7 @@
 // credential is used. Messages name settings, never their values.
 import { readFileSync } from 'node:fs';
 import {
+  BUILT_IN_PACKS,
   CONNECTION_NAME_RE,
   type Connection,
   type Credential,
@@ -100,6 +101,8 @@ interface Draft {
   readonly storeView: string | undefined;
   readonly packs: readonly string[] | undefined;
   readonly customerData: boolean;
+  /** A client that asks for the values may start before they are filled in: `whoami` then says so. */
+  readonly mayWait?: true;
 }
 
 function connectionFrom(d: Draft): Connection {
@@ -115,8 +118,14 @@ function connectionFrom(d: Draft): Connection {
     throw new ConfigError(`${d.at('store_view')} must be the code of a store view, such as "default".`);
   if (d.packs?.some((p) => !PACK_NAME_RE.test(p)))
     throw new ConfigError(`${d.at('packs')} must be a list of pack names, such as "catalog".`);
+  const packs = BUILT_IN_PACKS.map((p) => p.id);
+  const unknown = d.packs?.filter((p) => !packs.includes(p)) ?? [];
+  if (unknown.length > 0)
+    throw new ConfigError(
+      `${d.at('packs')} has an unknown pack: ${unknown.join(', ')}. Packs: ${packs.join(', ')}.`,
+    );
   const credential = credentialFrom(d);
-  if (credential === undefined && platform !== 'saas')
+  if (credential === undefined && platform !== 'saas' && d.mayWait !== true)
     throw new ConfigError(
       `The connection "${d.name}" has no credential: set the four values of an integration, or an admin user name.`,
     );
@@ -172,6 +181,7 @@ function fromEnv(env: Env): Connection[] {
   return [
     connectionFrom({
       name: 'default',
+      mayWait: true,
       at: (part) => ENV_NAME[part] ?? `SAB_${part.toUpperCase()}`,
       url: env['SAB_URL'],
       platform: env['SAB_PLATFORM'],

@@ -62,6 +62,11 @@ describe('environment', () => {
     expect(c.connections[0]?.customerData).toBe(false);
   });
 
+  it('starts without a credential, so that whoami can say what is missing', () => {
+    const empty = Object.fromEntries(Object.keys(OAUTH).map((k) => [k, '']));
+    expect(loadConfig({ ...URL_, ...empty }).connections[0]?.credential).toBeUndefined();
+  });
+
   it('knows SaaS, which needs no credential yet', () => {
     expect(loadConfig({ ...URL_, SAB_PLATFORM: 'saas' }).connections[0]?.platform).toBe('saas');
   });
@@ -73,7 +78,6 @@ describe('environment', () => {
     ['a missing value', { ...URL_, ...OAUTH, SAB_ACCESS_TOKEN: '' }, /Missing: SAB_ACCESS_TOKEN\./],
     ['two credentials', { ...URL_, ...OAUTH, SAB_ADMIN_USERNAME: 'jane' }, /more than one kind/],
     ['a password alone', { ...URL_, SAB_ADMIN_PASSWORD: 'pw' }, /SAB_ADMIN_USERNAME is missing/],
-    ['no credential', URL_, /no credential/],
     ['a bad switch', { ...URL_, ...OAUTH, SAB_CUSTOMER_DATA: 'yes' }, /SAB_CUSTOMER_DATA must be one of/],
     ['a bad limit', { SAB_CALL_BUDGET: '101' }, /SAB_CALL_BUDGET must be a number/],
   ])('refuses %s', (_what, env, message) => {

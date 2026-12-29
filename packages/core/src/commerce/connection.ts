@@ -58,17 +58,19 @@ export function normaliseStoreUrl(input: string): { readonly url: string } | { r
 }
 
 /** What a person needs to recognise a connection. Holds no secret. */
+export function signInOf(c: Connection): string {
+  if (c.credential === undefined) return 'none';
+  return { oauth: 'integration (OAuth)', bearer: 'integration (bearer token)', admin: 'admin user' }[
+    c.credential.kind
+  ];
+}
+
 export function describeConnection(c: Connection): Record<string, unknown> {
   return {
     name: c.name,
     url: c.url,
     platform: c.platform,
-    signIn:
-      c.credential === undefined
-        ? 'none'
-        : { oauth: 'integration (OAuth)', bearer: 'integration (bearer token)', admin: 'admin user' }[
-            c.credential.kind
-          ],
+    signIn: signInOf(c),
     storeView: c.storeView ?? '(store default)',
     customerData: c.customerData,
   };
