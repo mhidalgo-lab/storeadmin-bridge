@@ -2,6 +2,7 @@
 // The extension manifest, version 1 (ADR-0003, ADR-0014). `parseManifest` takes the parsed YAML or JSON of a manifest
 // and refuses anything it does not fully understand. A manifest is data: nothing in it is ever executed.
 import { z } from 'zod';
+import { neutralise } from '../output/envelope.ts';
 import { markHidden } from '../output/hidden.ts';
 import { SECRET_FIELD_RE } from '../registry.ts';
 
@@ -484,7 +485,7 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
     if (markHidden(text) !== text || CONTROL_RE.test(text))
       errors.push(`${where}: contains characters a person cannot see`);
     if (text.includes('\n') && !where.endsWith('.description')) errors.push(`${where}: must be one line`);
-    if (/untrusted[\s_-]*data/i.test(text)) errors.push(`${where}: may not mention the data envelope`);
+    if (neutralise(text) !== text) errors.push(`${where}: may not mention the data envelope`);
   }
   if (!/unofficial/i.test(m.title)) warnings.push('title: say that the extension is unofficial (ADR-0002)');
   return { errors, warnings };
