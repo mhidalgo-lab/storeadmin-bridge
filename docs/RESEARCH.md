@@ -78,8 +78,6 @@ Documented, from Adobe's developer documentation:
 
 *To-verify* in P0-04 and P0-05:
 
-- Whether the schema can also be read in production mode. (An OAuth 1.0a integration gets the full one in developer mode,
-  see below.)
 - Schema size and response time on a store with many modules.
 - How the schema can be read on SaaS.
 - GraphQL as an integration: assumed storefront-only, with admin data coming from REST.
@@ -100,3 +98,46 @@ Documented, from Adobe's developer documentation:
   extension must leave out while the server is read-only.
 - Magefan's lists take type, term, store, page and limit as path segments, not `searchCriteria`. The manifest format has
   to allow that (P0-06).
+- **Version**: `GET /magento_version` answers `Mage-OS/4.2 (Community)` without a login, with no patch level. Turning a
+  module off left it unchanged, while the module list went from 349 to 348 and the schema from 390 to 381 paths.
+- **Limited credential** (one permission): the schema shrinks from 390 to 68 paths; the module list stays complete.
+- **Production mode** gives the same schema. Developer mode adds a stack trace to error answers; production does not.
+- **Error shapes**: a path that does not exist gives 404 "Request does not match any route."; a record that does not
+  exist gives 404 with the module's own message. A missing permission gives **401**, not 403, with "The consumer isn't
+  authorized to access %resources.", so a 401 does not always mean a bad credential.
+- Empty fields are left out of an answer instead of being sent as null.
+
+### Drafting an extension from the schema
+
+`spikes/extension-draft`, 2026-12-29. A returns manifest written by hand from the module's source, against one drafted
+from the schema:
+
+| | Mage-OS RMA | Cron Job Manager | Magefan Blog |
+|---|---|---|---|
+| Read operations found | 13 | 4 | 19 |
+| With known answer fields | 13 | 2 | 0 |
+
+- For returns the draft had every field of the hand-written tools, and the same personal-data and store-scope guesses.
+- The schema never says: which fields can be searched, what an id means, or what an operation is for. Descriptions are
+  empty for all of this module.
+- Magefan declares its answers as plain text, so its fields can only come from a sample answer or the documentation.
+- A person cut 13 operations to 4 tools and 4 lookups (`status_id` to its label). The format needs lookups.
+- Personal data was guessed by field name. That worked here, but free text and unusual names need a person.
+
+### Adobe Commerce against Mage-OS
+
+Local Adobe Commerce 2.4.9 with B2B 1.5.3, `spikes/store-profile`, 2026-12-29.
+
+| | Mage-OS 4.2.0 with the three modules | Adobe Commerce 2.4.9 with B2B |
+|---|---|---|
+| `/magento_version` | `Mage-OS/4.2 (Community)` | `Magento/2.4 (B2B)` |
+| Modules | 349 | 572 |
+| Paths, readable | 390, 216 | 493, 251 |
+| Schema | 704 KB | 884 KB |
+
+- 74 readable paths exist only on Adobe Commerce. The useful groups for tools: companies, teams and roles, company
+  credit, shared catalogs, negotiable quotes and templates, returns, gift cards on carts, gift wrapping, customer store
+  credit, and lists of webhooks and event subscriptions.
+- Both have returns, with different paths and fields: `/V1/returns` on Commerce, `/V1/rma` from the Mage-OS module.
+  Only the paths tell which one a store has.
+- The edition says `B2B` when that extension is installed.

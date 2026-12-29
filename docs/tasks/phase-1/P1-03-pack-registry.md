@@ -3,7 +3,7 @@ id: P1-03
 title: Pack registry
 status: todo
 priority: high
-depends: [P0-06, P1-02]
+depends: [P0-06, P1-07]
 adr: [0003]
 ---
 

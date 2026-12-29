@@ -71,7 +71,8 @@ Phases 0 and 1 have task files. Later phases get theirs when they start, so they
 |---|---|---|---|
 | P1-01 | [Connections and authentication](tasks/phase-1/P1-01-connections-and-authentication.md) | high | P0-02, P0-04 |
 | P1-02 | [REST and GraphQL operations and client](tasks/phase-1/P1-02-operations-and-client.md) | high | P1-01 |
-| P1-03 | [Pack registry](tasks/phase-1/P1-03-pack-registry.md) | high | P0-06, P1-02 |
+| P1-07 | [Store profile and available tools](tasks/phase-1/P1-07-store-profile.md) | high | P1-02 |
+| P1-03 | [Pack registry](tasks/phase-1/P1-03-pack-registry.md) | high | P0-06, P1-07 |
 | P1-04 | [Read tools of the default packs](tasks/phase-1/P1-04-read-tools.md) | high | P1-03 |
 | P1-05 | [CLI, doctor and Claude Code plugin](tasks/phase-1/P1-05-cli-doctor-plugin.md) | medium | P1-04 |
 | P1-06 | [Review, live check and release 0.1.0](tasks/phase-1/P1-06-first-release.md) | high | P0-03, P1-05 |
