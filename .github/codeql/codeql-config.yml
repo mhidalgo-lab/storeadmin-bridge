@@ -1,0 +1,4 @@
+name: storeadmin-bridge CodeQL
+paths-ignore:
+  # Research scripts: never built into a package or published.
+  - spikes

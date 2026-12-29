@@ -1,0 +1,37 @@
+name: Bug report
+description: Something doesn't work as documented
+labels: [bug, triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security problem?** Do not file it here: use private reporting (see SECURITY.md).
+        Never paste credentials, store addresses you cannot share, or data of customers and orders.
+  - type: input
+    id: version
+    attributes: { label: storeadmin-bridge version, placeholder: "0.1.0" }
+    validations: { required: true }
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Deployment mode
+      options: [stdio (npx), Claude Code plugin, Docker]
+    validations: { required: true }
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Store platform
+      options: [Adobe Commerce, Magento Open Source, Mage-OS, Don't know]
+  - type: input
+    id: store_version
+    attributes: { label: Store version, placeholder: "2.4.9" }
+  - type: input
+    id: client
+    attributes: { label: MCP client and version, placeholder: "Claude Code 2.x" }
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: Steps to reproduce, expected vs actual }
+    validations: { required: true }
+  - type: textarea
+    id: logs
+    attributes: { label: Output of `storeadmin-bridge doctor` and logs (redacted), render: text }
