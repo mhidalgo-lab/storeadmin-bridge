@@ -62,7 +62,7 @@
                 "propertyNames": {
                   "type": "string",
                   "maxLength": 80,
-                  "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+                  "pattern": "^(?!.*__proto__)[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
                 },
                 "additionalProperties": {
                   "minItems": 1,
@@ -87,7 +87,7 @@
                 "items": {
                   "type": "string",
                   "maxLength": 80,
-                  "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+                  "pattern": "^(?!.*__proto__)[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
                 }
               },
               "params": {
@@ -225,13 +225,13 @@
                     "description": "Where the total is. Default for a search: total_count",
                     "type": "string",
                     "maxLength": 80,
-                    "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+                    "pattern": "^(?!.*__proto__)[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
                   },
                   "error": {
                     "description": "A field that is present only when a 200 answer reports a failure",
                     "type": "string",
                     "maxLength": 80,
-                    "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+                    "pattern": "^(?!.*__proto__)[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
                   }
                 },
                 "additionalProperties": false,
@@ -386,13 +386,13 @@
                     "description": "Where the total is. Default for a search: total_count",
                     "type": "string",
                     "maxLength": 80,
-                    "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+                    "pattern": "^(?!.*__proto__)[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
                   },
                   "error": {
                     "description": "A field that is present only when a 200 answer reports a failure",
                     "type": "string",
                     "maxLength": 80,
-                    "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+                    "pattern": "^(?!.*__proto__)[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
                   }
                 },
                 "additionalProperties": false,
@@ -413,7 +413,7 @@
       "propertyNames": {
         "type": "string",
         "maxLength": 80,
-        "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+        "pattern": "^(?!.*__proto__)[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
       },
       "additionalProperties": {
         "type": "object",
@@ -426,12 +426,12 @@
           "key": {
             "type": "string",
             "maxLength": 80,
-            "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+            "pattern": "^(?!.*__proto__)[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
           },
           "label": {
             "type": "string",
             "maxLength": 80,
-            "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+            "pattern": "^(?!.*__proto__)[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
           }
         },
         "required": [
@@ -475,7 +475,7 @@
             "items": {
               "type": "string",
               "maxLength": 80,
-              "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+              "pattern": "^(?!.*__proto__)[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
             },
             "description": "The only fields that are ever shown"
           },
@@ -486,7 +486,7 @@
             "items": {
               "type": "string",
               "maxLength": 80,
-              "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+              "pattern": "^(?!.*__proto__)[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
             }
           },
           "storeScope": {
@@ -504,7 +504,7 @@
                   "filter": {
                     "type": "string",
                     "maxLength": 80,
-                    "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$",
+                    "pattern": "^(?!.*__proto__)[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$",
                     "description": "A searchable field that holds the store view id"
                   }
                 },
@@ -519,7 +519,7 @@
                   "check": {
                     "type": "string",
                     "maxLength": 80,
-                    "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$",
+                    "pattern": "^(?!.*__proto__)[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$",
                     "description": "A field of the record that holds the store view id"
                   }
                 },

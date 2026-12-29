@@ -13,6 +13,8 @@ export * from './commerce/stores.ts';
 export * from './context.ts';
 export * from './errors.ts';
 export * from './extensions/manifest.ts';
+export { extensionInfo, extensionPack, servedDescription } from './extensions/runtime.ts';
+export * from './extensions/text.ts';
 export * from './http/limiter.ts';
 export { readCapped } from './http/read.ts';
 export * from './logger.ts';

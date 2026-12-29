@@ -2,6 +2,7 @@
 import { VERSION } from '@storeadmin-bridge/core';
 import { ConfigError, type Env, loadConfig } from './config.ts';
 import { doctor } from './doctor.ts';
+import { extension } from './extension/index.ts';
 import { login } from './login.ts';
 import { CLIENTS, type Client, snippet } from './snippets.ts';
 import { startStdio } from './stdio.ts';
@@ -21,6 +22,8 @@ Usage:
                               Check the connections and permissions, and say what to fix
   storeadmin-bridge config <client>
                               What to add to an MCP client: ${CLIENTS.join(', ')}
+  storeadmin-bridge extension <command>
+                              Write, check and test tools for the modules of your store
   storeadmin-bridge version   Print the version
   storeadmin-bridge help      This text
 
@@ -49,6 +52,8 @@ export async function main(
     case 'doctor':
       if (argv.length > 2) break;
       return doctor(argv[1], { env, io });
+    case 'extension':
+      return extension(argv.slice(1), { env, io });
     case 'config': {
       const client = argv[1] as Client;
       if (argv.length > 2 || !CLIENTS.includes(client)) {

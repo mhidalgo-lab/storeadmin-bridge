@@ -5,6 +5,7 @@
 // An unknown SAB_* name or file key stops the start, so a typing mistake never silently changes which store or
 // credential is used. Messages name settings, never their values.
 import { readFileSync } from 'node:fs';
+import { dirname, isAbsolute, resolve } from 'node:path';
 import {
   BUILT_IN_PACKS,
   CONNECTION_NAME_RE,
@@ -46,6 +47,7 @@ const CONNECTION_KEYS = [
   'SAB_STORE_VIEW',
   'SAB_PACKS',
   'SAB_CUSTOMER_DATA',
+  'SAB_EXTENSIONS',
 ] as const;
 
 export const ENV_KEYS = [
@@ -60,8 +62,21 @@ export const ENV_KEYS = [
 const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
 const MAX_FILE_BYTES = 262_144;
 
+/** An extension as the configuration names it. Reading it comes later: `loadExtensions`. */
+export interface ExtensionRef {
+  /** As written, for messages. */
+  readonly name: string;
+  /** Absent: one that comes with this package, called `name`. */
+  readonly file?: string;
+  /** The only version that may be loaded. */
+  readonly digest?: string;
+}
+
 export interface Config {
   readonly connections: readonly Connection[];
+  readonly extensions: readonly ExtensionRef[];
+  /** The one connection of the environment has all of them on; in a file each connection names its own. */
+  readonly extensionsOnEverywhere: boolean;
   readonly defaultConnection: string | undefined;
   readonly limits: Limits;
   readonly concurrency: number;
@@ -100,6 +115,7 @@ interface Draft {
   readonly password: string | undefined;
   readonly storeView: string | undefined;
   readonly packs: readonly string[] | undefined;
+  readonly extensions?: readonly string[] | undefined;
   readonly customerData: boolean;
   /** A client that asks for the values may start before they are filled in: `whoami` then says so. */
   readonly mayWait?: true;
@@ -136,6 +152,7 @@ function connectionFrom(d: Draft): Connection {
     ...(credential === undefined ? {} : { credential }),
     ...(d.storeView === undefined ? {} : { storeView: d.storeView }),
     ...(d.packs === undefined ? {} : { packs: d.packs }),
+    ...(d.extensions === undefined ? {} : { extensions: d.extensions }),
     customerData: d.customerData,
   };
 }
@@ -177,7 +194,7 @@ const ENV_NAME: Readonly<Record<string, string>> = {
 };
 
 function fromEnv(env: Env): Connection[] {
-  if (!CONNECTION_KEYS.some((k) => present(env[k]))) return [];
+  if (!CONNECTION_KEYS.some((k) => k !== 'SAB_EXTENSIONS' && present(env[k]))) return [];
   return [
     connectionFrom({
       name: 'default',
@@ -202,6 +219,30 @@ function fromEnv(env: Env): Connection[] {
   ];
 }
 
+const BUNDLED_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const PIN_RE = /^sha256:[0-9a-f]{64}$/;
+
+/** `mage-os-rma`, or the path of a manifest; `#sha256:...` after it pins the version. */
+function extensionRef(where: string, written: string, base: string | undefined): ExtensionRef {
+  const at = written.lastIndexOf('#');
+  const name = (at === -1 ? written : written.slice(0, at)).trim();
+  const digest = at === -1 ? undefined : written.slice(at + 1).trim();
+  if (digest !== undefined && !PIN_RE.test(digest))
+    throw new ConfigError(
+      `${where}: what comes after "#" must be a digest, "sha256:" and 64 hex digits. "storeadmin-bridge extension check" prints it.`,
+    );
+  const pin = digest === undefined ? {} : { digest };
+  if (BUNDLED_RE.test(name)) return { name, ...pin };
+  if (!/\.ya?ml$/i.test(name))
+    throw new ConfigError(
+      `${where} must hold ids of extensions that come with this package, or paths of .yaml files.`,
+    );
+  // The folder that a client starts the server in is not known to the person who writes the setting.
+  if (base === undefined && !isAbsolute(name))
+    throw new ConfigError(`${where}: write the full path of each file, from the root of the disk.`);
+  return { name, file: base === undefined ? name : resolve(base, name), ...pin };
+}
+
 type Fields = Readonly<Record<string, unknown>>;
 
 function object(where: string, v: unknown, keys?: readonly string[]): Fields {
@@ -218,6 +259,13 @@ function object(where: string, v: unknown, keys?: readonly string[]): Fields {
 function text(where: string, v: unknown): string | undefined {
   if (v === undefined) return undefined;
   if (typeof v !== 'string') throw new ConfigError(`${where} must be text.`);
+  return v;
+}
+
+function names(where: string, v: unknown, what: string): string[] | undefined {
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v) || !v.every((x) => typeof x === 'string'))
+    throw new ConfigError(`${where} must be a list of ${what}.`);
   return v;
 }
 
@@ -240,7 +288,7 @@ function fromFile(
   path: string,
   env: Env,
   used: Set<string>,
-): Pick<Config, 'connections' | 'defaultConnection'> {
+): Pick<Config, 'connections' | 'defaultConnection' | 'extensions'> {
   let raw: string;
   try {
     raw = readFileSync(path, 'utf8');
@@ -259,7 +307,10 @@ function fromFile(
       throw new ConfigError('The file in SAB_CONFIG may not use YAML aliases.');
     },
   });
-  const root = object('The file in SAB_CONFIG', doc.toJS(), ['default', 'connections']);
+  const root = object('The file in SAB_CONFIG', doc.toJS(), ['default', 'extensions', 'connections']);
+  const extensions = (names('extensions', root['extensions'], 'ids or paths of extensions') ?? []).map((e) =>
+    extensionRef('extensions', e, dirname(resolve(path))),
+  );
   const connections = Object.entries(object('connections', root['connections'])).map(([name, value]) => {
     if (!CONNECTION_NAME_RE.test(name))
       throw new ConfigError(
@@ -273,6 +324,7 @@ function fromFile(
       'admin',
       'store_view',
       'packs',
+      'extensions',
       'customer_data',
     ]);
     const part = (key: string, keys: readonly string[]): Fields =>
@@ -283,9 +335,6 @@ function fromFile(
     const hidden = (group: string, fields: Fields, key: string) =>
       secret(`${where}.${group}.${key}`, fields[key], env, used);
     const username = text(`${where}.admin.username`, admin['username']);
-    const packs = c['packs'];
-    if (packs !== undefined && !(Array.isArray(packs) && packs.every((p) => typeof p === 'string')))
-      throw new ConfigError(`${where}.packs must be a list of pack names, such as [catalog].`);
     if (c['customer_data'] !== undefined && typeof c['customer_data'] !== 'boolean')
       throw new ConfigError(`${where}.customer_data must be true or false.`);
     return connectionFrom({
@@ -305,7 +354,8 @@ function fromFile(
         username !== undefined && REFERENCE_RE.test(username) ? hidden('admin', admin, 'username') : username,
       password: hidden('admin', admin, 'password'),
       storeView: text(`${where}.store_view`, c['store_view']),
-      packs: packs as string[] | undefined,
+      packs: names(`${where}.packs`, c['packs'], 'pack names, such as [catalog]'),
+      extensions: names(`${where}.extensions`, c['extensions'], 'ids of extensions'),
       customerData: c['customer_data'] === true,
     });
   });
@@ -315,6 +365,7 @@ function fromFile(
     throw new ConfigError('default must be the name of one of the connections.');
   return {
     connections,
+    extensions,
     defaultConnection: named ?? (connections.length === 1 ? connections[0]?.name : undefined),
   };
 }
@@ -322,7 +373,7 @@ function fromFile(
 export function loadConfig(env: Env): Config {
   const used = new Set<string>();
   const path = env['SAB_CONFIG'];
-  let stores: Pick<Config, 'connections' | 'defaultConnection'>;
+  let stores: Pick<Config, 'connections' | 'defaultConnection' | 'extensions'>;
   if (present(path)) {
     const both = CONNECTION_KEYS.filter((k) => present(env[k]));
     stores = fromFile(path, env, used);
@@ -331,7 +382,10 @@ export function loadConfig(env: Env): Config {
       throw new ConfigError(`With SAB_CONFIG, the connections are in the file. Remove ${clash.join(', ')}.`);
   } else {
     const connections = fromEnv(env);
-    stores = { connections, defaultConnection: connections[0]?.name };
+    const extensions = present(env['SAB_EXTENSIONS'])
+      ? env['SAB_EXTENSIONS'].split(',').map((e) => extensionRef('SAB_EXTENSIONS', e.trim(), undefined))
+      : [];
+    stores = { connections, extensions, defaultConnection: connections[0]?.name };
   }
   const known = new Set<string>([...ENV_KEYS, ...used]);
   const unknown = Object.keys(env).filter((k) => k.startsWith('SAB_') && !known.has(k));
@@ -339,6 +393,7 @@ export function loadConfig(env: Env): Config {
     throw new ConfigError(`Unknown setting: ${unknown.join(', ')}. Valid: ${ENV_KEYS.join(', ')}.`);
   return {
     ...stores,
+    extensionsOnEverywhere: !present(path),
     limits: { ...DEFAULT_LIMITS, callBudget: int(env, 'SAB_CALL_BUDGET', DEFAULT_LIMITS.callBudget, 100) },
     concurrency: int(env, 'SAB_CONCURRENCY', DEFAULT_CONCURRENCY, MAX_CONCURRENCY),
     logLevel: oneOf('SAB_LOG_LEVEL', env['SAB_LOG_LEVEL'], LOG_LEVELS, 'info'),

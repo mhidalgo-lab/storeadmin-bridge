@@ -1,6 +1,6 @@
 # Extension manifest
 
-The reference for `storeadmin-bridge/v1` (ADR-0014). **Nothing loads extensions yet: that is phase 2.** Real examples:
+The reference for `storeadmin-bridge/v1` (ADR-0014). To turn one on: [configuration](configuration.md#extensions). Real examples:
 [cron](../../extensions/cronjob-manager/extension.yaml), [blog](../../extensions/magefan-blog/extension.yaml),
 [returns](../../extensions/mage-os-rma/extension.yaml). For completion in an editor, use
 [the JSON Schema](extension.schema.json); `parseManifest` also checks how the parts fit together.
@@ -66,9 +66,12 @@ Never written in the manifest. They come from the operation:
 | `in` | `status`, a list |
 | `gteq`, `lteq` | `created_at_from`, `created_at_to`, both included |
 | `like` | `sku_contains` |
-| `search`, or `use: page` | `limit`, `cursor` |
+| `search`, `use: page`, or an answer with `rows` | `limit`, `cursor` |
 
-Every tool also takes the server's own arguments, such as the connection and the output format, like built-in tools.
+Every tool also takes `connection` and `store_view`, so no argument may have one of these names.
+
+An argument about customer data (a field in `personalData`, or a name such as `email` or `phone`) is refused where the
+connection does not allow customer data.
 
 ## Tools
 
@@ -86,6 +89,13 @@ Names start with `search_` or `find_` for a filtered list, `list_` for a plain o
 
 The answer follows ADR-0009. A list gives rows, the total when the store reports it, and a `cursor` when there is more.
 A field the store leaves out is shown as empty, not as an error.
+
+- `customer.name` is shown as `customer_name`. Two fields may not end up with the same name.
+- A field that holds an object is not shown, and a note says so: declare the parts you want, such as `address.city`.
+- HTML becomes plain text. Long texts of one record get a block of their own.
+- A list the store does not page is paged by the server when `answer.rows` says where it is. Without `rows`, only its first
+  100 rows are shown.
+- Descriptions may name other tools of the extension as they are written here: the model reads the served name.
 
 ### Store scope
 
@@ -107,4 +117,5 @@ lookups:
 ```
 
 Every tool that shows `status_id` then also shows `status_id_label`. The operation must work without arguments, and
-should return a short list: it is read once and cached.
+should return a short list: its first 100 rows are read and kept for ten minutes. If it cannot be read, the tool answers
+without labels and says so. A label may not be a secret or identify a person.

@@ -3,10 +3,10 @@
 // what the tool needs. With several connections a tool is listed when it works on one of them, and checked again for
 // the connection of each call.
 import type { Connection } from './commerce/connection.ts';
-import { canConnect, hasOperation, type Profiles } from './commerce/profile.ts';
+import { canConnect, hasModule, hasOperation, type Profiles } from './commerce/profile.ts';
 import type { Stores } from './commerce/stores.ts';
 import { ErrorCode, SabError } from './errors.ts';
-import type { ToolRegistry } from './registry.ts';
+import type { ExtensionInfo, ToolRegistry } from './registry.ts';
 import type { ToolDefinition } from './tool.ts';
 
 /** Why a tool cannot be used on a connection. */
@@ -16,6 +16,8 @@ export interface ToolsetOptions {
   readonly registry: ToolRegistry;
   readonly stores: Stores;
   readonly profiles?: Profiles;
+  /** Extensions that a person could switch on, those of the registry or not. */
+  readonly available?: readonly ExtensionInfo[];
   /** Tools that may need more requests than one call has are not offered. */
   readonly maxCost: number;
 }
@@ -32,7 +34,7 @@ export class Toolset {
   }
 
   packOn(pack: string, connection: Connection): boolean {
-    return this.#o.registry.packOn(pack, connection.packs);
+    return this.#o.registry.packOn(pack, connection);
   }
 
   /** Every tool that could be offered while this host runs: those of packs that are on somewhere. */
@@ -40,9 +42,7 @@ export class Toolset {
     const { connections } = this.#o.stores;
     return this.#o.registry
       .select({ maxCost: this.#o.maxCost })
-      .filter(
-        (t) => t.needs === undefined || connections.some((c) => this.#o.registry.packOn(t.pack, c.packs)),
-      );
+      .filter((t) => t.needs === undefined || connections.some((c) => this.#o.registry.packOn(t.pack, c)));
   }
 
   /** Those of them that work on some connection, as far as is known. */
@@ -56,9 +56,14 @@ export class Toolset {
   missing(tool: ToolDefinition, connection: Connection): Missing | undefined {
     if (tool.needs === undefined) return undefined;
     if (!canConnect(connection)) return 'not-supported';
-    if (!this.#o.registry.packOn(tool.pack, connection.packs)) return 'pack-off';
+    if (!this.#o.registry.packOn(tool.pack, connection)) return 'pack-off';
     const profile = this.#o.profiles?.get(connection.name);
-    return tool.needs.every((op) => hasOperation(profile, op)) ? undefined : 'not-in-store';
+    // A store lists its REST paths but not its GraphQL queries: for those the modules decide.
+    const modules = this.#o.registry.pack(tool.pack)?.extension?.modules ?? [];
+    const noModule = modules.length > 0 && modules.every((m) => hasModule(profile, m) === false);
+    return tool.needs.every((op) => hasOperation(profile, op) && ('rest' in op || !noModule))
+      ? undefined
+      : 'not-in-store';
   }
 
   /** Before a call reaches a store. */
@@ -70,16 +75,59 @@ export class Toolset {
           ErrorCode.NotSupported,
           `This tool is switched off for the connection "${connection.name}".`,
           {
-            hint: `Its pack is "${tool.pack}": add it to the packs of the connection.`,
+            hint:
+              this.#o.registry.pack(tool.pack)?.extension === undefined
+                ? `Its pack is "${tool.pack}": add it to the packs of the connection.`
+                : `It belongs to the extension "${tool.pack}": add it to the extensions of the connection.`,
           },
         )
       : new SabError(
           ErrorCode.NotSupported,
           `The store of "${connection.name}" does not offer what this tool needs.`,
           {
-            hint: 'The credential has no permission for it, or the version or modules of the store do not have it. After a change there, call whoami with refresh.',
+            hint: `${this.#because(tool.pack, connection)} After a change there, call whoami with refresh.`,
           },
         );
+  }
+
+  /** The likely reason why the store lacks something: its list of modules is complete, whatever the permissions. */
+  #because(pack: string, connection: Connection): string {
+    const modules = this.#o.registry.pack(pack)?.extension?.modules ?? [];
+    const profile = this.#o.profiles?.get(connection.name);
+    const has = modules.map((m) => hasModule(profile, m));
+    if (modules.length > 0 && has.every((h) => h === false))
+      return `The store does not have the module ${modules.join(' or ')}.`;
+    if (has.some((h) => h === true))
+      return 'The store has the module, so the credential has no permission for it, or the module has another version.';
+    return 'The credential has no permission for it, or the version or modules of the store do not have it.';
+  }
+
+  /** The extensions that are on for a connection, with the tools its store cannot run and the likely reason. */
+  extensions(
+    connection: Connection,
+  ): ReadonlyArray<ExtensionInfo & { readonly unavailable: readonly string[]; readonly reason?: string }> {
+    return this.#o.registry.packs().flatMap((p) => {
+      if (p.extension === undefined || !this.packOn(p.id, connection)) return [];
+      const unavailable = p.tools
+        .filter((t) => this.missing(t, connection) === 'not-in-store')
+        .map((t) => t.name);
+      return [
+        {
+          ...p.extension,
+          unavailable,
+          ...(unavailable.length === 0 ? {} : { reason: this.#because(p.id, connection) }),
+        },
+      ];
+    });
+  }
+
+  /** Extensions that are off although the store has one of their modules. */
+  suggested(connection: Connection): ReadonlyArray<ExtensionInfo & { readonly found: readonly string[] }> {
+    const profile = this.#o.profiles?.get(connection.name);
+    return (this.#o.available ?? []).flatMap((e) => {
+      const found = e.modules.filter((m) => hasModule(profile, m) === true);
+      return found.length === 0 || connection.extensions?.includes(e.id) ? [] : [{ ...e, found }];
+    });
   }
 
   /** The tools of packs that are on, but that this store cannot run. */

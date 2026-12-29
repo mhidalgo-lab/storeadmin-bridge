@@ -76,7 +76,8 @@ describe('extension manifest', () => {
     expect([...toolArguments(ops['claim'] as never)]).toEqual([
       ['claim_id', { type: 'integer', required: true }],
     ]);
-    expect(toolArguments(ops['notes'] as never).size).toBe(0);
+    // A list that the store does not page is paged by the server.
+    expect([...toolArguments(ops['notes'] as never).keys()]).toEqual(['limit', 'cursor']);
     expect(servedName('acme-warranty', 'get_claim')).toBe('acme_warranty_get_claim');
   });
 
