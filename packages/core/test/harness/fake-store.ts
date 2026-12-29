@@ -6,6 +6,8 @@ import { type Connection, type FetchLike, Secret, StoreSession } from '../../src
 type Row = Record<string, unknown>;
 
 export interface FakeRequest {
+  /** The whole address: tests check where a request went. */
+  readonly url: string;
   readonly method: string;
   readonly path: string;
   readonly query: URLSearchParams;
@@ -13,6 +15,13 @@ export interface FakeRequest {
   readonly body: unknown;
 }
 export type FakeReply = readonly [status: number, body: unknown, headers?: Record<string, string>];
+/** A body sent as written: what no store module would cut to the fields, or keys an object literal cannot hold. */
+export class RawBody {
+  readonly text: string;
+  constructor(text: string) {
+    this.text = text;
+  }
+}
 export type Handler = (r: FakeRequest) => FakeReply | undefined;
 
 export const ORDERS: readonly Row[] = Array.from({ length: 45 }, (_, i) => ({
@@ -122,6 +131,7 @@ export function fakeStore(
     const u = new URL(url);
     const headers = new Headers(init.headers);
     const r: FakeRequest = {
+      url,
       method: init.method ?? 'GET',
       path: u.pathname,
       query: u.searchParams,
@@ -131,6 +141,7 @@ export function fakeStore(
     requests.push(r);
     const [status, body, more] = extra(r) ??
       builtIn(r) ?? [404, { message: 'Request does not match any route.' }];
+    if (body instanceof RawBody) return new Response(body.text, { status, headers: more ?? {} });
     const fields = r.query.get('fields');
     const shown = status === 200 && fields !== null ? cut(body, fields) : body;
     // The version page is text, and so is a web page in place of an answer.
