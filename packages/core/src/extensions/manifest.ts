@@ -1,0 +1,389 @@
+// SPDX-License-Identifier: Apache-2.0
+// The extension manifest, version 1 (ADR-0003, ADR-0014). `parseManifest` takes the parsed YAML or JSON of a manifest
+// and refuses anything it does not fully understand. A manifest is data: nothing in it is ever executed.
+import { z } from 'zod';
+import { markHidden } from '../output/hidden.ts';
+import { SECRET_FIELD_RE } from '../registry.ts';
+
+export const MANIFEST_API_VERSION = 'storeadmin-bridge/v1';
+
+const NAME = z
+  .string()
+  .max(40)
+  .regex(/^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/, 'must be snake_case');
+/** A field of an answer; a dot goes into a nested object. */
+const FIELD = z
+  .string()
+  .max(80)
+  .regex(/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){0,3}$/, 'must be a field name, nested with dots');
+const LINE = (max: number) => z.string().min(3).max(max);
+
+const CONDITIONS = ['eq', 'in', 'gteq', 'lteq', 'like'] as const;
+const USES = ['store_view', 'page', 'limit'] as const;
+
+const paramSchema = z
+  .union([
+    z.strictObject({
+      use: z.enum(USES).describe('Filled in by the server: never an argument of the tool'),
+    }),
+    z.strictObject({
+      type: z.enum(['string', 'integer']),
+      argument: NAME.optional().describe('Name of the tool argument, when the parameter has another one'),
+      description: LINE(200).optional(),
+    }),
+    z.strictObject({
+      enum: z
+        .array(z.string().regex(/^[\w-]{1,40}$/))
+        .min(1)
+        .max(20),
+      argument: NAME.optional(),
+      description: LINE(200).optional(),
+    }),
+  ])
+  .describe('A path parameter or a GraphQL variable');
+
+const answerSchema = z
+  .strictObject({
+    format: z
+      .enum(['json', 'json-string'])
+      .default('json')
+      .describe('json-string: JSON inside a JSON string'),
+    rows: z
+      .string()
+      .max(80)
+      .regex(/^\w+(?:\.\w+){0,4}$/)
+      .optional()
+      .describe(
+        'Where the list is, such as items or data.blogPosts.items. Without it the answer is one record',
+      ),
+    keyed: z.boolean().default(false).describe('The rows are an object keyed by name instead of a list'),
+    total: FIELD.optional().describe('Where the total is. Default for a search: total_count'),
+    error: FIELD.optional().describe('A field that is present only when a 200 answer reports a failure'),
+  })
+  .describe('How to read the answer. Default: a search has its rows in items, anything else is one record');
+
+const shared = {
+  params: z.record(z.string().regex(/^[A-Za-z]\w{0,39}$/), paramSchema).optional(),
+  answer: answerSchema.optional(),
+};
+const restSchema = z.strictObject({
+  rest: z
+    .string()
+    .max(200)
+    .regex(/^GET \/V[1-9](?:\/(?:[A-Za-z0-9_-]+|\{[A-Za-z]\w*\}))+$/, 'must be "GET /V1/..."'),
+  search: z
+    .record(FIELD, z.array(z.enum(CONDITIONS)).min(1))
+    .optional()
+    .describe(
+      'Fields that can be searched and how. Present, even if empty: the endpoint takes searchCriteria',
+    ),
+  sort: z
+    .array(FIELD)
+    .min(1)
+    .max(10)
+    .optional()
+    .describe('Fields to sort by; the first is the default, newest first'),
+  ...shared,
+});
+const graphqlSchema = z.strictObject({ graphql: z.string().min(10).max(4000), ...shared });
+
+const scopeSchema = z
+  .union([
+    z.enum(['global', 'hidden']),
+    z.strictObject({ filter: FIELD.describe('A searchable field that holds the store view id') }),
+    z.strictObject({ check: FIELD.describe('A field of the record that holds the store view id') }),
+    z.strictObject({ param: z.string().max(40).describe('A parameter with use: store_view') }),
+  ])
+  .describe('How the tool respects a person limited to some store views. hidden: not offered to them');
+
+const toolSchema = z.strictObject({
+  title: LINE(40),
+  description: z.string().min(30).max(600).describe('What it is for, and which neighbouring tool it is not'),
+  operation: NAME,
+  fields: z.array(FIELD).min(1).max(60).describe('The only fields that are ever shown'),
+  personalData: z.array(FIELD).max(60).optional().describe('Hidden unless the project allows customer data'),
+  storeScope: scopeSchema,
+});
+
+const manifestSchema = z.strictObject({
+  apiVersion: z.literal(MANIFEST_API_VERSION),
+  id: z
+    .string()
+    .max(30)
+    .regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/, 'must be kebab-case'),
+  version: z.string().regex(/^\d{1,5}\.\d{1,5}\.\d{1,5}$/, 'must be a version such as 1.0.0'),
+  title: LINE(80),
+  requires: z
+    .strictObject({
+      modules: z
+        .array(z.string().regex(/^[A-Za-z0-9]+_[A-Za-z0-9]+$/))
+        .min(1)
+        .max(10),
+    })
+    .optional()
+    .describe('Used to suggest the extension for a store. Its paths decide whether it works'),
+  operations: z
+    .record(NAME, z.union([restSchema, graphqlSchema]))
+    .refine((o) => Object.keys(o).length > 0 && Object.keys(o).length <= 40, 'needs 1 to 40 operations'),
+  lookups: z
+    .record(FIELD, z.strictObject({ operation: NAME, key: FIELD, label: FIELD }))
+    .optional()
+    .describe('Adds a label to an id, from a small list that is read once and cached'),
+  tools: z
+    .record(NAME, toolSchema)
+    .refine((o) => Object.keys(o).length > 0 && Object.keys(o).length <= 20, 'needs 1 to 20 tools'),
+});
+
+type Opt<T> = T | undefined;
+export type ManifestParam =
+  | { use: 'store_view' | 'page' | 'limit' }
+  | { type: 'string' | 'integer'; argument?: Opt<string>; description?: Opt<string> }
+  | { enum: string[]; argument?: Opt<string>; description?: Opt<string> };
+export interface ManifestAnswer {
+  format: 'json' | 'json-string';
+  rows?: Opt<string>;
+  keyed: boolean;
+  total?: Opt<string>;
+  error?: Opt<string>;
+}
+interface OperationParts {
+  params?: Opt<Record<string, ManifestParam>>;
+  answer?: Opt<ManifestAnswer>;
+}
+export interface RestOperation extends OperationParts {
+  rest: string;
+  search?: Opt<Record<string, Array<'eq' | 'in' | 'gteq' | 'lteq' | 'like'>>>;
+  sort?: Opt<string[]>;
+}
+export interface GraphqlOperation extends OperationParts {
+  graphql: string;
+}
+export type ManifestOperation = RestOperation | GraphqlOperation;
+export interface ManifestTool {
+  title: string;
+  description: string;
+  operation: string;
+  fields: string[];
+  personalData?: Opt<string[]>;
+  storeScope: 'global' | 'hidden' | { filter: string } | { check: string } | { param: string };
+}
+export interface Manifest {
+  apiVersion: 'storeadmin-bridge/v1';
+  id: string;
+  version: string;
+  title: string;
+  requires?: Opt<{ modules: string[] }>;
+  operations: Record<string, ManifestOperation>;
+  lookups?: Opt<Record<string, { operation: string; key: string; label: string }>>;
+  tools: Record<string, ManifestTool>;
+}
+
+export interface ToolArgument {
+  readonly type: 'string' | 'integer' | 'string[]';
+  readonly required: boolean;
+  readonly enum?: readonly string[];
+}
+
+/** Paths that hand out or manage access are never an operation, whatever their method. */
+const DENIED_PATH_RE =
+  /^\/V\d\/(?:integration|tfa|adminuisdk|applepay|payments-sdk|payments-config)(?:\/|$)/i;
+const PERSONAL_RE =
+  /(?:^|[_.])(?:email|name|firstname|lastname|nickname|phone|telephone|street|address|city|postcode|comment|text|message|ip|dob|taxvat)$/i;
+const SUFFIX: Readonly<Record<(typeof CONDITIONS)[number], string>> = {
+  eq: '',
+  in: '',
+  gteq: '_from',
+  lteq: '_to',
+  like: '_contains',
+};
+
+/** Whether the operation is read page by page: then the tool gets `limit` and `cursor`. */
+export const isPaged = (op: ManifestOperation): boolean =>
+  ('rest' in op && op.search !== undefined) ||
+  Object.values(op.params ?? {}).some((p) => 'use' in p && p.use === 'page');
+
+/** The arguments a tool gets from its operation: parameters, then search fields. The manifest never lists them. */
+export function toolArguments(op: ManifestOperation): Map<string, ToolArgument> {
+  const out = new Map<string, ToolArgument>();
+  const add = (name: string, arg: ToolArgument) => {
+    if (out.has(name)) throw new Error(`two arguments are called "${name}"`);
+    out.set(name, arg);
+  };
+  for (const [name, p] of Object.entries(op.params ?? {})) {
+    if ('use' in p) continue;
+    if ('enum' in p) add(p.argument ?? name, { type: 'string', required: true, enum: p.enum });
+    else add(p.argument ?? name, { type: p.type, required: true });
+  }
+  for (const [field, conditions] of Object.entries('rest' in op ? (op.search ?? {}) : {})) {
+    const name = field.replaceAll('.', '_');
+    if (conditions.includes('in')) add(name, { type: 'string[]', required: false });
+    else if (conditions.includes('eq')) add(name, { type: 'string', required: false });
+    for (const c of ['gteq', 'lteq', 'like'] as const)
+      if (conditions.includes(c)) add(`${name}${SUFFIX[c]}`, { type: 'string', required: false });
+  }
+  if (isPaged(op)) {
+    add('limit', { type: 'integer', required: false });
+    add('cursor', { type: 'string', required: false });
+  }
+  return out;
+}
+
+/** What is wrong with a GraphQL document, or undefined. One named or anonymous query, no fragments, no introspection. */
+export function graphqlProblem(document: string, variables: readonly string[]): string | undefined {
+  if (/["#]/.test(document)) return 'may not contain strings or comments: use variables';
+  if (/@/.test(document)) return 'may not contain directives';
+  if (/\b__/.test(document)) return 'may not use introspection';
+  let depth = 0;
+  let outside = '';
+  let bodies = 0;
+  for (const c of document) {
+    if (c === '{') {
+      if (depth === 0) bodies++;
+      depth++;
+    } else if (c === '}') depth--;
+    else if (depth === 0) outside += c;
+    if (depth < 0) return 'has unbalanced braces';
+  }
+  if (depth !== 0) return 'has unbalanced braces';
+  if (bodies !== 1 || !/^\s*query\b(?:\s+\w+)?\s*(?:\([^()]*\))?\s*$/.test(outside))
+    return 'must be exactly one query';
+  const declared = [...outside.matchAll(/\$(\w+)\s*:/g)].map((m) => m[1] as string).sort();
+  if (declared.join() !== [...variables].sort().join()) return 'must declare exactly the variables in params';
+  return undefined;
+}
+
+export interface ManifestCheck {
+  readonly manifest?: Manifest;
+  /** Why it is refused. Empty when `manifest` is present. */
+  readonly errors: readonly string[];
+  /** What a person should look at before installing it. */
+  readonly warnings: readonly string[];
+}
+
+/** The name a tool is served under: it always carries the extension id, so it cannot replace another tool. */
+export const servedName = (manifestId: string, tool: string): string =>
+  `${manifestId.replaceAll('-', '_')}_${tool}`;
+
+function check(m: Manifest): { errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const used = new Set<string>();
+
+  for (const [name, op] of Object.entries(m.operations)) {
+    const fail = (what: string) => errors.push(`operations.${name}: ${what}`);
+    const params = Object.entries(op.params ?? {});
+    if ('rest' in op) {
+      const path = op.rest.slice(4);
+      if (DENIED_PATH_RE.test(path)) fail('this path is not allowed in an extension');
+      const inPath = [...path.matchAll(/\{(\w+)\}/g)].map((x) => x[1] as string);
+      if (new Set(inPath).size !== inPath.length) fail('a path parameter appears twice');
+      if (
+        [...inPath].sort().join() !==
+        params
+          .map(([k]) => k)
+          .sort()
+          .join()
+      )
+        fail('params must list exactly the parameters in the path');
+      if (op.search !== undefined && params.some(([, p]) => 'use' in p && p.use !== 'store_view'))
+        fail('a search already has pages: use page and limit are not allowed with it');
+      if (op.sort !== undefined && op.search === undefined) fail('sort needs search');
+    } else {
+      const problem = graphqlProblem(
+        op.graphql,
+        params.map(([k]) => k),
+      );
+      if (problem !== undefined) fail(`the query ${problem}`);
+      if (!op.answer?.rows?.startsWith('data.')) fail('a query needs answer.rows starting with data.');
+      if (op.answer?.format === 'json-string') fail('a query answers with json');
+    }
+    const uses = params.flatMap(([, p]) => ('use' in p ? [p.use] : []));
+    if (new Set(uses).size !== uses.length) fail('each use can appear once');
+    if (uses.includes('page') !== uses.includes('limit')) fail('page and limit go together');
+    if (op.answer?.keyed && op.answer.rows === undefined) fail('keyed needs rows');
+    try {
+      for (const arg of toolArguments(op).keys())
+        if (SECRET_FIELD_RE.test(arg)) fail(`argument "${arg}" looks like a secret`);
+    } catch (e) {
+      fail((e as Error).message);
+    }
+  }
+
+  for (const [field, l] of Object.entries(m.lookups ?? {})) {
+    const op = m.operations[l.operation];
+    used.add(l.operation);
+    if (op === undefined) errors.push(`lookups.${field}: there is no operation "${l.operation}"`);
+    else if ([...toolArguments(op).values()].some((a) => a.required))
+      errors.push(`lookups.${field}: its operation may not need arguments`);
+    if (!Object.values(m.tools).some((t) => t.fields.includes(field)))
+      errors.push(`lookups.${field}: no tool shows this field`);
+  }
+
+  for (const [name, t] of Object.entries(m.tools)) {
+    const fail = (what: string) => errors.push(`tools.${name}: ${what}`);
+    if (servedName(m.id, name).length > 64) fail('the served name is longer than 64 characters');
+    used.add(t.operation);
+    const secret = t.fields.filter((f) => SECRET_FIELD_RE.test(f));
+    if (secret.length > 0) fail(`field(s) ${secret.join(', ')} look like secrets`);
+    if (new Set(t.fields).size !== t.fields.length) fail('a field is listed twice');
+    const stray = (t.personalData ?? []).filter((f) => !t.fields.includes(f));
+    if (stray.length > 0) fail(`personalData lists ${stray.join(', ')}, which fields does not`);
+    const unmarked = t.fields.filter((f) => PERSONAL_RE.test(f) && !t.personalData?.includes(f));
+    if (unmarked.length > 0) warnings.push(`tools.${name}: ${unmarked.join(', ')} may be personal data`);
+    const op = m.operations[t.operation];
+    if (op === undefined) {
+      fail(`there is no operation "${t.operation}"`);
+      continue;
+    }
+    const scope = t.storeScope;
+    if (scope === 'global') warnings.push(`tools.${name}: shown to people limited to some stores`);
+    if (typeof scope === 'object') {
+      if ('filter' in scope) {
+        const conditions = 'rest' in op ? op.search?.[scope.filter] : undefined;
+        if (!conditions?.includes('in')) fail(`storeScope.filter needs "${scope.filter}" searchable with in`);
+      } else if ('check' in scope) {
+        if (op.answer?.rows !== undefined || isPaged(op)) fail('storeScope.check is for a single record');
+        if (!t.fields.includes(scope.check)) fail('storeScope.check must be one of the fields');
+      } else {
+        const p = op.params?.[scope.param];
+        if (p === undefined || !('use' in p) || p.use !== 'store_view')
+          fail('storeScope.param must be a parameter with use: store_view');
+      }
+    }
+  }
+  for (const name of Object.keys(m.operations))
+    if (!used.has(name)) errors.push(`operations.${name}: nothing uses it`);
+
+  const texts: Array<[string, string]> = [['title', m.title]];
+  for (const [name, t] of Object.entries(m.tools))
+    texts.push([`tools.${name}.title`, t.title], [`tools.${name}.description`, t.description]);
+  for (const [name, op] of Object.entries(m.operations))
+    for (const [p, v] of Object.entries(op.params ?? {}))
+      if (!('use' in v) && v.description !== undefined)
+        texts.push([`operations.${name}.params.${p}`, v.description]);
+  for (const [where, text] of texts) {
+    // The person who installs it must be able to see everything the model will read.
+    if (markHidden(text) !== text) errors.push(`${where}: contains characters a person cannot see`);
+    if (/untrusted[\s_-]*data/i.test(text)) errors.push(`${where}: may not mention the data envelope`);
+  }
+  if (!/unofficial/i.test(m.title)) warnings.push('title: say that the extension is unofficial (ADR-0002)');
+  return { errors, warnings };
+}
+
+/** Never throws. The messages name places in the manifest, and repeat only names that have passed the format check. */
+export function parseManifest(input: unknown): ManifestCheck {
+  const parsed = manifestSchema.safeParse(input);
+  if (!parsed.success) {
+    const errors = parsed.error.issues
+      .slice(0, 20)
+      .map((i) => `${i.path.map(String).join('.').slice(0, 120) || 'manifest'}: ${i.message.slice(0, 200)}`);
+    return { errors, warnings: [] };
+  }
+  const { errors, warnings } = check(parsed.data);
+  return errors.length > 0 ? { errors, warnings } : { manifest: parsed.data, errors, warnings };
+}
+
+/** The JSON Schema for editors. It covers the shape; `parseManifest` also checks how the parts fit together. */
+export function manifestJsonSchema(): Record<string, unknown> {
+  return z.toJSONSchema(manifestSchema, { target: 'draft-2020-12', io: 'input' }) as Record<string, unknown>;
+}

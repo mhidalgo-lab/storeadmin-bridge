@@ -1,0 +1,523 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "apiVersion": {
+      "type": "string",
+      "const": "storeadmin-bridge/v1"
+    },
+    "id": {
+      "type": "string",
+      "maxLength": 30,
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d{1,5}\\.\\d{1,5}\\.\\d{1,5}$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 80
+    },
+    "requires": {
+      "description": "Used to suggest the extension for a store. Its paths decide whether it works",
+      "type": "object",
+      "properties": {
+        "modules": {
+          "minItems": 1,
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9]+_[A-Za-z0-9]+$"
+          }
+        }
+      },
+      "required": [
+        "modules"
+      ],
+      "additionalProperties": false
+    },
+    "operations": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "maxLength": 40,
+        "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "rest": {
+                "type": "string",
+                "maxLength": 200,
+                "pattern": "^GET \\/V[1-9](?:\\/(?:[A-Za-z0-9_-]+|\\{[A-Za-z]\\w*\\}))+$"
+              },
+              "search": {
+                "description": "Fields that can be searched and how. Present, even if empty: the endpoint takes searchCriteria",
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+                },
+                "additionalProperties": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "eq",
+                      "in",
+                      "gteq",
+                      "lteq",
+                      "like"
+                    ]
+                  }
+                }
+              },
+              "sort": {
+                "description": "Fields to sort by; the first is the default, newest first",
+                "minItems": 1,
+                "maxItems": 10,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+                }
+              },
+              "params": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z]\\w{0,39}$"
+                },
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "use": {
+                          "type": "string",
+                          "enum": [
+                            "store_view",
+                            "page",
+                            "limit"
+                          ],
+                          "description": "Filled in by the server: never an argument of the tool"
+                        }
+                      },
+                      "required": [
+                        "use"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "string",
+                            "integer"
+                          ]
+                        },
+                        "argument": {
+                          "description": "Name of the tool argument, when the parameter has another one",
+                          "type": "string",
+                          "maxLength": 40,
+                          "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"
+                        },
+                        "description": {
+                          "type": "string",
+                          "minLength": 3,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "enum": {
+                          "minItems": 1,
+                          "maxItems": 20,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[\\w-]{1,40}$"
+                          }
+                        },
+                        "argument": {
+                          "type": "string",
+                          "maxLength": 40,
+                          "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"
+                        },
+                        "description": {
+                          "type": "string",
+                          "minLength": 3,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": [
+                        "enum"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "description": "A path parameter or a GraphQL variable"
+                }
+              },
+              "answer": {
+                "type": "object",
+                "properties": {
+                  "format": {
+                    "default": "json",
+                    "description": "json-string: JSON inside a JSON string",
+                    "type": "string",
+                    "enum": [
+                      "json",
+                      "json-string"
+                    ]
+                  },
+                  "rows": {
+                    "description": "Where the list is, such as items or data.blogPosts.items. Without it the answer is one record",
+                    "type": "string",
+                    "maxLength": 80,
+                    "pattern": "^\\w+(?:\\.\\w+){0,4}$"
+                  },
+                  "keyed": {
+                    "default": false,
+                    "description": "The rows are an object keyed by name instead of a list",
+                    "type": "boolean"
+                  },
+                  "total": {
+                    "description": "Where the total is. Default for a search: total_count",
+                    "type": "string",
+                    "maxLength": 80,
+                    "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+                  },
+                  "error": {
+                    "description": "A field that is present only when a 200 answer reports a failure",
+                    "type": "string",
+                    "maxLength": 80,
+                    "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+                  }
+                },
+                "additionalProperties": false,
+                "description": "How to read the answer. Default: a search has its rows in items, anything else is one record"
+              }
+            },
+            "required": [
+              "rest"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "graphql": {
+                "type": "string",
+                "minLength": 10,
+                "maxLength": 4000
+              },
+              "params": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z]\\w{0,39}$"
+                },
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "use": {
+                          "type": "string",
+                          "enum": [
+                            "store_view",
+                            "page",
+                            "limit"
+                          ],
+                          "description": "Filled in by the server: never an argument of the tool"
+                        }
+                      },
+                      "required": [
+                        "use"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "string",
+                            "integer"
+                          ]
+                        },
+                        "argument": {
+                          "description": "Name of the tool argument, when the parameter has another one",
+                          "type": "string",
+                          "maxLength": 40,
+                          "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"
+                        },
+                        "description": {
+                          "type": "string",
+                          "minLength": 3,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "enum": {
+                          "minItems": 1,
+                          "maxItems": 20,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[\\w-]{1,40}$"
+                          }
+                        },
+                        "argument": {
+                          "type": "string",
+                          "maxLength": 40,
+                          "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"
+                        },
+                        "description": {
+                          "type": "string",
+                          "minLength": 3,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": [
+                        "enum"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "description": "A path parameter or a GraphQL variable"
+                }
+              },
+              "answer": {
+                "type": "object",
+                "properties": {
+                  "format": {
+                    "default": "json",
+                    "description": "json-string: JSON inside a JSON string",
+                    "type": "string",
+                    "enum": [
+                      "json",
+                      "json-string"
+                    ]
+                  },
+                  "rows": {
+                    "description": "Where the list is, such as items or data.blogPosts.items. Without it the answer is one record",
+                    "type": "string",
+                    "maxLength": 80,
+                    "pattern": "^\\w+(?:\\.\\w+){0,4}$"
+                  },
+                  "keyed": {
+                    "default": false,
+                    "description": "The rows are an object keyed by name instead of a list",
+                    "type": "boolean"
+                  },
+                  "total": {
+                    "description": "Where the total is. Default for a search: total_count",
+                    "type": "string",
+                    "maxLength": 80,
+                    "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+                  },
+                  "error": {
+                    "description": "A field that is present only when a 200 answer reports a failure",
+                    "type": "string",
+                    "maxLength": 80,
+                    "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+                  }
+                },
+                "additionalProperties": false,
+                "description": "How to read the answer. Default: a search has its rows in items, anything else is one record"
+              }
+            },
+            "required": [
+              "graphql"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "lookups": {
+      "description": "Adds a label to an id, from a small list that is read once and cached",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "maxLength": 80,
+        "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"
+          },
+          "key": {
+            "type": "string",
+            "maxLength": 80,
+            "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 80,
+            "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+          }
+        },
+        "required": [
+          "operation",
+          "key",
+          "label"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "tools": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "maxLength": 40,
+        "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 40
+          },
+          "description": {
+            "type": "string",
+            "minLength": 30,
+            "maxLength": 600,
+            "description": "What it is for, and which neighbouring tool it is not"
+          },
+          "operation": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"
+          },
+          "fields": {
+            "minItems": 1,
+            "maxItems": 60,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+            },
+            "description": "The only fields that are ever shown"
+          },
+          "personalData": {
+            "description": "Hidden unless the project allows customer data",
+            "maxItems": 60,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$"
+            }
+          },
+          "storeScope": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "global",
+                  "hidden"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "filter": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$",
+                    "description": "A searchable field that holds the store view id"
+                  }
+                },
+                "required": [
+                  "filter"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "check": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "pattern": "^[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*){0,3}$",
+                    "description": "A field of the record that holds the store view id"
+                  }
+                },
+                "required": [
+                  "check"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "param": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "description": "A parameter with use: store_view"
+                  }
+                },
+                "required": [
+                  "param"
+                ],
+                "additionalProperties": false
+              }
+            ],
+            "description": "How the tool respects a person limited to some store views. hidden: not offered to them"
+          }
+        },
+        "required": [
+          "title",
+          "description",
+          "operation",
+          "fields",
+          "storeScope"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "apiVersion",
+    "id",
+    "version",
+    "title",
+    "operations",
+    "tools"
+  ],
+  "additionalProperties": false
+}

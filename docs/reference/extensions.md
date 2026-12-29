@@ -1,0 +1,95 @@
+# Extension manifest
+
+The reference for `storeadmin-bridge/v1` (ADR-0014). **Nothing loads extensions yet: that is phase 2.** Real examples:
+[cron](../../extensions/cronjob-manager/extension.yaml), [blog](../../extensions/magefan-blog/extension.yaml),
+[returns](../../extensions/mage-os-rma/extension.yaml). For completion in an editor, use
+[the JSON Schema](extension.schema.json); `parseManifest` also checks how the parts fit together.
+
+## Top level
+
+| Key | Meaning |
+|---|---|
+| `apiVersion` | `storeadmin-bridge/v1` |
+| `id` | kebab-case, up to 30 characters. The folder name in this repository |
+| `version` | Such as `1.0.0` |
+| `title` | Shown to people. Say "for <module> (unofficial)" |
+| `requires.modules` | Modules that make the server suggest this extension |
+| `operations` | 1 to 40 calls to the store |
+| `lookups` | Labels for ids |
+| `tools` | 1 to 20 tools over the operations |
+
+## Operations
+
+A REST operation is `rest: GET /V1/...`; a GraphQL one is `graphql: query (...) { ... }`.
+
+| Key | Meaning |
+|---|---|
+| `params` | One entry for each `{name}` in the path or `$name` in the query |
+| `search` | REST: searchable fields and their conditions. Present, even as `{}`, when the endpoint takes `searchCriteria` |
+| `sort` | REST with `search`: fields to sort by. The first is the default, newest first |
+| `answer` | How to read the answer, when it is not the usual shape |
+
+A parameter is one of:
+
+- `{ type: string }` or `{ type: integer }`: an argument of the tool
+- `{ enum: [search, tag] }`: an argument with fixed values
+- `{ use: store_view }`, `{ use: page }` or `{ use: limit }`: filled in by the server
+
+The first two take `argument`, to give it another name, and `description`.
+
+`answer` has `format` (`json`, or `json-string` for JSON inside a string), `rows` (where the list is), `keyed` (the rows
+are an object keyed by name), `total` and `error` (a field present only when a 200 answer is really a failure).
+
+## Tool arguments
+
+Never written in the manifest. They come from the operation:
+
+| In the operation | Argument |
+|---|---|
+| Path parameter or query variable | Its name, or `argument`. Required |
+| `eq` | `status`, one value |
+| `in` | `status`, a list |
+| `gteq`, `lteq` | `created_at_from`, `created_at_to`, both included |
+| `like` | `sku_contains` |
+| `search`, or `use: page` | `limit`, `cursor` |
+
+Every tool also takes the server's own arguments, such as the connection and the output format, like built-in tools.
+
+## Tools
+
+| Key | Meaning |
+|---|---|
+| name | snake_case. Served with the id in front: `search_returns` in `mage-os-rma` is `mage_os_rma_search_returns`. Up to 64 characters in all |
+| `title` | Up to 40 characters |
+| `description` | 30 to 600 characters: what it is for, which neighbouring tool it is not, whether it is paged |
+| `operation` | The operation it calls |
+| `fields` | The only fields ever shown; a dot goes into a nested object |
+| `personalData` | Those hidden unless the project allows customer data. Mark free text too |
+| `storeScope` | See below |
+
+Names start with `search_` or `find_` for a filtered list, `list_` for a plain one and `get_` for one record.
+
+The answer follows ADR-0009. A list gives rows, the total when the store reports it, and a `cursor` when there is more.
+A field the store leaves out is shown as empty, not as an error.
+
+### Store scope
+
+What happens for a person limited to some store views:
+
+| Value | Meaning |
+|---|---|
+| `{ filter: store_id }` | A search is always filtered by that field. It must be searchable with `in` |
+| `{ check: store_id }` | One record is refused when its field holds another store view |
+| `{ param: store }` | The parameter with `use: store_view` is limited to their store views |
+| `hidden` | The tool is not offered to them. Use it when the answer does not say which store it belongs to |
+| `global` | Offered to everybody: the data belongs to no store. Gives a warning |
+
+## Lookups
+
+```yaml
+lookups:
+  status_id: { operation: statuses, key: entity_id, label: label }
+```
+
+Every tool that shows `status_id` then also shows `status_id_label`. The operation must work without arguments, and
+should return a short list: it is read once and cached.

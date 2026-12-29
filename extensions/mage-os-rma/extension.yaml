@@ -1,6 +1,6 @@
 # Returns for the Mage-OS RMA module (unofficial). Written by hand from the module's public source for task P0-05.
-# DRAFT: nothing loads this file yet, and the format is frozen in P0-06.
-apiVersion: storeadmin-bridge/v1alpha1
+# Nothing loads extensions yet: that is phase 2.
+apiVersion: storeadmin-bridge/v1
 id: mage-os-rma
 version: 0.1.0
 title: Returns for Mage-OS RMA (unofficial)
@@ -25,11 +25,14 @@ operations:
     sort: [created_at, updated_at]
   get_return:
     rest: GET /V1/rma/increment-id/{incrementId}
+    params: { incrementId: { type: string, argument: return_number } }
   list_items:
     rest: GET /V1/rma/{rmaId}/items
+    params: { rmaId: { type: integer, argument: return_id } }
     search: {}
   list_comments:
     rest: GET /V1/rma/{rmaId}/comments
+    params: { rmaId: { type: integer, argument: return_id } }
     search: { is_visible_to_customer: [eq] }
     sort: [created_at]
   # Only used by the lookups below.
@@ -60,7 +63,7 @@ tools:
     title: Get a return
     description: >-
       Shows one return request by its return number. The products are in list_return_items and the conversation is in
-      list_return_comments; both take the entity_id shown here. Not paged.
+      list_return_comments; both take the entity_id shown here as return_id. Not paged.
     operation: get_return
     fields: [entity_id, increment_id, order_id, customer_id, customer_email, customer_name, store_id, status_id,
       reason_id, resolution_type_id, created_at, updated_at]
