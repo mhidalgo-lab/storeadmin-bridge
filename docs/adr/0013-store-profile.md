@@ -1,6 +1,6 @@
 # ADR-0013: Store profile: which APIs a connected store has
 
-- Status: proposed
+- Status: accepted (2026-12-29)
 - Date: 2026-12-29
 
 ## Context
