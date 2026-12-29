@@ -50,7 +50,10 @@ export interface PageSpec {
   readonly input: Pick<OperationInput, 'fields' | 'filters' | 'sort'>;
   readonly columns: readonly string[];
   readonly row: (row: Row) => Row;
-  readonly notes?: readonly string[];
+  /** Label of the block. Default: the noun. */
+  readonly source?: string;
+  /** A function is asked once every row has been read. */
+  readonly notes?: readonly string[] | (() => readonly string[]);
 }
 
 /** One page of a search as a result, with the cursor of the next one. */
@@ -71,8 +74,8 @@ export async function pageResult(call: StoreCall, spec: PageSpec): Promise<ToolO
       rows.length === 0
         ? `No ${spec.noun} found ${call.where}.`
         : `${shown(rows)}${total === undefined ? '' : ` of ${total}`} ${spec.noun} shown, ${call.where}.`,
-    notes: spec.notes ?? [],
-    blocks: [{ source: spec.noun, rows, columns: spec.columns }],
+    notes: (typeof spec.notes === 'function' ? spec.notes() : spec.notes) ?? [],
+    blocks: [{ source: spec.source ?? spec.noun, rows, columns: spec.columns }],
     structured: { items: rows, ...(total === undefined ? {} : { total }), ...next },
     resume: { rows, at: (shown) => ({ nextCursor: encodeCursor(page, from.size, binding, skip + shown) }) },
   });
@@ -141,7 +144,11 @@ export async function storeViewId(call: StoreCall): Promise<number | undefined> 
     throw new SabError(ErrorCode.InputInvalid, 'There is no store view with this code.', {
       hint: 'list_stores shows the codes.',
     });
-  return num(found['id']);
+  const id = found['id'];
+  // Without it a search would cover all store views.
+  if (!/^\d+$/.test(String(id)))
+    throw new SabError(ErrorCode.UpstreamError, 'The store does not say which id this store view has.');
+  return num(id);
 }
 
 export type Verdict = 'pass' | 'attention' | 'fail' | 'unknown';

@@ -2,7 +2,8 @@
 // The extension manifest, version 1 (ADR-0003, ADR-0014). `parseManifest` takes the parsed YAML or JSON of a manifest
 // and refuses anything it does not fully understand. A manifest is data: nothing in it is ever executed.
 import { z } from 'zod';
-import { markHidden } from '../output/hidden.ts';
+import { neutralise } from '../output/envelope.ts';
+import { forTerminal, markHidden } from '../output/hidden.ts';
 import { SECRET_FIELD_RE } from '../registry.ts';
 
 export const MANIFEST_API_VERSION = 'storeadmin-bridge/v1';
@@ -15,7 +16,7 @@ const NAME = z
 const FIELD = z
   .string()
   .max(80)
-  .regex(/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){0,3}$/, 'must be a field name, nested with dots');
+  .regex(/^(?!.*__proto__)[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){0,3}$/, 'must be a field name, nested with dots');
 const LINE = (max: number) => z.string().min(3).max(max);
 
 const CONDITIONS = ['eq', 'in', 'gteq', 'lteq', 'like'] as const;
@@ -211,9 +212,32 @@ export interface ToolArgument {
 
 /** Paths that hand out or manage access are never an operation, whatever their method. */
 export const DENIED_PATH_RE: RegExp =
-  /^\/V\d\/(?:integration|tfa|adminuisdk|applepay|payments-sdk|payments-config)(?:\/|$)/i;
+  /^\/V\d\/(?:(?:integration|tfa|passkey|analytics|adminuisdk|applepay|payments-sdk|payments-config)(?:\/|$)|customers\/[^/]+\/password(?:\/|$))/i;
 const PERSONAL_RE =
   /(?:^|[_.])(?:email|name|firstname|lastname|nickname|phone|telephone|street|address|city|postcode|comment|text|message|ip|dob|taxvat)$/i;
+/** What identifies a person whatever the module is: never searched, nor used as a label, without permission. */
+const IDENTITY_RE =
+  /(?:^|[_.])(?:email(?:_?address)?|(?:first|last|nick|customer)_?name|(?:tele)?phone(?:_?number)?|street|postcode|dob|taxvat)$/i;
+export const isIdentity = (name: string): boolean =>
+  IDENTITY_RE.test(name.replace(/([a-z0-9])([A-Z])/g, '$1_$2'));
+/** A guess from the name of a field, or of the object it is in. A person decides. */
+export const looksPersonal = (field: string): boolean =>
+  field.split('.').some((part) => PERSONAL_RE.test(part) || isIdentity(part));
+/** Names a label may have without being about a person: the name of a status or of a warehouse. A warning is enough. */
+const PLAIN_LABEL_RE = /(?:^|[_.])(?:name|text)$/i;
+/** The value of `answer.error` is shown whatever the connection allows, so it must be about a failure. */
+const FAILURE_WORD_RE = /^(?:err|errors?|faults?|fail(?:ed|ures?)?|exceptions?|problems?)$/i;
+const reportsFailure = (field: string): boolean =>
+  (field.split('.').at(-1) ?? '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .split('_')
+    .some((word) => FAILURE_WORD_RE.test(word));
+/** Arguments that every tool has. */
+const SERVER_ARGUMENTS = ['connection', 'store_view'];
+/** The name a field has in an answer: `customer.name` is shown as `customer_name`. */
+export const shownName = (field: string): string => field.replaceAll('.', '_');
+export const labelName = (field: string): string => `${shownName(field)}_label`;
+
 const SUFFIX: Readonly<Record<(typeof CONDITIONS)[number], string>> = {
   eq: '',
   in: '',
@@ -227,30 +251,72 @@ export const isPaged = (op: ManifestOperation): boolean =>
   ('rest' in op && op.search !== undefined) ||
   Object.values(op.params ?? {}).some((p) => 'use' in p && p.use === 'page');
 
+/** Whether the answer is a list for certain. The server cuts one that the store does not page into pages itself. */
+export const isList = (op: ManifestOperation): boolean =>
+  isPaged(op) || op.answer?.rows !== undefined || op.answer?.keyed === true;
+
+/** Where the value of an argument goes. */
+export type ArgumentTarget =
+  | { readonly param: string }
+  | { readonly field: string; readonly condition: (typeof CONDITIONS)[number] }
+  | 'paging';
+export interface PlannedArgument extends ToolArgument {
+  readonly target: ArgumentTarget;
+  readonly description?: string;
+}
+
 /** The arguments a tool gets from its operation: parameters, then search fields. The manifest never lists them. */
-export function toolArguments(op: ManifestOperation): Map<string, ToolArgument> {
-  const out = new Map<string, ToolArgument>();
-  const add = (name: string, arg: ToolArgument) => {
+export function argumentPlan(op: ManifestOperation): Map<string, PlannedArgument> {
+  const out = new Map<string, PlannedArgument>();
+  const add = (name: string, arg: PlannedArgument) => {
+    // Every object already has these: the value of an argument left out would be found all the same.
+    if (name in Object.prototype) throw new Error(`an argument cannot be called "${name}"`);
     if (out.has(name)) throw new Error(`two arguments are called "${name}"`);
     out.set(name, arg);
   };
   for (const [name, p] of Object.entries(op.params ?? {})) {
     if ('use' in p) continue;
-    if ('enum' in p) add(p.argument ?? name, { type: 'string', required: p.optional !== true, enum: p.enum });
-    else add(p.argument ?? name, { type: p.type, required: p.optional !== true });
+    add(p.argument ?? name, {
+      ...('enum' in p ? { type: 'string', enum: p.enum } : { type: p.type }),
+      required: p.optional !== true,
+      target: { param: name },
+      ...(p.description === undefined ? {} : { description: p.description }),
+    });
   }
   for (const [field, conditions] of Object.entries('rest' in op ? (op.search ?? {}) : {})) {
-    const name = field.replaceAll('.', '_');
-    if (conditions.includes('in')) add(name, { type: 'string[]', required: false });
-    else if (conditions.includes('eq')) add(name, { type: 'string', required: false });
-    for (const c of ['gteq', 'lteq', 'like'] as const)
-      if (conditions.includes(c)) add(`${name}${SUFFIX[c]}`, { type: 'string', required: false });
+    const search = (type: ToolArgument['type'], condition: (typeof CONDITIONS)[number]) =>
+      add(`${shownName(field)}${SUFFIX[condition]}`, { type, required: false, target: { field, condition } });
+    if (conditions.includes('in')) search('string[]', 'in');
+    else if (conditions.includes('eq')) search('string', 'eq');
+    for (const c of ['gteq', 'lteq', 'like'] as const) if (conditions.includes(c)) search('string', c);
   }
-  if (isPaged(op)) {
-    add('limit', { type: 'integer', required: false });
-    add('cursor', { type: 'string', required: false });
+  if (isList(op)) {
+    add('limit', { type: 'integer', required: false, target: 'paging' });
+    add('cursor', { type: 'string', required: false, target: 'paging' });
   }
   return out;
+}
+
+export function toolArguments(op: ManifestOperation): Map<string, ToolArgument> {
+  return new Map(
+    [...argumentPlan(op)].map(([name, a]) => [
+      name,
+      { type: a.type, required: a.required, ...(a.enum === undefined ? {} : { enum: a.enum }) },
+    ]),
+  );
+}
+
+/** A colon in a selection. In parentheses it gives an argument or a variable its value. */
+function hasAlias(document: string): boolean {
+  let inside = 0;
+  for (const c of document) {
+    if (c === '(') inside++;
+    else if (c === ')') inside--;
+    else if (c === ':' && inside < 1) return true;
+    // Unbalanced: a colon further on could not be told apart.
+    if (inside < 0) return true;
+  }
+  return inside !== 0;
 }
 
 /** What is wrong with a GraphQL document, or undefined. One named or anonymous query, no fragments, no introspection. */
@@ -258,6 +324,7 @@ export function graphqlProblem(document: string, variables: readonly string[]): 
   if (/["#]/.test(document)) return 'may not contain strings or comments: use variables';
   if (/@/.test(document)) return 'may not contain directives';
   if (/\b__/.test(document)) return 'may not use introspection';
+  if (hasAlias(document)) return 'may not rename fields (name: field): the real name must be visible';
   let depth = 0;
   let outside = '';
   let bodies = 0;
@@ -339,10 +406,14 @@ export function operationProblems(op: ManifestOperation): string[] {
     if (!op.answer?.rows?.startsWith('data.')) fail('a query needs answer.rows starting with data.');
     if (op.answer?.format === 'json-string') fail('a query answers with json');
   }
+  const error = op.answer?.error;
+  if (error !== undefined && (!reportsFailure(error) || SECRET_FIELD_RE.test(error) || looksPersonal(error)))
+    fail(
+      `answer.error: "${error}" does not look like the report of a failure, and its value is always shown`,
+    );
   const uses = params.flatMap(([, p]) => ('use' in p ? [p.use] : []));
   if (new Set(uses).size !== uses.length) fail('each use can appear once');
   if (uses.includes('page') !== uses.includes('limit')) fail('page and limit go together');
-  if (op.answer?.keyed && op.answer.rows === undefined) fail('keyed needs rows');
   try {
     for (const arg of toolArguments(op).keys())
       if (SECRET_FIELD_RE.test(arg)) fail(`argument "${arg}" looks like a secret`);
@@ -351,6 +422,17 @@ export function operationProblems(op: ManifestOperation): string[] {
   }
   return problems;
 }
+
+function reserves(op: ManifestOperation, name: string): boolean {
+  try {
+    return argumentPlan(op).has(name);
+  } catch {
+    return false; // Reported by operationProblems.
+  }
+}
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters is the point.
+const CONTROL_RE = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u2028\u2029]/;
 
 function check(m: Manifest): { errors: string[]; warnings: string[] } {
   const errors: string[] = [];
@@ -361,13 +443,32 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
     for (const problem of operationProblems(op)) errors.push(`operations.${name}: ${problem}`);
 
   for (const [field, l] of Object.entries(m.lookups ?? {})) {
-    const op = m.operations[l.operation];
+    const op = Object.hasOwn(m.operations, l.operation) ? m.operations[l.operation] : undefined;
     used.add(l.operation);
     if (op === undefined) errors.push(`lookups.${field}: there is no operation "${l.operation}"`);
-    else if ([...toolArguments(op).values()].some((a) => a.required))
+    // An operation that is wrong in itself is reported above, and its arguments cannot be derived.
+    else if (operationProblems(op).length === 0 && [...toolArguments(op).values()].some((a) => a.required))
       errors.push(`lookups.${field}: its operation may not need arguments`);
     if (!Object.values(m.tools).some((t) => t.fields.includes(field)))
       errors.push(`lookups.${field}: no tool shows this field`);
+    for (const f of [l.key, l.label]) {
+      if (SECRET_FIELD_RE.test(f)) errors.push(`lookups.${field}: "${f}" looks like a secret`);
+      if (isIdentity(f))
+        errors.push(`lookups.${field}: "${f}" looks like personal data, which cannot be a label`);
+    }
+    if (looksPersonal(l.label) && !isIdentity(l.label)) {
+      if (PLAIN_LABEL_RE.test(l.label)) warnings.push(`lookups.${field}: "${l.label}" may be personal data`);
+      else errors.push(`lookups.${field}: "${l.label}" looks like personal data, which cannot be a label`);
+    }
+  }
+
+  // A label is shown whatever the connection allows, so it cannot be what a tool hides for the same rows.
+  for (const [field, l] of Object.entries(m.lookups ?? {})) {
+    const hidden = Object.values(m.tools).flatMap((t) =>
+      t.operation === l.operation ? (t.personalData ?? []) : [],
+    );
+    if (hidden.some((p) => l.label === p || l.label.startsWith(`${p}.`)))
+      errors.push(`lookups.${field}: "${l.label}" is personal data, which cannot be a label`);
   }
 
   for (const [name, t] of Object.entries(m.tools)) {
@@ -377,23 +478,47 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
     const secret = t.fields.filter((f) => SECRET_FIELD_RE.test(f));
     if (secret.length > 0) fail(`field(s) ${secret.join(', ')} look like secrets`);
     if (new Set(t.fields).size !== t.fields.length) fail('a field is listed twice');
-    const stray = (t.personalData ?? []).filter((f) => !t.fields.includes(f));
-    if (stray.length > 0) fail(`personalData lists ${stray.join(', ')}, which fields does not`);
-    const unmarked = t.fields.filter((f) => PERSONAL_RE.test(f) && !t.personalData?.includes(f));
+    const shown = t.fields.flatMap((f) => [
+      shownName(f),
+      ...(Object.hasOwn(m.lookups ?? {}, f) ? [labelName(f)] : []),
+    ]);
+    const twice = shown.filter((n, i) => shown.indexOf(n) !== i);
+    if (twice.length > 0 && new Set(t.fields).size === t.fields.length)
+      fail(`two fields would be shown as ${[...new Set(twice)].join(', ')}`);
+    const marked = t.personalData ?? [];
+    const isMarked = (f: string) =>
+      marked.some((p) => f === p || f.startsWith(`${p}.`) || shownName(f) === shownName(p));
+    const unmarked = t.fields.filter((f) => looksPersonal(f) && !isMarked(f));
     if (unmarked.length > 0) warnings.push(`tools.${name}: ${unmarked.join(', ')} may be personal data`);
-    const op = m.operations[t.operation];
+    if (t.fields.some((f) => shownName(f) === '__proto__')) fail('a field would be shown as __proto__');
+    const op = Object.hasOwn(m.operations, t.operation) ? m.operations[t.operation] : undefined;
     if (op === undefined) {
       fail(`there is no operation "${t.operation}"`);
       continue;
     }
+    const asked = [
+      ...Object.keys(('rest' in op ? op.search : undefined) ?? {}),
+      ...Object.keys(op.params ?? {}),
+    ];
+    const stray = marked.filter((f) => !t.fields.includes(f) && !asked.includes(f));
+    if (stray.length > 0)
+      fail(`personalData lists ${stray.join(', ')}, which the tool neither shows nor takes`);
+    const searched = asked.filter(
+      (f) => looksPersonal(f) && !isIdentity(f) && !isMarked(f) && !unmarked.includes(f),
+    );
+    if (searched.length > 0)
+      warnings.push(`tools.${name}: ${searched.join(', ')} can be searched by, and may be personal data`);
+    for (const name of SERVER_ARGUMENTS)
+      if (reserves(op, name)) fail(`the argument "${name}" belongs to the server: give it another name`);
     const scope = t.storeScope;
     if (scope === 'global') warnings.push(`tools.${name}: shown to people limited to some stores`);
     if (typeof scope === 'object') {
       if ('filter' in scope) {
-        const conditions = 'rest' in op ? op.search?.[scope.filter] : undefined;
+        const search = 'rest' in op ? (op.search ?? {}) : {};
+        const conditions = Object.hasOwn(search, scope.filter) ? search[scope.filter] : undefined;
         if (!conditions?.includes('in')) fail(`storeScope.filter needs "${scope.filter}" searchable with in`);
       } else if ('check' in scope) {
-        if (op.answer?.rows !== undefined || isPaged(op)) fail('storeScope.check is for a single record');
+        if (isList(op)) fail('storeScope.check is for a single record');
         if (!t.fields.includes(scope.check)) fail('storeScope.check must be one of the fields');
       } else {
         const p = op.params?.[scope.param];
@@ -412,22 +537,41 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
     for (const [p, v] of Object.entries(op.params ?? {}))
       if (!('use' in v) && v.description !== undefined)
         texts.push([`operations.${name}.params.${p}`, v.description]);
+  for (const [name, op] of Object.entries(m.operations))
+    if ('graphql' in op) texts.push([`operations.${name}.graphql`, op.graphql.replaceAll('\t', ' ')]);
   for (const [where, text] of texts) {
     // The person who installs it must be able to see everything the model will read.
-    if (markHidden(text) !== text) errors.push(`${where}: contains characters a person cannot see`);
-    if (/untrusted[\s_-]*data/i.test(text)) errors.push(`${where}: may not mention the data envelope`);
+    if (markHidden(text) !== text || CONTROL_RE.test(text))
+      errors.push(`${where}: contains characters a person cannot see`);
+    if (text.includes('\n') && !/\.(?:description|graphql)$/.test(where))
+      errors.push(`${where}: must be one line`);
+    if (neutralise(text) !== text) errors.push(`${where}: may not mention the data envelope`);
   }
   if (!/unofficial/i.test(m.title)) warnings.push('title: say that the extension is unofficial (ADR-0002)');
   return { errors, warnings };
 }
 
-/** Never throws. The messages name places in the manifest, and repeat only names that have passed the format check. */
+type Issue = z.core.$ZodIssue;
+
+/** "Invalid input" says nothing: of the forms a value can have, the messages of the one it is closest to. */
+function closest(issue: Issue): Issue[] {
+  if (issue.code !== 'invalid_union' || issue.errors.length === 0) return [issue];
+  const distance = (issues: readonly Issue[]) =>
+    issues.length + (issues.some((i) => i.code === 'unrecognized_keys') ? 100 : 0);
+  const [first, second] = [...issue.errors].sort((a, b) => distance(a) - distance(b));
+  if (first === undefined || (second !== undefined && distance(first) === distance(second))) return [issue];
+  return first.flatMap((i) => closest({ ...i, path: [...issue.path, ...i.path] }));
+}
+
+/** Never throws. The messages name places in the manifest; names of unknown keys are made safe for a terminal. */
 export function parseManifest(input: unknown): ManifestCheck {
   const parsed = manifestSchema.safeParse(input);
   if (!parsed.success) {
     const errors = parsed.error.issues
+      .flatMap(closest)
       .slice(0, 20)
-      .map((i) => `${i.path.map(String).join('.').slice(0, 120) || 'manifest'}: ${i.message.slice(0, 200)}`);
+      .map((i) => `${i.path.map(String).join('.').slice(0, 120) || 'manifest'}: ${i.message.slice(0, 200)}`)
+      .map(forTerminal);
     return { errors, warnings: [] };
   }
   const { errors, warnings } = check(parsed.data);

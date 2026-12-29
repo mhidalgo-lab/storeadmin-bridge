@@ -28,6 +28,8 @@ export interface Connection {
   readonly storeView?: string;
   /** Packs switched on. Absent: the default ones. */
   readonly packs?: readonly string[];
+  /** Ids of the extensions switched on. Absent: none. */
+  readonly extensions?: readonly string[];
   /** Show personal data of customers. */
   readonly customerData: boolean;
 }

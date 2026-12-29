@@ -51,12 +51,13 @@ describe('registry', () => {
       tools: [tool({ name: `get_${id}`, pack: id })],
     });
     const r = new ToolRegistry().registerPack(pack('a', true)).registerPack(pack('b', false));
-    expect([r.packOn('a', undefined), r.packOn('b', undefined), r.packOn('x', undefined)]).toEqual([
+    expect([r.packOn('a', {}), r.packOn('b', {}), r.packOn('x', {})]).toEqual([true, false, false]);
+    const only = { packs: ['b'] };
+    expect([r.packOn('a', only), r.packOn('b', only), r.packOn('core', { packs: [] })]).toEqual([
+      false,
       true,
-      false,
-      false,
+      true,
     ]);
-    expect([r.packOn('a', ['b']), r.packOn('b', ['b']), r.packOn('core', [])]).toEqual([false, true, true]);
   });
 
   it.each([

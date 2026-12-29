@@ -16,7 +16,8 @@ try {
   const tarball = readdirSync(work).find((f) => f.endsWith('.tgz'));
   if (!tarball) throw new Error('pnpm pack produced no tarball');
   const listing = execFileSync('tar', ['-tzf', join(work, tarball)], { encoding: 'utf8' });
-  for (const required of ['package/dist/index.mjs', 'package/NOTICE', 'package/LICENSE'])
+  const bundled = readdirSync(join(ROOT, 'extensions')).map((id) => `package/dist/extensions/${id}.yaml`);
+  for (const required of ['package/dist/index.mjs', 'package/NOTICE', 'package/LICENSE', ...bundled])
     if (!listing.includes(required)) throw new Error(`tarball is missing ${required}`);
   if (/package\/src\//.test(listing)) throw new Error('tarball contains sources');
   const app = join(work, 'app');
@@ -30,6 +31,9 @@ try {
   const version = execFileSync(bin, ['version'], { encoding: 'utf8' }).trim();
   if (!execFileSync(bin, ['help'], { encoding: 'utf8' }).includes('not affiliated with Adobe'))
     throw new Error('help text lost the disclaimer');
+  for (const id of readdirSync(join(ROOT, 'extensions')))
+    if (!execFileSync(bin, ['extension', 'check', id], { encoding: 'utf8' }).includes('sha256:'))
+      throw new Error(`the extension ${id} cannot be read from the package`);
   console.log(`check-package: OK (storeadmin-bridge ${version})`);
 } finally {
   rmSync(work, { recursive: true, force: true });

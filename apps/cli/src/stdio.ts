@@ -19,14 +19,16 @@ import {
   systemClock,
   type ToolContext,
   Toolset,
+  TtlCache,
   webCryptoRandom,
 } from '@storeadmin-bridge/core';
 import type { Config, Env } from './config.ts';
+import { type LoadedExtensions, loadExtensions } from './extension/load.ts';
 import { LoginFile, stateDir } from './logins.ts';
 import { ProfileFile } from './profile-file.ts';
 
 /** A look at a store may read its list of endpoints, which is much larger than the answer of a tool. */
-const LOOK = { maxResponseBytes: 16 * 1024 * 1024, requestTimeoutMs: 30_000, callBudget: 15 };
+export const LOOK = { maxResponseBytes: 16 * 1024 * 1024, requestTimeoutMs: 30_000, callBudget: 15 };
 
 export interface Host {
   readonly toolset: Toolset;
@@ -38,10 +40,15 @@ export interface HostOptions {
   /** The tools that are offered may have changed. */
   readonly onChange?: () => void;
   readonly fetch?: FetchLike;
+  readonly extensions?: LoadedExtensions;
 }
 
+/** Labels of extensions: small lists that rarely change. */
+const LABELS = { max: 200, ttlMs: 600_000 };
+
 /** Everything that lives as long as the process. */
-export function createHost(config: Config, env: Env, logger: Logger, options: HostOptions = {}): Host {
+export function createHost(given: Config, env: Env, logger: Logger, options: HostOptions = {}): Host {
+  const config = options.extensions === undefined ? given : { ...given, ...options.extensions.switched };
   const { limits } = config;
   const dir = stateDir(env);
   const stores = createStores(config.connections, config.defaultConnection, {
@@ -65,7 +72,14 @@ export function createHost(config: Config, env: Env, logger: Logger, options: Ho
       options.onChange?.();
     },
   });
-  const toolset = new Toolset({ registry: builtInRegistry(), stores, profiles, maxCost: limits.callBudget });
+  const toolset = new Toolset({
+    registry: options.extensions?.registry ?? builtInRegistry(),
+    stores,
+    profiles,
+    available: options.extensions?.available ?? [],
+    maxCost: limits.callBudget,
+  });
+  const labels = new TtlCache<ReadonlyMap<string, string>>({ ...LABELS, clock: systemClock });
   return {
     toolset,
     profiles,
@@ -78,6 +92,7 @@ export function createHost(config: Config, env: Env, logger: Logger, options: Ho
       limits,
       stores,
       toolset,
+      labels,
       grantedTools: [],
     }),
   };
@@ -85,9 +100,11 @@ export function createHost(config: Config, env: Env, logger: Logger, options: Ho
 
 export async function startStdio(config: Config, env: Env): Promise<void> {
   const logger = createLogger({ level: config.logLevel });
+  const extensions = await loadExtensions(config);
   const servers = new Set<ChangingServer>();
   const offered = () => host.toolset.offered().map((t) => t.name);
   const host = createHost(config, env, logger, {
+    extensions,
     onChange: () => {
       const names = offered();
       for (const s of servers) s.offer(names);
@@ -95,6 +112,8 @@ export async function startStdio(config: Config, env: Env): Promise<void> {
   });
   await host.profiles.load();
   host.profiles.start();
+  for (const { manifest: m, digest } of extensions.loaded)
+    logger.info('extension', { id: m.id, version: m.version, digest });
   logger.info('serving', { tools: offered().length, stores: config.connections.length });
   serveStdio(() => {
     const built = buildChangingServer({

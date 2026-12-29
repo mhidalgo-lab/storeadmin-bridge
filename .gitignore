@@ -26,3 +26,6 @@ live/results/
 eval-report*.md
 eval-report*.json
 *.tgz
+
+# Worktrees of coding agents
+.claude/worktrees/

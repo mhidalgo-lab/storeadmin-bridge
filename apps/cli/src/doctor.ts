@@ -14,10 +14,13 @@ import {
   signInOf,
 } from '@storeadmin-bridge/core';
 import { type Config, ConfigError, type Env, loadConfig } from './config.ts';
+import { type LoadedExtensions, loadExtensions } from './extension/load.ts';
+import { probeExtension } from './extension/probe.ts';
 import type { Io } from './main.ts';
 import { createHost, type Host } from './stdio.ts';
 
 type Mark = 'ok' | 'note' | 'problem';
+export type Say = (mark: Mark, text: string) => void;
 
 /** What `doctor` adds to the text of an error, where people usually get stuck. */
 const EXTRA: Partial<Record<string, string>> = {
@@ -59,25 +62,42 @@ export async function doctor(name: string | undefined, { env, io, fetch }: Docto
     );
     return 2;
   }
-  const host = createHost(config, env, createLogger({ level: 'error' }), { ...(fetch ? { fetch } : {}) });
+  let extensions: LoadedExtensions;
+  try {
+    extensions = await loadExtensions(config);
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    io.err(error.message);
+    return 2;
+  }
+  const host = createHost(config, env, createLogger({ level: 'error' }), {
+    extensions,
+    ...(fetch ? { fetch } : {}),
+  });
   let problems = 0;
-  for (const connection of wanted) {
+  // With the extensions that the environment turns on for all of them.
+  const switched = extensions.switched.connections.filter((c) => wanted.some((w) => w.name === c.name));
+  for (const connection of switched) {
     io.out(`${connection.name}: ${connection.url}, ${signInOf(connection)}`);
-    await examine(host, connection, (mark, text) => {
+    const say: Say = (mark, text) => {
       if (mark === 'problem') problems++;
       io.out(`  ${mark.padEnd(8)}${text}`);
-    });
+    };
+    if (!(await examine(host, connection, say))) continue;
+    for (const e of extensions.loaded)
+      if (connection.extensions?.includes(e.manifest.id)) await probeExtension(host, connection, e, say);
   }
   io.out(problems === 0 ? 'Everything works.' : `${problems} problem(s) found.`);
   return problems === 0 ? 0 : 1;
 }
 
-const explain = (error: unknown): string => {
+export const explain = (error: unknown): string => {
   if (!isSabError(error)) throw error;
   return [`${error.message} (${error.code})`, error.hint, EXTRA[error.code]].filter(Boolean).join(' ');
 };
 
-async function examine(host: Host, connection: Connection, say: (mark: Mark, text: string) => void) {
+/** False when nothing else is worth asking. */
+async function examine(host: Host, connection: Connection, say: Say): Promise<boolean> {
   const session = host.contextFor().stores.session(connection.name);
   const run = (a: Access) => {
     // A budget of its own for each question. In the store view of the connection, as the tools ask.
@@ -97,19 +117,25 @@ async function examine(host: Host, connection: Connection, say: (mark: Mark, tex
     } catch (error) {
       if (!isSabError(error)) throw error;
       if (error.code === ErrorCode.NotFound) say('ok', access.permission);
-      else if (HOPELESS.has(error.code)) return say('problem', explain(error));
-      else if (error.code === ErrorCode.UpstreamForbidden && error.details?.['status'] === undefined)
+      else if (HOPELESS.has(error.code)) {
+        say('problem', explain(error));
+        return false;
+      } else if (error.code === ErrorCode.UpstreamForbidden && error.details?.['status'] === undefined)
         say(access.optional ? 'note' : 'problem', `${access.permission}: no permission. ${without}`);
       else if (access.optional && error.code === ErrorCode.NotSupported)
         say('note', `${access.permission}: this store does not have it. ${without}`);
       else say(access.optional ? 'note' : 'problem', `${access.permission}: ${explain(error)} ${without}`);
     }
   }
-  const off = host.toolset.unavailable(connection);
+  const ofExtensions = new Set(host.toolset.extensions(connection).flatMap((e) => e.unavailable));
+  const off = host.toolset.unavailable(connection).filter((t) => !ofExtensions.has(t));
   if (off.length > 0) say('note', `Tools not offered for this store: ${off.join(', ')}.`);
+  for (const e of host.toolset.suggested(connection))
+    say('note', `The store has ${e.found.join(' and ')}: the extension "${e.id}" can read it. It is off.`);
+  return true;
 }
 
-function about(p: StoreProfile, say: (mark: Mark, text: string) => void): void {
+function about(p: StoreProfile, say: Say): void {
   if (p.modules !== undefined)
     say(
       'ok',

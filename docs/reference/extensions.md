@@ -1,6 +1,6 @@
 # Extension manifest
 
-The reference for `storeadmin-bridge/v1` (ADR-0014). **Nothing loads extensions yet: that is phase 2.** Real examples:
+The reference for `storeadmin-bridge/v1` (ADR-0014). To turn one on: [configuration](configuration.md#extensions). Real examples:
 [cron](../../extensions/cronjob-manager/extension.yaml), [blog](../../extensions/magefan-blog/extension.yaml),
 [returns](../../extensions/mage-os-rma/extension.yaml). For completion in an editor, use
 [the JSON Schema](extension.schema.json); `parseManifest` also checks how the parts fit together.
@@ -50,10 +50,14 @@ stock:
 The first two take `argument`, to give it another name, and `description`.
 
 An answer that is a plain list is read as rows without saying so. One that is a bare number, text or `true` is a record
-with the field `value`.
+with the field `value`, and so is each row of a list of them.
 
 `answer` has `format` (`json`, or `json-string` for JSON inside a string), `rows` (where the list is), `keyed` (the rows
-are an object keyed by name), `total` and `error` (a field present only when a 200 answer is really a failure).
+are an object keyed by name, or a list of such objects; without `rows` it is the whole answer), `total` and
+`error` (a field present only when a 200 answer is really a failure). The value of `error` is shown whatever the connection
+allows, so its name must say that it is one: `error`, `error_message`, `fault`.
+
+A GraphQL query may not rename fields (`title: email`): the person who reviews it must see the real names.
 
 ## Tool arguments
 
@@ -66,9 +70,12 @@ Never written in the manifest. They come from the operation:
 | `in` | `status`, a list |
 | `gteq`, `lteq` | `created_at_from`, `created_at_to`, both included |
 | `like` | `sku_contains` |
-| `search`, or `use: page` | `limit`, `cursor` |
+| `search`, `use: page`, or an answer with `rows` | `limit`, `cursor` |
 
-Every tool also takes the server's own arguments, such as the connection and the output format, like built-in tools.
+Every tool also takes `connection` and `store_view`, so no argument may have one of these names.
+
+An argument about customer data (in `personalData`, or with a name such as `email`, `phone` or `customer_name`) is refused where the
+connection does not allow customer data.
 
 ## Tools
 
@@ -79,13 +86,20 @@ Every tool also takes the server's own arguments, such as the connection and the
 | `description` | 30 to 600 characters: what it is for, which neighbouring tool it is not, whether it is paged |
 | `operation` | The operation it calls |
 | `fields` | The only fields ever shown; a dot goes into a nested object |
-| `personalData` | Those hidden unless the project allows customer data. Mark free text too |
+| `personalData` | Those hidden unless the project allows customer data. Mark free text too, and search fields or parameters about a person even if they are not shown |
 | `storeScope` | See below |
 
 Names start with `search_` or `find_` for a filtered list, `list_` for a plain one and `get_` for one record.
 
 The answer follows ADR-0009. A list gives rows, the total when the store reports it, and a `cursor` when there is more.
 A field the store leaves out is shown as empty, not as an error.
+
+- `customer.name` is shown as `customer_name`. Two fields may not end up with the same name.
+- A field that holds an object is not shown, and a note says so: declare the parts you want, such as `address.city`.
+- HTML becomes plain text. Long texts of one record get a block of their own.
+- A list the store does not page is paged by the server when `answer.rows` says where it is. Without `rows`, only its first
+  100 rows are shown.
+- Descriptions may name other tools of the extension as they are written here: the model reads the served name.
 
 ### Store scope
 
@@ -94,7 +108,7 @@ What happens for a person limited to some store views:
 | Value | Meaning |
 |---|---|
 | `{ filter: store_id }` | A search is always filtered by that field. It must be searchable with `in` |
-| `{ check: store_id }` | One record is refused when its field holds another store view |
+| `{ check: store_id }` | One record is refused when its field holds another store view. 0, all store views, is refused too when one is asked for |
 | `{ param: store }` | The parameter with `use: store_view` is limited to their store views |
 | `hidden` | The tool is not offered to them. Use it when the answer does not say which store it belongs to |
 | `global` | Offered to everybody: the data belongs to no store. Gives a warning |
@@ -107,4 +121,24 @@ lookups:
 ```
 
 Every tool that shows `status_id` then also shows `status_id_label`. The operation must work without arguments, and
-should return a short list: it is read once and cached.
+should return a short list: its first 100 rows are read and kept for ten minutes. If it cannot be read, the tool answers
+without labels and says so. A label may not be a secret or
+about a person: it is shown even where customer data is off. `name` is allowed with a warning.
+
+## Tests file
+
+`storeadmin-bridge extension test <file or id> [tests file]` calls the tools with invented answers, without a store. The file
+is `tests.yaml` next to the manifest unless you name another. Unknown keys are refused.
+
+| Key of a case | Meaning |
+|---|---|
+| `name`, `tool` | One line that says what it proves, and the tool by its short name |
+| `args` | Arguments of the tool, `store_view` included |
+| `customer_data` | `true` when the connection allows it. Default `false` |
+| `answers` | By operation name, the body the store answers with. Another status: `{ http_status: 404, body: ... }`. `store_views` replaces the invented `default` (1) and `fr` (2) |
+| `expect.rows` | Number of rows. One record is 1 |
+| `expect.error` | The error code. Without it the call must succeed |
+| `expect.shows`, `expect.hides` | Texts that must, and must not, be in the answer |
+
+A case fails when the tool asks for something it has no answer for. Fields, tools and operations that no case covers are
+warnings.

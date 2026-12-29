@@ -49,7 +49,7 @@ tools:
     storeScope: hidden
   list_categories:
     title: List blog categories
-    description: Lists the blog categories with their ids, for use in find_posts with find_by category. Not paged.
+    description: Lists the blog categories with their ids, for use in find_posts with find_by category. Paged.
     operation: categories
     fields: [category_id, title, identifier, parent_category_id, posts_count, is_active]
     storeScope: { param: store }

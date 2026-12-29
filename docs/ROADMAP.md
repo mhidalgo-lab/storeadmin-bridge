@@ -52,7 +52,7 @@ Phase 8 blocks nothing: without a SaaS tenant it ships as experimental, or waits
 
 ## Task index
 
-Phases 0 and 1 have task files. Later phases get theirs when they start, so they can use what was learned.
+Phases 0 to 2 have task files. Later phases get theirs when they start, so they can use what was learned.
 
 ### Phase 0: Foundations and spikes
 
@@ -81,15 +81,15 @@ Phases 0 and 1 have task files. Later phases get theirs when they start, so they
 
 | ID | Task | Priority | Depends on |
 |---|---|---|---|
-| P2-01 | Manifest parser, validation and version digest | high | P1-06 |
-| P2-02 | Extension runtime: REST GET and fixed GraphQL queries, field projection, envelope | high | P2-01 |
-| P2-03 | Requirement checks: does this store have the endpoints, and may the credential call them | high | P2-02 |
-| P2-04 | Local configuration: extensions and settings on/off per connection | high | P2-02 |
-| P2-05 | `extension init --from-store`: draft a manifest from the store's schema | high | P2-03 |
-| P2-06 | `extension check` and `extension test` with recorded, invented fixtures | medium | P2-02 |
-| P2-07 | Hostile-manifest and fuzz tests | high | P2-02 |
-| P2-08 | Authoring guide and the three reference extensions: cron manager, blog, returns (RESEARCH.md) | medium | P2-05, P2-06 |
-| P2-09 | Review, live check with one real custom module, release | high | all of the phase |
+| P2-01 | [Manifest parser, validation and version digest](tasks/phase-2/P2-01-manifest-parser-and-digest.md) | high | P1-06 |
+| P2-02 | [Extension runtime: REST GET and fixed GraphQL queries, field projection, envelope](tasks/phase-2/P2-02-extension-runtime.md) | high | P2-01 |
+| P2-03 | [Requirement checks: does this store have the endpoints, and may the credential call them](tasks/phase-2/P2-03-requirement-checks.md) | high | P2-02 |
+| P2-04 | [Local configuration: extensions on/off per connection](tasks/phase-2/P2-04-local-configuration.md) | high | P2-02 |
+| P2-05 | [`extension init --from-store`: draft a manifest from the store's schema](tasks/phase-2/P2-05-extension-init.md) | high | P2-03 |
+| P2-06 | [`extension check` and `extension test` with recorded, invented fixtures](tasks/phase-2/P2-06-extension-test.md) | medium | P2-02 |
+| P2-07 | [Hostile-manifest and fuzz tests](tasks/phase-2/P2-07-hostile-manifests.md) | high | P2-02 |
+| P2-08 | [Authoring guide and the three reference extensions: cron manager, blog, returns (RESEARCH.md)](tasks/phase-2/P2-08-authoring-guide.md) | medium | P2-05, P2-06 |
+| P2-09 | [Review, live check with one real custom module, release](tasks/phase-2/P2-09-second-release.md) | high | all of the phase |
 
 ### Phase 3: Team server
 

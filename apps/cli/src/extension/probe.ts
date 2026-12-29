@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: Apache-2.0
+// Whether a store can run the tools of an extension, and whether the credential may: asks each endpoint that needs no
+// argument for one row, and looks the others up in the store's own list. Shows no data of the store.
+import {
+  type Connection,
+  ErrorCode,
+  type Extension,
+  hasModule,
+  hasOperation,
+  isSabError,
+  type Manifest,
+  type Operation,
+  runOperation,
+  servedName,
+  toolArguments,
+} from '@storeadmin-bridge/core';
+import { explain, type Say } from '../doctor.ts';
+import type { Host } from '../stdio.ts';
+
+/** The tools that need an operation, by the name a client sees. */
+const usersOf = (m: Manifest, operation: string): string[] =>
+  Object.entries(m.tools)
+    .filter(
+      ([, t]) => t.operation === operation || t.fields.some((f) => m.lookups?.[f]?.operation === operation),
+    )
+    .map(([name]) => servedName(m.id, name));
+
+const fieldsOf = (m: Manifest, operation: string): string[] => {
+  const tool = Object.values(m.tools).find((t) => t.operation === operation);
+  const lookup = Object.values(m.lookups ?? {}).find((l) => l.operation === operation);
+  return tool !== undefined ? tool.fields.slice(0, 1) : lookup !== undefined ? [lookup.key] : [];
+};
+
+export async function probeExtension(
+  host: Host,
+  connection: Connection,
+  { manifest: m }: Extension,
+  say: Say,
+): Promise<void> {
+  const profile = host.profiles.get(connection.name);
+  const modules = m.requires?.modules ?? [];
+  const absent = modules.length > 0 && modules.every((x) => hasModule(profile, x) === false);
+  if (absent) return say('problem', `${m.id}: the store does not have the module ${modules.join(' or ')}.`);
+  const session = host.contextFor().stores.session(connection.name);
+  for (const [name, source] of Object.entries(m.operations)) {
+    const op: Operation = { ...source, id: `${m.id}.${name}` };
+    const what = `${m.id}: ${'rest' in op ? op.rest : `GraphQL query ${name}`}`;
+    const without = `Affects ${usersOf(m, name).join(', ')}.`;
+    if (!hasOperation(profile, op)) {
+      say(
+        'problem',
+        `${what}: the credential has no permission, or the module has another version. ${without}`,
+      );
+      continue;
+    }
+    if ([...toolArguments(op).values()].some((a) => a.required)) {
+      say(
+        profile?.reads === undefined || !('rest' in op) ? 'note' : 'ok',
+        `${what}: ${profile?.reads === undefined || !('rest' in op) ? 'not tried, because it needs an argument' : 'listed by the store'}`,
+      );
+      continue;
+    }
+    try {
+      await runOperation(host.contextFor(), session, op, { fields: fieldsOf(m, name), limit: 1 });
+      say('ok', what);
+    } catch (error) {
+      if (!isSabError(error)) throw error;
+      if (error.code === ErrorCode.UpstreamForbidden) say('problem', `${what}: no permission. ${without}`);
+      else say('problem', `${what}: ${explain(error)} ${without}`);
+    }
+  }
+}

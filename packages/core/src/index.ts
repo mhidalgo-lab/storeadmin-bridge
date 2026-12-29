@@ -12,13 +12,23 @@ export * from './commerce/session.ts';
 export * from './commerce/stores.ts';
 export * from './context.ts';
 export * from './errors.ts';
+export {
+  draftManifest,
+  type ManifestDraft,
+  type ModuleEndpoints,
+  readableModules,
+} from './extensions/draft.ts';
+export * from './extensions/fixtures.ts';
 export * from './extensions/manifest.ts';
+export { extensionInfo, extensionPack, servedDescription } from './extensions/runtime.ts';
+export * from './extensions/text.ts';
 export * from './http/limiter.ts';
 export { readCapped } from './http/read.ts';
 export * from './logger.ts';
 export { type FetchLike, noRedirects, outboundFetch } from './outbound.ts';
 export { envelope, newEnvelopeId, UNTRUSTED_NOTICE } from './output/envelope.ts';
 export { formatRows, type OutputFormat } from './output/format.ts';
+export { forTerminal } from './output/hidden.ts';
 export { cleanStructured, RESULT_META_KEY, shapeResult } from './output/result.ts';
 export { cleanText, htmlToText } from './output/text.ts';
 export { bindingHash, decodeCursor, encodeCursor } from './paging.ts';

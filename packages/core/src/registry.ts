@@ -7,13 +7,31 @@ const PACK_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
 /** Input property names that look like secrets: secrets are never tool arguments. */
 export const SECRET_FIELD_RE: RegExp =
-  /token|api[_-]?key|apikey|password|passwd|secret|authorization|cookie|session|credential|private[_-]?key|signature|\botp\b/i;
+  /token|api[_-]?key|apikey|password|passwd|secret|authorization|cookie|session|credential|(?:private|consumer|access|encryption|license)[_-]?key|protect[_-]?code|^confirmation$|signature|\botp\b/i;
 
 export class RegistryError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'RegistryError';
   }
+}
+
+/** What is known of an extension without its operations. */
+export interface ExtensionInfo {
+  readonly id: string;
+  readonly version: string;
+  readonly title: string;
+  /** Of the whole manifest: `sha256:...`. */
+  readonly digest: string;
+  /** Modules that suggest it for a store. */
+  readonly modules: readonly string[];
+}
+
+/** What a connection switches on. */
+export interface Switches {
+  /** Absent: the default ones. */
+  readonly packs?: readonly string[];
+  readonly extensions?: readonly string[];
 }
 
 /** A group of tools that a project switches on or off (ADR-0003). Built in here, or one per extension. */
@@ -23,6 +41,8 @@ export interface Pack {
   readonly title: string;
   /** On when a connection does not say which packs it wants. */
   readonly byDefault: boolean;
+  /** Present when it is an extension: then a connection must name it. */
+  readonly extension?: ExtensionInfo;
   readonly tools: readonly ToolDefinition[];
 }
 
@@ -63,6 +83,21 @@ export function collectPropertyNames(schema: unknown, out: Set<string> = new Set
   return out;
 }
 
+/** Characters that these tools add to the tool list, which a client sends to its model on every turn. */
+export function catalogueSize(tools: readonly ToolDefinition[]): number {
+  return tools.reduce(
+    (n, t) =>
+      n +
+      JSON.stringify({
+        name: t.name,
+        title: t.title,
+        description: t.description,
+        inputSchema: inputJsonSchema(t),
+      }).length,
+    0,
+  );
+}
+
 /** The JSON Schema (2020-12) clients see for a tool's input. */
 export function inputJsonSchema(def: Pick<ToolDefinition, 'inputSchema'>): Record<string, unknown> {
   return z.toJSONSchema(def.inputSchema, { target: 'draft-2020-12', io: 'input' }) as Record<string, unknown>;
@@ -87,7 +122,14 @@ export class ToolRegistry {
     if (pack.tools.length === 0) fail('has no tools');
     const stray = pack.tools.find((t) => t.pack !== pack.id);
     if (stray !== undefined) fail(`holds "${stray.name}", which says it belongs to another pack`);
-    for (const tool of pack.tools) this.register(tool);
+    const before = new Set(this.#tools.keys());
+    try {
+      for (const tool of pack.tools) this.register(tool);
+    } catch (error) {
+      // All of it or nothing.
+      for (const name of this.#tools.keys()) if (!before.has(name)) this.#tools.delete(name);
+      throw error;
+    }
     this.#packs.set(pack.id, pack);
     return this;
   }
@@ -96,10 +138,16 @@ export class ToolRegistry {
     return [...this.#packs.values()];
   }
 
-  /** Whether a pack is on for a connection that asks for `wanted` packs (absent: the default ones). */
-  packOn(id: string, wanted: readonly string[] | undefined): boolean {
+  pack(id: string): Pack | undefined {
+    return this.#packs.get(id);
+  }
+
+  /** Whether a connection has a pack or an extension switched on. */
+  packOn(id: string, wanted: Switches): boolean {
     if (id === CORE_PACK) return true;
-    return wanted === undefined ? this.#packs.get(id)?.byDefault === true : wanted.includes(id);
+    const pack = this.#packs.get(id);
+    if (pack?.extension !== undefined) return wanted.extensions?.includes(id) === true;
+    return wanted.packs === undefined ? pack?.byDefault === true : wanted.packs.includes(id);
   }
 
   register(def: ToolDefinition): this {

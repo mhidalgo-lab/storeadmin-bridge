@@ -1,5 +1,4 @@
-# Returns for the Mage-OS RMA module (unofficial). Written by hand from the module's public source for task P0-05.
-# Nothing loads extensions yet: that is phase 2.
+# Returns for the Mage-OS RMA module (unofficial). Written from the module's public source.
 apiVersion: storeadmin-bridge/v1
 id: mage-os-rma
 version: 0.1.0

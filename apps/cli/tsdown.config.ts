@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'tsdown';
+
+/** Read as text, so that the build does not load the sources of the server. */
+const BUNDLED = readdirSync(new URL('../../extensions/', import.meta.url));
 
 export default defineConfig({
   entry: ['src/index.ts'],
@@ -8,6 +12,12 @@ export default defineConfig({
   platform: 'node',
   dts: false,
   clean: true,
+  // Extensions that come with the package (src/extension/load.ts).
+  copy: BUNDLED.map((id) => ({
+    from: `../../extensions/${id}/extension.yaml`,
+    to: 'dist/extensions',
+    rename: `${id}.yaml`,
+  })),
   // The workspace packages are private: bundle them from their sources. Third-party packages stay dependencies.
   alias: {
     '@storeadmin-bridge/core': fileURLToPath(new URL('../../packages/core/src/index.ts', import.meta.url)),

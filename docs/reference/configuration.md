@@ -13,6 +13,7 @@ start, so a typing mistake is never ignored.
 | `SAB_ADMIN_USERNAME`, `SAB_ADMIN_PASSWORD` | An admin user. The password may be left out: `login` then asks for it |
 | `SAB_STORE_VIEW` | Code of the store view to use when a question names none |
 | `SAB_PACKS` | Packs to turn on, separated by commas. Default: all of the ones below |
+| `SAB_EXTENSIONS` | Extensions to turn on, separated by commas: ids of those that come with the package, or full paths of files. A path with a comma needs `SAB_CONFIG`. See [Extensions](#extensions) |
 | `SAB_CUSTOMER_DATA` | `true` shows personal data of customers. Default `false` |
 | `SAB_PLATFORM` | `self-managed` (default) or `saas`, which is not supported yet |
 
@@ -32,12 +33,40 @@ permissions to give.
 A tool is offered when its pack is on and the store has what it needs. The server looks at each store on first use, once
 a day, and when `whoami` is called with `refresh`: after an upgrade nothing has to be configured.
 
+## Extensions
+
+An extension adds tools for a module of your store. It is a YAML file, never code. [How to write one](../guide/extensions.md).
+
+These come with the package and are off until you name them:
+
+| Id | For |
+|---|---|
+| `cronjob-manager` | Cron Job Manager by Ethan Yehuda: cron runs and jobs |
+| `magefan-blog` | Magefan Blog: posts and categories |
+| `mage-os-rma` | Mage-OS RMA: returns, their items and comments |
+
+`whoami` and `doctor` name the ones whose module a store has. For another module, give the path of your own file.
+
+**Review an extension before you turn it on.** The model trusts its descriptions, and it decides what is read:
+
+```sh
+storeadmin-bridge extension check ./acme.yaml            # what it reads, shows and says, and its digest
+storeadmin-bridge extension check ./acme.yaml staging    # the same, and tries it on a store
+```
+
+To load only the version you reviewed, add its digest: `./acme.yaml#sha256:...`. If the file changes, the server does not
+start. Without a digest, whatever is in the file is loaded.
+
+An extension that cannot be used stops the start. So does a tool list of more than 60,000 characters, because clients send
+it to the model on every turn.
+
 ## Several stores
 
 `SAB_CONFIG` is the path of a YAML file. Secrets are never written in it, only the names of environment variables:
 
 ```yaml
 default: staging
+extensions: [mage-os-rma, ./acme.yaml]     # read, but on nowhere yet; paths start at this file
 connections:
   staging:
     url: https://staging.example.com
@@ -47,6 +76,7 @@ connections:
       access_token: ${STAGING_ACCESS_TOKEN}
       access_token_secret: ${STAGING_ACCESS_TOKEN_SECRET}
     packs: [catalog, orders]
+    extensions: [mage-os-rma, acme-warranty]  # ids; without this line, none
   local:
     url: http://localhost:8480
     admin: { username: jane, password: "${LOCAL_ADMIN_PASSWORD}" }

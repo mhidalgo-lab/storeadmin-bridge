@@ -267,6 +267,15 @@ describe('profiles and tools', () => {
     expect(t.changes).toHaveLength(1);
   });
 
+  it('tells the host when only the modules changed: they decide the GraphQL tools of extensions', async () => {
+    const t = setup();
+    await t.profiles.refresh('fake');
+    t.store.modules = [200, ['Magento_Store', 'Acme_New']];
+    now += HOUR;
+    await t.profiles.refresh('fake');
+    expect(t.changes).toHaveLength(2);
+  });
+
   it('refuses a call to a tool of a pack that is off, or that the store cannot run', async () => {
     const t = setup();
     await t.profiles.refresh('fake');

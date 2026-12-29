@@ -52,7 +52,30 @@ function describe(ctx: ToolContext, c: Connection) {
             lastChange: p.changed ?? null,
           },
     unavailableTools: unavailable,
+    extensions: (ctx.toolset?.extensions(c) ?? []).map((e) => ({
+      id: e.id,
+      version: e.version,
+      digest: e.digest,
+      unavailableTools: e.unavailable,
+      reason: e.reason ?? null,
+    })),
+    suggestedExtensions: (ctx.toolset?.suggested(c) ?? []).map((e) => ({ id: e.id, modules: e.found })),
   };
+}
+
+function unavailableNotes(name: string, d: ReturnType<typeof describe>): string[] {
+  const ofExtensions = new Set(d.extensions.flatMap((e) => e.unavailableTools));
+  const builtIn = d.unavailableTools.filter((t) => !ofExtensions.has(t));
+  return [
+    ...(builtIn.length === 0
+      ? []
+      : [
+          `${name} cannot run: ${builtIn.join(', ')}. The store does not have what they need, or the credential has no permission for it.`,
+        ]),
+    ...d.extensions
+      .filter((e) => e.unavailableTools.length > 0)
+      .map((e) => `${name} cannot run: ${e.unavailableTools.join(', ')}. ${e.reason}`),
+  ];
 }
 
 export const whoami: ToolDefinition = defineTool({
@@ -100,11 +123,16 @@ export const whoami: ToolDefinition = defineTool({
                       ? 'It has no credential yet: set the four values of an integration, or an admin user. See docs/guide/getting-started.md.'
                       : profileLine(toolset?.profiles?.get(c.name))
                 }`,
-                ...(d.unavailableTools.length === 0
+                ...unavailableNotes(c.name, d),
+                ...(d.extensions.length === 0
                   ? []
                   : [
-                      `${c.name} cannot run: ${d.unavailableTools.join(', ')}. The store does not have what they need, or the credential has no permission for it.`,
+                      `${c.name} has extensions: ${d.extensions.map((e) => `${e.id} ${e.version}`).join(', ')}.`,
                     ]),
+                ...d.suggestedExtensions.map(
+                  (e) =>
+                    `The store of ${c.name} has ${e.modules.join(' and ')}, and the extension "${e.id}" can read it. It is off: the owner of this server can add it, see docs/reference/configuration.md.`,
+                ),
               ];
             })),
         'Unofficial project, not affiliated with or endorsed by Adobe. Read-only.',
