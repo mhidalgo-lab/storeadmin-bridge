@@ -70,7 +70,8 @@ export function cell(value: unknown, max: number): { text: string; cut: boolean 
   else if (typeof value === 'number' || typeof value === 'boolean') text = String(value);
   else if (Array.isArray(value)) text = value.map((v) => cell(v, max).text).join(', ');
   else text = JSON.stringify(value);
-  text = cleanText(text).replace(/\s*\n\s*/g, ' ');
+  // Runs of space with a line break become one space. `\s*\n\s*` takes quadratic time on long runs without one.
+  text = cleanText(text).replace(/\s+/g, (run) => (run.includes('\n') ? ' ' : run));
   if (text.length <= max) return { text, cut: false };
   return { text: `${text.slice(0, Math.max(0, max - 1))}…`, cut: true };
 }
