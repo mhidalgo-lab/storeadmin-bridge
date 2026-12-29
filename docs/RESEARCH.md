@@ -20,7 +20,15 @@ Other PHP modules (Freento, miniOrange, Rise Commerce, Yu-dev) also run inside t
 [Scandiweb](https://scandiweb.com/blog/adobe-commerce-ai-features/)), still "Coming Soon", with editions, price and
 tools unpublished. They describe it as data for building shopping agents. Adobe's announcement page could not be read.
 This is the largest risk to the project: check its status at the end of every phase.
-Looked at again on 2026-12-29: web search still finds no release, only the "coming soon" label. The plan does not change.
+Looked at again on 2026-12-29, at the end of phase 1: web search found no release.
+
+**At the end of phase 2 (2026-12-29) it exists**, as the
+[Shopper MCP Server](https://experienceleague.adobe.com/en/docs/commerce/shopper-mcp/overview) (page updated 2026-12-18; read
+through a summary, not tried). It is for shoppers: product discovery and cart are generally available, checkout and custom
+tools are early access. It covers Adobe Commerce on premises, on cloud infrastructure and as a Cloud Service, and Optimizer;
+Magento Open Source is not mentioned. Nothing in it reads the orders of any customer, stock per source or the endpoints of
+other modules, and a shopper's assistant is one of our non-goals. The plan does not change. Watch its custom tools, which
+forward to an App Builder server: they are the nearest thing to our extensions.
 
 **Conclusion: build, for the combination nobody was found to offer.** One external server for many stores, with
 per-person access, and store-specific tools switched per project without deploying anything into the store. A team

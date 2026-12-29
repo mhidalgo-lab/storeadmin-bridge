@@ -6,6 +6,7 @@ with Adobe.
 **Status: 0.x.** It only reads. Settings and tool names can still change between minor versions.
 
 - [Getting started](docs/guide/getting-started.md): the integration, its permissions, and your MCP client
+- [Extensions](docs/guide/extensions.md): tools for the modules of your store, from a YAML file
 - [Roadmap](docs/ROADMAP.md): phases and tasks
 - [Research](docs/RESEARCH.md): similar projects and API facts
 - [ADR-0003](docs/adr/0003-extensions.md): extensions, and turning them on per project

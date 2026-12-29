@@ -65,3 +65,7 @@ It tries every permission above and says what to fix. The usual causes:
 - "Why can shoppers not see SKU MUG-1 in the French store?"
 - "Which orders have been processing for more than a week?"
 - "How many of MUG-1 can still be sold?"
+
+## 5. Add the modules of your store
+
+Returns, cron runs, a blog, or your own module: see [extensions](extensions.md). `doctor` names the ones that fit your store.

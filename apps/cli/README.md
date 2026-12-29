@@ -17,5 +17,8 @@ every permission and says what to fix.
 
 The server finds out which Magento version a store runs and which tools it can offer there, and looks again after an upgrade.
 
+Modules of your store get tools too, from a small YAML file. Those for Mage-OS RMA, Magefan Blog and Cron Job Manager are
+included, off by default: see [extensions](https://github.com/mhidalgo-lab/storeadmin-bridge/blob/main/docs/guide/extensions.md).
+
 Start here: [getting started](https://github.com/mhidalgo-lab/storeadmin-bridge/blob/main/docs/guide/getting-started.md).
 Tools, configuration and source: https://github.com/mhidalgo-lab/storeadmin-bridge
