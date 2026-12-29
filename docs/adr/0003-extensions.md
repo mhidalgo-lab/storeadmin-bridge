@@ -35,29 +35,10 @@ A tool that is off is not registered, so it is neither listed nor callable and c
 the next request; a connected client may need to reload its tool list. With stdio the same switches live per connection
 in the configuration file.
 
-### Manifest (sketch, frozen in P0-06)
+### Manifest
 
-```yaml
-apiVersion: storeadmin-bridge/v1
-id: acme-warranty
-version: 1.2.0
-title: Warranty claims
-requires:
-  operations: [list_claims]          # checked against the store when enabled
-settings:
-  default_status: { type: string, default: open }
-operations:
-  list_claims:
-    rest: GET /V1/acme/warranty/claims
-    search: { status: [eq, in], order_increment_id: [eq], created_at: [from, to] }
-tools:
-  search_claims:                     # served as acme_warranty_search_claims
-    description: Finds warranty claims by status, order number or date.
-    operation: list_claims
-    fields: [claim_id, order_increment_id, status, created_at, customer_email]
-    personalData: [customer_email]   # hidden unless the project allows it
-    storeScope: hidden               # not offered to people limited to some stores
-```
+ADR-0014 defines the format. In short: `operations` are fixed endpoints or queries, and `tools` say which fields of
+their answers are shown, which are personal data, and what a person limited to some stores may see.
 
 ### Rules
 
@@ -76,7 +57,8 @@ tools:
 ### Writing one
 
 `storeadmin-bridge extension init --from-store` reads the store's schema, lets the author pick a module's endpoints and
-writes a draft. A person still writes the descriptions, picks the fields and marks personal data.
+writes a draft. A person still writes the descriptions, picks the fields and marks personal data. If the
+schema cannot be read, the author starts from the module's `webapi.xml`, by hand: it has the paths but no fields.
 
 ### Third-party modules
 

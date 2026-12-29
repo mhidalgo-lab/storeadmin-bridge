@@ -71,7 +71,7 @@ const nameOf = (path: string): string =>
 
 export function draft(s: Schema, id: string, module: string, prefix: string): Manifest {
   const out: Manifest = {
-    apiVersion: 'storeadmin-bridge/v1alpha1',
+    apiVersion: 'storeadmin-bridge/v1',
     id,
     version: '0.1.0',
     title: `${TODO} (unofficial)`,

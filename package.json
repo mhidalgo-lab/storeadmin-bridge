@@ -12,7 +12,7 @@
     "build": "pnpm -r --filter \"./packages/*\" --filter \"./apps/*\" run build",
     "typecheck": "tsc -p scripts && pnpm -r run typecheck",
     "test": "vitest run",
-    "lint": "biome check . && node scripts/check-runtime-imports.ts && node scripts/check-spdx.ts && node scripts/check-leftovers.ts && node scripts/check-denylist.ts && node scripts/check-workflows.ts && node scripts/release.ts sync-version --check",
+    "lint": "biome check . && node scripts/check-runtime-imports.ts && node scripts/check-spdx.ts && node scripts/check-leftovers.ts && node scripts/check-denylist.ts && node scripts/check-workflows.ts && node scripts/extension-schema.ts --check && node scripts/release.ts sync-version --check",
     "lint:fix": "biome check --write .",
     "changeset": "changeset",
     "version-packages": "changeset version && node scripts/release.ts sync-version",

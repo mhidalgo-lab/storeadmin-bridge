@@ -1,0 +1,55 @@
+# Blog posts for the Magefan Blog module (unofficial). Its REST answers are JSON inside a string, and its list takes
+# the filter as path segments. Categories come from its GraphQL query.
+apiVersion: storeadmin-bridge/v1
+id: magefan-blog
+version: 0.1.0
+title: Blog posts for Magefan Blog (unofficial)
+
+requires:
+  modules: [Magefan_Blog, Magefan_BlogGraphQl]
+
+operations:
+  posts:
+    rest: GET /V1/blog/post/all/{type}/{term}/{store_id}/{page}/{limit}
+    params:
+      type: { enum: [search, category, tag, author, archive], argument: find_by, description: What the value is. }
+      term:
+        type: string
+        argument: value
+        description: Words to search, an id of a category, tag or author, or a month such as 2026-12 for archive.
+      store_id: { use: store_view }
+      page: { use: page }
+      limit: { use: limit }
+    answer: { format: json-string, rows: posts, total: total_number, error: error }
+  post:
+    rest: GET /V1/blog/post/{id}
+    params: { id: { type: integer, argument: post_id } }
+    answer: { format: json-string, error: error }
+  categories:
+    graphql: >-
+      query ($store: Int) { blogCategories(storeId: $store) { total_count
+      items { category_id title identifier parent_category_id posts_count is_active } } }
+    params: { store: { use: store_view } }
+    answer: { rows: data.blogCategories.items, total: data.blogCategories.total_count }
+
+tools:
+  find_posts:
+    title: Find blog posts
+    description: >-
+      Finds blog posts by words, category, tag, author or month, unpublished ones included. Shows titles and dates; use
+      get_post for the text. Paged.
+    operation: posts
+    fields: [post_id, title, identifier, is_active, publish_time, update_time]
+    storeScope: { param: store_id }
+  get_post:
+    title: Get a blog post
+    description: Shows one blog post with its text and search engine settings. Takes the post_id from find_posts. Not paged.
+    operation: post
+    fields: [post_id, title, identifier, is_active, publish_time, update_time, content, meta_title, meta_description]
+    storeScope: hidden
+  list_categories:
+    title: List blog categories
+    description: Lists the blog categories with their ids, for use in find_posts with find_by category. Not paged.
+    operation: categories
+    fields: [category_id, title, identifier, parent_category_id, posts_count, is_active]
+    storeScope: { param: store }

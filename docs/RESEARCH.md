@@ -81,9 +81,6 @@ Documented, from Adobe's developer documentation:
 - Schema size and response time on a store with many modules.
 - How the schema can be read on SaaS.
 - Behaviour behind a CDN or firewall, and response times with real amounts of data.
-- OAuth 1.0a signing on Workers (workerd). It works on Node with the same Web Crypto calls.
-- Whether anything limits an integration to one website. Assumed not, so our server must enforce store scope.
-- Which system facts (indexers, cron, cache) core REST exposes. Assumed none.
 
 ### Measured on the local store
 
@@ -139,6 +136,28 @@ Documented, from Adobe's developer documentation:
 - A page past the end gives `items: null`, not an empty list. A search without any criteria is a 400.
 - GraphQL treats an integration or an administrator like a guest: store data yes, customer data no (HTTP 403 with an
   `errors` list). Admin data has to come from REST.
+
+- **OAuth 1.0a signing on Workers**: the same code runs in `workerd` and is accepted, bracketed search included.
+- **Customer groups**: a guest and an integration see the general price (20). A signed-in wholesale customer sees
+  their own (12). Group prices for our server come from
+  `tier_prices` in `GET /V1/products/{sku}`.
+- **System facts**: core has no REST path for indexers, cron or cache on either edition, only for bulk operations.
+
+### Limiting access to a website
+
+- An integration has no website setting, on either edition.
+- Adobe Commerce can limit an administrator's role to websites. Tested over REST with a customer and an order of
+  another website: both lists came back empty and the order was refused (401), but **the customer was returned when
+  asked for by id**. CMS pages and the list of websites were not limited.
+- So a limited administrator is a useful second barrier on Commerce, but our server must enforce store scope itself.
+
+### The extension format on real answers
+
+`spikes/extension-format`, 2026-12-29, Mage-OS 4.2.0. All three manifests work without special cases.
+
+- Cron Job Manager returns its jobs as one object, keyed by job code, inside a list.
+- Magefan Blog answers with JSON inside a string, and reports a missing post as a 200 with an `error` field.
+- Magefan's GraphQL lists take the store view as an argument.
 
 ### Drafting an extension from the schema
 
