@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: Apache-2.0
+// Configuration (docs/reference/configuration.md). Two sources:
+//   A. SAB_* environment variables: one connection, named "default";
+//   B. SAB_CONFIG: a YAML file with named connections; secrets only as ${NAME} references, never written in it.
+// An unknown SAB_* name or file key stops the start, so a typing mistake never silently changes which store or
+// credential is used. Messages name settings, never their values.
+import { readFileSync } from 'node:fs';
+import {
+  CONNECTION_NAME_RE,
+  type Connection,
+  type Credential,
+  DEFAULT_CONCURRENCY,
+  DEFAULT_LIMITS,
+  type Limits,
+  MAX_CONCURRENCY,
+  normaliseStoreUrl,
+  PACK_NAME_RE,
+  PLATFORMS,
+  type Platform,
+  Secret,
+  STORE_VIEW_RE,
+} from '@storeadmin-bridge/core';
+import { parseDocument, visit } from 'yaml';
+
+export class ConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConfigError';
+  }
+}
+
+export type Env = Readonly<Record<string, string | undefined>>;
+
+/** Settings of the one connection of source A; refused next to SAB_CONFIG. */
+const CONNECTION_KEYS = [
+  'SAB_URL',
+  'SAB_PLATFORM',
+  'SAB_CONSUMER_KEY',
+  'SAB_CONSUMER_SECRET',
+  'SAB_ACCESS_TOKEN',
+  'SAB_ACCESS_TOKEN_SECRET',
+  'SAB_BEARER_TOKEN',
+  'SAB_ADMIN_USERNAME',
+  'SAB_ADMIN_PASSWORD',
+  'SAB_STORE_VIEW',
+  'SAB_PACKS',
+  'SAB_CUSTOMER_DATA',
+] as const;
+
+export const ENV_KEYS = [
+  'SAB_CONFIG',
+  ...CONNECTION_KEYS,
+  'SAB_CALL_BUDGET',
+  'SAB_CONCURRENCY',
+  'SAB_LOG_LEVEL',
+  'SAB_STATE_DIR',
+] as const;
+
+const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
+const MAX_FILE_BYTES = 262_144;
+
+export interface Config {
+  readonly connections: readonly Connection[];
+  readonly defaultConnection: string | undefined;
+  readonly limits: Limits;
+  readonly concurrency: number;
+  readonly logLevel: (typeof LOG_LEVELS)[number];
+}
+
+const present = (v: string | undefined): v is string => v !== undefined && v.trim() !== '';
+
+function int(env: Env, name: string, fallback: number, max: number): number {
+  const v = env[name];
+  if (!present(v)) return fallback;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > max)
+    throw new ConfigError(`${name} must be a number from 1 to ${max}.`);
+  return n;
+}
+
+function oneOf<T extends string>(where: string, v: unknown, allowed: readonly T[], fallback: T): T {
+  if (v === undefined || v === '') return fallback;
+  if (!(allowed as readonly unknown[]).includes(v))
+    throw new ConfigError(`${where} must be one of ${allowed.join(', ')}.`);
+  return v as T;
+}
+
+interface Draft {
+  readonly name: string;
+  /** Turns the name of a part into how the person wrote it: `SAB_URL`, or `connections.staging.url`. */
+  readonly at: (part: string) => string;
+  readonly url: string | undefined;
+  readonly platform: unknown;
+  readonly oauth: Readonly<
+    Record<'consumer_key' | 'consumer_secret' | 'access_token' | 'access_token_secret', string | undefined>
+  >;
+  readonly bearer: string | undefined;
+  readonly username: string | undefined;
+  readonly password: string | undefined;
+  readonly storeView: string | undefined;
+  readonly packs: readonly string[] | undefined;
+  readonly customerData: boolean;
+}
+
+function connectionFrom(d: Draft): Connection {
+  if (!CONNECTION_NAME_RE.test(d.name))
+    throw new ConfigError(
+      'A connection name may only have lowercase letters, digits, "-" and "_" (up to 40).',
+    );
+  if (!present(d.url)) throw new ConfigError(`${d.at('url')} is missing.`);
+  const url = normaliseStoreUrl(d.url);
+  if ('problem' in url) throw new ConfigError(`${d.at('url')} ${url.problem}.`);
+  const platform: Platform = oneOf(d.at('platform'), d.platform, PLATFORMS, 'self-managed');
+  if (d.storeView !== undefined && !STORE_VIEW_RE.test(d.storeView))
+    throw new ConfigError(`${d.at('store_view')} must be the code of a store view, such as "default".`);
+  if (d.packs?.some((p) => !PACK_NAME_RE.test(p)))
+    throw new ConfigError(`${d.at('packs')} must be a list of pack names, such as "catalog".`);
+  const credential = credentialFrom(d);
+  if (credential === undefined && platform !== 'saas')
+    throw new ConfigError(
+      `The connection "${d.name}" has no credential: set the four values of an integration, or an admin user name.`,
+    );
+  return {
+    name: d.name,
+    url: url.url,
+    platform,
+    ...(credential === undefined ? {} : { credential }),
+    ...(d.storeView === undefined ? {} : { storeView: d.storeView }),
+    ...(d.packs === undefined ? {} : { packs: d.packs }),
+    customerData: d.customerData,
+  };
+}
+
+function credentialFrom(d: Draft): Credential | undefined {
+  const oauth = Object.entries(d.oauth);
+  const given = oauth.filter(([, v]) => present(v));
+  const kinds = [given.length > 0, present(d.bearer), present(d.username) || present(d.password)];
+  if (kinds.filter(Boolean).length > 1)
+    throw new ConfigError(`The connection "${d.name}" has more than one kind of credential: keep one.`);
+  if (given.length > 0) {
+    const missing = oauth.filter(([, v]) => !present(v)).map(([k]) => d.at(k));
+    if (missing.length > 0)
+      throw new ConfigError(`An integration needs four values. Missing: ${missing.join(', ')}.`);
+    const secret = (k: keyof Draft['oauth']) => new Secret((d.oauth[k] as string).trim());
+    return {
+      kind: 'oauth',
+      consumerKey: secret('consumer_key'),
+      consumerSecret: secret('consumer_secret'),
+      accessToken: secret('access_token'),
+      accessTokenSecret: secret('access_token_secret'),
+    };
+  }
+  if (present(d.bearer)) return { kind: 'bearer', token: new Secret(d.bearer.trim()) };
+  if (!present(d.username)) {
+    if (present(d.password)) throw new ConfigError(`${d.at('username')} is missing.`);
+    return undefined;
+  }
+  return {
+    kind: 'admin',
+    username: d.username.trim(),
+    ...(present(d.password) ? { password: new Secret(d.password) } : {}),
+  };
+}
+
+const ENV_NAME: Readonly<Record<string, string>> = {
+  username: 'SAB_ADMIN_USERNAME',
+  password: 'SAB_ADMIN_PASSWORD',
+};
+
+function fromEnv(env: Env): Connection[] {
+  if (!CONNECTION_KEYS.some((k) => present(env[k]))) return [];
+  return [
+    connectionFrom({
+      name: 'default',
+      at: (part) => ENV_NAME[part] ?? `SAB_${part.toUpperCase()}`,
+      url: env['SAB_URL'],
+      platform: env['SAB_PLATFORM'],
+      oauth: {
+        consumer_key: env['SAB_CONSUMER_KEY'],
+        consumer_secret: env['SAB_CONSUMER_SECRET'],
+        access_token: env['SAB_ACCESS_TOKEN'],
+        access_token_secret: env['SAB_ACCESS_TOKEN_SECRET'],
+      },
+      bearer: env['SAB_BEARER_TOKEN'],
+      username: env['SAB_ADMIN_USERNAME'],
+      password: env['SAB_ADMIN_PASSWORD'],
+      storeView: present(env['SAB_STORE_VIEW']) ? env['SAB_STORE_VIEW'] : undefined,
+      packs: present(env['SAB_PACKS']) ? env['SAB_PACKS'].split(',').map((p) => p.trim()) : undefined,
+      customerData:
+        oneOf('SAB_CUSTOMER_DATA', env['SAB_CUSTOMER_DATA'], ['true', 'false'], 'false') === 'true',
+    }),
+  ];
+}
+
+type Fields = Readonly<Record<string, unknown>>;
+
+function object(where: string, v: unknown, keys?: readonly string[]): Fields {
+  if (v === null || typeof v !== 'object' || Array.isArray(v))
+    throw new ConfigError(`${where} must hold settings.`);
+  const unknown = keys === undefined ? [] : Object.keys(v).filter((k) => !keys.includes(k));
+  if (unknown.length > 0) {
+    const named = unknown.map((k) => (/^\w{1,40}$/.test(k) ? k : '(unreadable name)')).join(', ');
+    throw new ConfigError(`${where} has an unknown setting: ${named}. Valid: ${keys?.join(', ')}.`);
+  }
+  return v as Fields;
+}
+
+function text(where: string, v: unknown): string | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string') throw new ConfigError(`${where} must be text.`);
+  return v;
+}
+
+const REFERENCE_RE = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
+
+/** A secret must be a whole `${NAME}`; the message never repeats what was written instead. */
+function secret(where: string, v: unknown, env: Env, used: Set<string>): string | undefined {
+  if (v === undefined) return undefined;
+  const name = typeof v === 'string' ? REFERENCE_RE.exec(v)?.[1] : undefined;
+  if (name === undefined)
+    throw new ConfigError(
+      `${where} must be a reference to an environment variable, such as \${STAGING_KEY}.`,
+    );
+  used.add(name);
+  if (!present(env[name])) throw new ConfigError(`${where} refers to ${name}, which is not set.`);
+  return env[name];
+}
+
+function fromFile(
+  path: string,
+  env: Env,
+  used: Set<string>,
+): Pick<Config, 'connections' | 'defaultConnection'> {
+  let raw: string;
+  try {
+    raw = readFileSync(path, 'utf8');
+  } catch {
+    throw new ConfigError('The file in SAB_CONFIG cannot be read.');
+  }
+  if (raw.length > MAX_FILE_BYTES) throw new ConfigError('The file in SAB_CONFIG is too large.');
+  const doc = parseDocument(raw);
+  const line = doc.errors[0]?.linePos?.[0]?.line;
+  if (doc.errors.length > 0)
+    throw new ConfigError(
+      `The file in SAB_CONFIG is not valid YAML${line === undefined ? '' : ` (line ${line})`}.`,
+    );
+  visit(doc, {
+    Alias() {
+      throw new ConfigError('The file in SAB_CONFIG may not use YAML aliases.');
+    },
+  });
+  const root = object('The file in SAB_CONFIG', doc.toJS(), ['default', 'connections']);
+  const connections = Object.entries(object('connections', root['connections'])).map(([name, value]) => {
+    if (!CONNECTION_NAME_RE.test(name))
+      throw new ConfigError(
+        'A connection name may only have lowercase letters, digits, "-" and "_" (up to 40).',
+      );
+    const where = `connections.${name}`;
+    const c = object(where, value, [
+      'url',
+      'platform',
+      'integration',
+      'admin',
+      'store_view',
+      'packs',
+      'customer_data',
+    ]);
+    const part = (key: string, keys: readonly string[]): Fields =>
+      c[key] === undefined ? {} : object(`${where}.${key}`, c[key], keys);
+    const oauthKeys = ['consumer_key', 'consumer_secret', 'access_token', 'access_token_secret'] as const;
+    const integration = part('integration', [...oauthKeys, 'bearer_token']);
+    const admin = part('admin', ['username', 'password']);
+    const hidden = (group: string, fields: Fields, key: string) =>
+      secret(`${where}.${group}.${key}`, fields[key], env, used);
+    const username = text(`${where}.admin.username`, admin['username']);
+    const packs = c['packs'];
+    if (packs !== undefined && !(Array.isArray(packs) && packs.every((p) => typeof p === 'string')))
+      throw new ConfigError(`${where}.packs must be a list of pack names, such as [catalog].`);
+    if (c['customer_data'] !== undefined && typeof c['customer_data'] !== 'boolean')
+      throw new ConfigError(`${where}.customer_data must be true or false.`);
+    return connectionFrom({
+      name,
+      at: (p) =>
+        `${where}.${(oauthKeys as readonly string[]).includes(p) ? 'integration.' : /^(?:username|password)$/.test(p) ? 'admin.' : ''}${p}`,
+      url: text(`${where}.url`, c['url']),
+      platform: c['platform'],
+      oauth: {
+        consumer_key: hidden('integration', integration, 'consumer_key'),
+        consumer_secret: hidden('integration', integration, 'consumer_secret'),
+        access_token: hidden('integration', integration, 'access_token'),
+        access_token_secret: hidden('integration', integration, 'access_token_secret'),
+      },
+      bearer: hidden('integration', integration, 'bearer_token'),
+      username:
+        username !== undefined && REFERENCE_RE.test(username) ? hidden('admin', admin, 'username') : username,
+      password: hidden('admin', admin, 'password'),
+      storeView: text(`${where}.store_view`, c['store_view']),
+      packs: packs as string[] | undefined,
+      customerData: c['customer_data'] === true,
+    });
+  });
+  if (connections.length === 0) throw new ConfigError('The file in SAB_CONFIG has no connections.');
+  const named = text('default', root['default']);
+  if (named !== undefined && !connections.some((c) => c.name === named))
+    throw new ConfigError('default must be the name of one of the connections.');
+  return {
+    connections,
+    defaultConnection: named ?? (connections.length === 1 ? connections[0]?.name : undefined),
+  };
+}
+
+export function loadConfig(env: Env): Config {
+  const used = new Set<string>();
+  const path = env['SAB_CONFIG'];
+  let stores: Pick<Config, 'connections' | 'defaultConnection'>;
+  if (present(path)) {
+    const both = CONNECTION_KEYS.filter((k) => present(env[k]));
+    stores = fromFile(path, env, used);
+    const clash = both.filter((k) => !used.has(k));
+    if (clash.length > 0)
+      throw new ConfigError(`With SAB_CONFIG, the connections are in the file. Remove ${clash.join(', ')}.`);
+  } else {
+    const connections = fromEnv(env);
+    stores = { connections, defaultConnection: connections[0]?.name };
+  }
+  const known = new Set<string>([...ENV_KEYS, ...used]);
+  const unknown = Object.keys(env).filter((k) => k.startsWith('SAB_') && !known.has(k));
+  if (unknown.length > 0)
+    throw new ConfigError(`Unknown setting: ${unknown.join(', ')}. Valid: ${ENV_KEYS.join(', ')}.`);
+  return {
+    ...stores,
+    limits: { ...DEFAULT_LIMITS, callBudget: int(env, 'SAB_CALL_BUDGET', DEFAULT_LIMITS.callBudget, 100) },
+    concurrency: int(env, 'SAB_CONCURRENCY', DEFAULT_CONCURRENCY, MAX_CONCURRENCY),
+    logLevel: oneOf('SAB_LOG_LEVEL', env['SAB_LOG_LEVEL'], LOG_LEVELS, 'info'),
+  };
+}

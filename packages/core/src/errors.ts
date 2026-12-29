@@ -3,7 +3,7 @@ import { type CallToolResult, ProtocolError, ProtocolErrorCode } from '@modelcon
 import { redact } from './redact.ts';
 
 /**
- * Stable error codes (docs/dev/tool-conventions.md, "Error codes"). They are part of the public contract: agents and
+ * Stable error codes. They are part of the public contract: agents and
  * docs refer to them, so they are only ever added, never renamed or removed.
  */
 export const ErrorCode = {
@@ -14,6 +14,8 @@ export const ErrorCode = {
   CursorInvalid: 'SAB_CURSOR_INVALID',
   LimitResponseTooLarge: 'SAB_LIMIT_RESPONSE_TOO_LARGE',
   BudgetExhausted: 'SAB_BUDGET_EXHAUSTED',
+  NotSupported: 'SAB_NOT_SUPPORTED',
+  SignInRequired: 'SAB_SIGN_IN_REQUIRED',
   UpstreamAuth: 'SAB_UPSTREAM_AUTH',
   UpstreamForbidden: 'SAB_UPSTREAM_FORBIDDEN',
   UpstreamRateLimited: 'SAB_UPSTREAM_RATE_LIMITED',
@@ -37,6 +39,8 @@ const FAULT: Readonly<Record<ErrorCode, FaultClass>> = {
   SAB_CURSOR_INVALID: 'caller',
   SAB_LIMIT_RESPONSE_TOO_LARGE: 'caller',
   SAB_BUDGET_EXHAUSTED: 'caller',
+  SAB_NOT_SUPPORTED: 'caller',
+  SAB_SIGN_IN_REQUIRED: 'caller',
   SAB_UPSTREAM_AUTH: 'upstream',
   SAB_UPSTREAM_FORBIDDEN: 'upstream',
   SAB_UPSTREAM_RATE_LIMITED: 'upstream',

@@ -65,7 +65,12 @@ it('whoami says the version, that nothing is connected, and that the project is 
   expect(r.isError).toBe(false);
   expect(r.text).toContain(`storeadmin-bridge ${VERSION}`);
   expect(r.text).toContain('not affiliated');
-  expect(r.structured).toMatchObject({ version: VERSION, connections: [], tools: ['whoami'] });
+  expect(r.structured).toMatchObject({
+    version: VERSION,
+    connections: [],
+    defaultConnection: null,
+    tools: ['whoami'],
+  });
 });
 
 it('refuses bad arguments with our own error, without echoing the value', async () => {

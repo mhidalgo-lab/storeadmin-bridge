@@ -78,9 +78,8 @@ Documented, from Adobe's developer documentation:
 
 *To-verify* in P0-04 and P0-05:
 
-- Schema size and response time on a store with many modules.
 - How the schema can be read on SaaS.
-- Behaviour behind a CDN or firewall, and response times with real amounts of data.
+- GraphQL on a hosted store, and why the schema failed on the one we measured.
 
 ### Measured on the local store
 
@@ -142,6 +141,33 @@ Documented, from Adobe's developer documentation:
   their own (12). Group prices for our server come from
   `tier_prices` in `GET /V1/products/{sku}`.
 - **System facts**: core has no REST path for indexers, cron or cache on either edition, only for bulk operations.
+
+### A hosted store
+
+`spikes/staging`, 2026-12-29: one Adobe Commerce Cloud staging store, behind its CDN and a bot-protection service, with
+an integration. GET requests only.
+
+| Request | Time | Size |
+|---|---|---|
+| Store views, modules | 0.7 to 1.1 s | |
+| Orders: 20, then 100 newest, with `fields` | 1.8 to 2.2 s, 5.8 s | 2.5 KB for 20 |
+| Products: 20, then 100, with `fields` | 1.7 to 2.0 s, 4.3 s | 2 KB for 20 |
+| Orders and products, 20 without `fields` | 1.8 to 2.0 s | 112 KB, 536 KB |
+
+- Signed requests pass the CDN and the bot protection. Our error shapes for 401 and 404 are the same there. No 403 was
+  seen.
+- **The schema could not be read**: 503 with an HTML page for any service, signed or not. GraphQL over GET gave the same
+  page. The reason is in the store's logs, which we do not have. The store profile must work without a schema.
+- **"The nonce is already being used by the consumer" does not mean a repeated nonce.** Two causes seen:
+  - Adobe Commerce gives this message for a wrong token or secret, also on the local store without a CDN. Mage-OS gives
+    the real reason.
+  - A request that the store fails on. The signed schema request gave it every time, the unsigned one a 503. We think
+    the CDN sends the request again and the second copy is refused, but could not check that.
+  - It also came up twice on order lists that worked when repeated; 30 more requests in a row had none.
+- **One bad record fails a whole page**: a page of customers gave a 404 "No such entity" while the pages around it
+  worked. A 404 on a list is not an empty list.
+- `/magento_version` answered with more headers than Node accepts, so the version was not readable.
+- Some paths answer without a credential, store views among them, so they cannot prove that a credential works.
 
 ### Limiting access to a website
 
