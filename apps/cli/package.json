@@ -1,0 +1,58 @@
+{
+  "name": "storeadmin-bridge",
+  "version": "0.0.0",
+  "mcpName": "io.github.mhidalgo-lab/storeadmin-bridge",
+  "description": "Unofficial MCP server for Adobe Commerce and Magento Open Source stores",
+  "license": "Apache-2.0",
+  "author": "Matias Hidalgo",
+  "homepage": "https://github.com/mhidalgo-lab/storeadmin-bridge#readme",
+  "bugs": {
+    "url": "https://github.com/mhidalgo-lab/storeadmin-bridge/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mhidalgo-lab/storeadmin-bridge.git",
+    "directory": "apps/cli"
+  },
+  "type": "module",
+  "bin": {
+    "storeadmin-bridge": "dist/index.mjs"
+  },
+  "files": [
+    "dist",
+    "NOTICE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "magento",
+    "magento2",
+    "adobe-commerce",
+    "ecommerce"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "storeadminBridge": {
+    "runtime": "node"
+  },
+  "devDependencies": {
+    "@storeadmin-bridge/core": "workspace:*",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@types/node": "24.19.4",
+    "tsdown": "0.23.8"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
+    "zod": "4.6.7"
+  }
+}

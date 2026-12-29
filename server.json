@@ -1,0 +1,25 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.mhidalgo-lab/storeadmin-bridge",
+  "title": "storeadmin-bridge",
+  "description": "Unofficial, read-only MCP server for Adobe Commerce and Magento Open Source stores",
+  "version": "0.0.0",
+  "websiteUrl": "https://github.com/mhidalgo-lab/storeadmin-bridge#readme",
+  "repository": {
+    "url": "https://github.com/mhidalgo-lab/storeadmin-bridge",
+    "source": "github",
+    "subfolder": "apps/cli"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "storeadmin-bridge",
+      "version": "0.0.0",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
