@@ -39,7 +39,7 @@ export interface OperationInput {
 const MAX_TEXT = 200;
 const MAX_LIST = 100;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters is the point.
-const CONTROL_RE = /[\u0000-\u001F\u007F]/;
+const CONTROL_RE = /[\u0000-\u001F\u007F\p{Cs}]/u;
 
 const invalid = (name: string, what: string) =>
   new SabError(ErrorCode.InputInvalid, `The value of ${name} is not valid: it ${what}.`);
