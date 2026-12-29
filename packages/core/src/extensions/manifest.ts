@@ -427,6 +427,15 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
     }
   }
 
+  // A label is shown whatever the connection allows, so it cannot be what a tool hides for the same rows.
+  for (const [field, l] of Object.entries(m.lookups ?? {})) {
+    const hidden = Object.values(m.tools).flatMap((t) =>
+      t.operation === l.operation ? (t.personalData ?? []) : [],
+    );
+    if (hidden.some((p) => l.label === p || l.label.startsWith(`${p}.`)))
+      errors.push(`lookups.${field}: "${l.label}" is personal data, which cannot be a label`);
+  }
+
   for (const [name, t] of Object.entries(m.tools)) {
     const fail = (what: string) => errors.push(`tools.${name}: ${what}`);
     if (servedName(m.id, name).length > 64) fail('the served name is longer than 64 characters');
