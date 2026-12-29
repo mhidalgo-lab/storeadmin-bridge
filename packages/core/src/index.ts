@@ -18,6 +18,7 @@ export {
   type ModuleEndpoints,
   readableModules,
 } from './extensions/draft.ts';
+export * from './extensions/fixtures.ts';
 export * from './extensions/manifest.ts';
 export { extensionInfo, extensionPack, servedDescription } from './extensions/runtime.ts';
 export * from './extensions/text.ts';

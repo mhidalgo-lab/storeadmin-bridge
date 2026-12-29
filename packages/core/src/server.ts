@@ -60,7 +60,7 @@ function advertisedSchema(schema: StandardSchemaWithJSON): StandardSchemaWithJSO
 
 const clip = (text: string): string => (text.length > 120 ? `${text.slice(0, 120)}...` : text);
 
-function parseInput(def: ToolDefinition, input: unknown): Record<string, unknown> {
+export function parseInput(def: ToolDefinition, input: unknown): Record<string, unknown> {
   const parsed = def.inputSchema.safeParse(input ?? {});
   if (parsed.success) return parsed.data;
   const issue = parsed.error.issues[0];

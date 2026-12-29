@@ -53,7 +53,7 @@ An answer that is a plain list is read as rows without saying so. One that is a 
 with the field `value`.
 
 `answer` has `format` (`json`, or `json-string` for JSON inside a string), `rows` (where the list is), `keyed` (the rows
-are an object keyed by name), `total` and `error` (a field present only when a 200 answer is really a failure).
+are an object keyed by name, or a list of such objects; without `rows` it is the whole answer), `total` and `error` (a field present only when a 200 answer is really a failure).
 
 ## Tool arguments
 
@@ -119,3 +119,21 @@ lookups:
 Every tool that shows `status_id` then also shows `status_id_label`. The operation must work without arguments, and
 should return a short list: its first 100 rows are read and kept for ten minutes. If it cannot be read, the tool answers
 without labels and says so. A label may not be a secret or identify a person.
+
+## Tests file
+
+`storeadmin-bridge extension test <file or id> [tests file]` calls the tools with invented answers, without a store. The file
+is `tests.yaml` next to the manifest unless you name another. Unknown keys are refused.
+
+| Key of a case | Meaning |
+|---|---|
+| `name`, `tool` | One line that says what it proves, and the tool by its short name |
+| `args` | Arguments of the tool, `store_view` included |
+| `customer_data` | `true` when the connection allows it. Default `false` |
+| `answers` | By operation name, the body the store answers with. Another status: `{ http_status: 404, body: ... }`. `store_views` replaces the invented `default` (1) and `fr` (2) |
+| `expect.rows` | Number of rows. One record is 1 |
+| `expect.error` | The error code. Without it the call must succeed |
+| `expect.shows`, `expect.hides` | Texts that must, and must not, be in the answer |
+
+A case fails when the tool asks for something it has no answer for. Fields, tools and operations that no case covers are
+warnings.

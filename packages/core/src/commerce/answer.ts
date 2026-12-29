@@ -60,6 +60,8 @@ export function pickFields(row: unknown, fields: readonly string[]): Row {
 /** The rows of a list, or undefined when there is no list there. A page past the end is `null`: no rows. */
 export function rowsOf(value: unknown, keyed: boolean): unknown[] | undefined {
   if (value === null || value === undefined) return [];
-  if (Array.isArray(value)) return keyed && value.length > 0 ? undefined : value;
-  return keyed && isObject(value) ? Object.values(value) : undefined;
+  if (!keyed) return Array.isArray(value) ? value : undefined;
+  // Some answers are a list of such objects, one for each group: the rows of all of them.
+  const groups = Array.isArray(value) ? value : [value];
+  return groups.every(isObject) ? groups.flatMap((g) => Object.values(g)) : undefined;
 }

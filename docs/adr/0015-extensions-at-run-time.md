@@ -42,6 +42,7 @@ real manifests changed.
 **Changes to the format**, before any release that loads it
 
 - A list with `answer.rows` gets `limit` and `cursor`; the server pages it.
+- `keyed: true` without `rows`: the answer is such an object, or a list of them (one for each group), and all are read.
 - Refused: arguments called `connection` or `store_view`; control characters in texts, and line breaks except in
   descriptions; fields that would be shown under one name; labels that look like a secret or a person.
 

@@ -66,7 +66,7 @@ const say = (good: boolean, what: string, text: string) => {
 const me = await call('whoami', { refresh: true });
 say(/has extensions: mage-os-rma/.test(me.text), 'whoami', me.text);
 const listed = (await client.listTools()).tools.filter((t) => CALLS.some(([name]) => name === t.name));
-say(listed.length === (here ? 9 : 0), `${listed.length} tools of extensions offered`, '');
+say(listed.length === (here ? 9 : 0), `${listed.length} tools of extensions offered`, me.text);
 if (here)
   for (const [name, args, expected] of CALLS) {
     const from = Date.now();

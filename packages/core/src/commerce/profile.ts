@@ -338,7 +338,13 @@ export class Profiles {
     const next = await readProfile(session, this.#o.contextFor(), before, full);
     this.#known.set(name, next);
     await this.#o.cache?.write(session.connection, next).catch(() => undefined);
-    if (before === undefined || !same(before.reads, next.reads) || before.graphql !== next.graphql)
+    // Everything that decides whether a tool is offered.
+    if (
+      before === undefined ||
+      !same(before.reads, next.reads) ||
+      !same(before.modules, next.modules) ||
+      before.graphql !== next.graphql
+    )
       this.#o.onChange?.(name);
     return next;
   }
