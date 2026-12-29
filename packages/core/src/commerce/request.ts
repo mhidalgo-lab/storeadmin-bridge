@@ -67,7 +67,8 @@ function paramValue(
 ): string | number | undefined {
   if ('use' in p)
     return { store_view: input.storeViewId ?? 0, page: paging.page, limit: paging.limit }[p.use];
-  const v = input.params?.[name];
+  // A parameter may be called `constructor`: only a value that was given counts.
+  const v = Object.hasOwn(input.params ?? {}, name) ? input.params?.[name] : undefined;
   const label = p.argument ?? name;
   if (v === undefined) {
     if (p.optional) return undefined;

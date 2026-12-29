@@ -255,6 +255,8 @@ export interface PlannedArgument extends ToolArgument {
 export function argumentPlan(op: ManifestOperation): Map<string, PlannedArgument> {
   const out = new Map<string, PlannedArgument>();
   const add = (name: string, arg: PlannedArgument) => {
+    // Every object already has these: the value of an argument left out would be found all the same.
+    if (name in Object.prototype) throw new Error(`an argument cannot be called "${name}"`);
     if (out.has(name)) throw new Error(`two arguments are called "${name}"`);
     out.set(name, arg);
   };
@@ -409,7 +411,7 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
     for (const problem of operationProblems(op)) errors.push(`operations.${name}: ${problem}`);
 
   for (const [field, l] of Object.entries(m.lookups ?? {})) {
-    const op = m.operations[l.operation];
+    const op = Object.hasOwn(m.operations, l.operation) ? m.operations[l.operation] : undefined;
     used.add(l.operation);
     if (op === undefined) errors.push(`lookups.${field}: there is no operation "${l.operation}"`);
     else if ([...toolArguments(op).values()].some((a) => a.required))
@@ -441,7 +443,8 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
     if (stray.length > 0) fail(`personalData lists ${stray.join(', ')}, which fields does not`);
     const unmarked = t.fields.filter((f) => PERSONAL_RE.test(f) && !t.personalData?.includes(f));
     if (unmarked.length > 0) warnings.push(`tools.${name}: ${unmarked.join(', ')} may be personal data`);
-    const op = m.operations[t.operation];
+    if (t.fields.some((f) => shownName(f) === '__proto__')) fail('a field would be shown as __proto__');
+    const op = Object.hasOwn(m.operations, t.operation) ? m.operations[t.operation] : undefined;
     if (op === undefined) {
       fail(`there is no operation "${t.operation}"`);
       continue;
@@ -452,7 +455,8 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
     if (scope === 'global') warnings.push(`tools.${name}: shown to people limited to some stores`);
     if (typeof scope === 'object') {
       if ('filter' in scope) {
-        const conditions = 'rest' in op ? op.search?.[scope.filter] : undefined;
+        const search = 'rest' in op ? (op.search ?? {}) : {};
+        const conditions = Object.hasOwn(search, scope.filter) ? search[scope.filter] : undefined;
         if (!conditions?.includes('in')) fail(`storeScope.filter needs "${scope.filter}" searchable with in`);
       } else if ('check' in scope) {
         if (op.answer?.rows !== undefined || isPaged(op)) fail('storeScope.check is for a single record');
