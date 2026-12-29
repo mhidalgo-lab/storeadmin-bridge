@@ -133,7 +133,7 @@ describe('tools of an extension', () => {
     });
     expect(r.text).toContain('source="acme_warranty_get_claim text"');
     expect(r.text).toMatch(/Not shown: extra/);
-    expect(JSON.stringify(r)).not.toMatch(/undeclared|<p>|<script/);
+    expect(JSON.stringify(r)).not.toMatch(/undeclared|<\/?[a-z]+>/i);
   });
 
   it('page a list that the store does not page, and say when one was cut', async () => {

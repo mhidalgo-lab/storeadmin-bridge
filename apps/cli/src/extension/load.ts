@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Reads the extensions that the configuration names, and says which connection has which. An extension that cannot be
 // used stops the start, like any other wrong setting: a tool that is silently missing would be harder to notice.
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   builtInRegistry,
@@ -42,18 +42,29 @@ export function bundledFile(id: string): string {
   return fileURLToPath(new URL(`../../../../extensions/${id}/extension.yaml`, import.meta.url));
 }
 
+/** The text of a manifest or a tests file. The size is that of the open file, so it cannot be swapped in between. */
+export function readText(file: string): { readonly text: string } | { readonly problem: string } {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, 'r');
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return { problem: 'the file cannot be read' };
+    // A character takes at most four bytes.
+    if (stat.size > MAX_MANIFEST_CHARS * 4) return { problem: 'the file is too large' };
+    return { text: readFileSync(fd, 'utf8') };
+  } catch {
+    return { problem: 'the file cannot be read' };
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 /** Reads one manifest. A file that cannot be read is an error of the check, like a wrong manifest. */
 export async function readExtension(file: string): Promise<ExtensionCheck> {
-  let text: string;
-  try {
-    // A character takes at most four bytes.
-    if (statSync(file).size > MAX_MANIFEST_CHARS * 4)
-      return { errors: ['manifest: the file is too large'], warnings: [] };
-    text = readFileSync(file, 'utf8');
-  } catch {
-    return { errors: ['manifest: the file cannot be read'], warnings: [] };
-  }
-  return parseExtension(text);
+  const read = readText(file);
+  return 'problem' in read
+    ? { errors: [`manifest: ${read.problem}`], warnings: [] }
+    : parseExtension(read.text);
 }
 
 export async function loadExtensions(config: Config): Promise<LoadedExtensions> {

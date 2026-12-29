@@ -79,12 +79,16 @@ it.each(['analytics/link', 'passkey/credentials', 'customers/{id}/password/reset
 );
 
 describe('customer data', () => {
-  it.each(['email', 'customer.name', 'api_token', 'reference'])(
+  it.each(['email', 'customer.name', 'api_token', 'reference', 'preferred_contact', 'default_value'])(
     'cannot leave as the report of a failure in "%s"',
     async (error) => {
       expect(await errorsOf(manifest({ rest: THINGS, answer: { error } }))).toMatch(/answer\.error/);
     },
   );
+
+  it.each(['error', 'result.errorCode', 'failure_reason'])('may be a failure in "%s"', async (error) => {
+    expect(await errorsOf(manifest({ rest: THINGS, answer: { error } }))).toBe('');
+  });
 
   it.each(['billing.city', 'comment', 'email_address'])('cannot be the label "%s"', async (label) => {
     expect(await errorsOf(manifest(SEARCH, {}, ...lookup(label)))).toMatch(/cannot be a label/);

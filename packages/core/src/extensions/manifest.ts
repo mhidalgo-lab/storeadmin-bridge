@@ -226,7 +226,12 @@ export const looksPersonal = (field: string): boolean =>
 /** Names a label may have without being about a person: the name of a status or of a warehouse. A warning is enough. */
 const PLAIN_LABEL_RE = /(?:^|[_.])(?:name|text)$/i;
 /** The value of `answer.error` is shown whatever the connection allows, so it must be about a failure. */
-const FAILURE_RE = /(?:err|fault|fail|exception|problem)[a-z_]*$/i;
+const FAILURE_WORD_RE = /^(?:err|errors?|faults?|fail(?:ed|ures?)?|exceptions?|problems?)$/i;
+const reportsFailure = (field: string): boolean =>
+  (field.split('.').at(-1) ?? '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .split('_')
+    .some((word) => FAILURE_WORD_RE.test(word));
 /** Arguments that every tool has. */
 const SERVER_ARGUMENTS = ['connection', 'store_view'];
 /** The name a field has in an answer: `customer.name` is shown as `customer_name`. */
@@ -402,7 +407,7 @@ export function operationProblems(op: ManifestOperation): string[] {
     if (op.answer?.format === 'json-string') fail('a query answers with json');
   }
   const error = op.answer?.error;
-  if (error !== undefined && (!FAILURE_RE.test(error) || SECRET_FIELD_RE.test(error) || looksPersonal(error)))
+  if (error !== undefined && (!reportsFailure(error) || SECRET_FIELD_RE.test(error) || looksPersonal(error)))
     fail(
       `answer.error: "${error}" does not look like the report of a failure, and its value is always shown`,
     );
