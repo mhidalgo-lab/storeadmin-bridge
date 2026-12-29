@@ -3,7 +3,7 @@
 // biome-ignore-all lint/suspicious/noAssignInExpressions: each row of the table is one small change.
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { graphqlProblem, parseManifest, servedName, toolArguments } from '../src/index.ts';
+import { defineOperation, graphqlProblem, parseManifest, servedName, toolArguments } from '../src/index.ts';
 import { fuzz, fuzzTimeout } from './fuzz.ts';
 
 type Json = Record<string, unknown>;
