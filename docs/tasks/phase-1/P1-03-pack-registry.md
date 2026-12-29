@@ -12,6 +12,7 @@ system. In `mirakl-bridge` the groups are a fixed list in code; here they are re
 
 ## Acceptance
 
+- [ ] A pack name in the configuration that does not exist stops the start
 - [ ] A pack has id, title, default on/off, requirements and tools
 - [ ] Selection by connection: a pack that is off is neither listed nor callable
 - [ ] Ids are reserved, names cannot collide, and the lints apply to every source

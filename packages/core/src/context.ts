@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Everything a tool call may use, injected by the host (ADR-0007). Core never reads a global for request data: a
 // fresh, frozen context is built for every call, so concurrent calls never see each other's state.
+import type { Stores } from './commerce/stores.ts';
 import { ErrorCode, SabError } from './errors.ts';
 import type { Logger } from './logger.ts';
 
@@ -98,6 +99,8 @@ export interface ToolContext {
   readonly logger: Logger;
   readonly budget: Budget;
   readonly limits: Limits;
+  /** The stores this caller may use. */
+  readonly stores: Stores;
   /** Names of the tools this caller holds. */
   readonly grantedTools: readonly string[];
   /** Aborted when the host's time limit for this call is over: upstream requests, retries and waits stop. */

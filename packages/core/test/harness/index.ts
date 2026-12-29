@@ -2,6 +2,7 @@
 import {
   createBudget,
   DEFAULT_LIMITS,
+  NO_STORES,
   silentLogger,
   systemClock,
   type ToolContext,
@@ -17,6 +18,7 @@ export function testContext(over: Partial<ToolContext> = {}): ToolContext {
     logger: silentLogger,
     budget: createBudget(DEFAULT_LIMITS.callBudget),
     limits: DEFAULT_LIMITS,
+    stores: NO_STORES,
     grantedTools: [],
     ...over,
   };

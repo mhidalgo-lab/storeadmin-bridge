@@ -37,6 +37,10 @@ Admin user logins:
 - An expired token and a missing permission give the same 401. The server reads the expiry from the token itself and
   asks for a new sign-in before using it late. For any other 401 it calls `GET /V1/modules`, which every admin
   permission allows: refused there means the login is no longer valid, else a permission is missing.
+- `login` saves the token in a file of the user's own account (mode 0600), tied to the address and the user name.
+- Adobe Commerce can answer "The nonce is already being used" for a wrong integration credential and for a fault of the
+  store alike. So for that message the server tries once more with a new signature, then calls `GET /V1/modules`:
+  accepted there means the store failed on this request, else the credential is wrong.
 - On a team server, admin users belong in personal workspaces: each member uses their own. For a shared connection the
   panel recommends an integration.
 - User names, passwords and codes are never tool arguments.

@@ -14,4 +14,6 @@ adr: [0013, 0003]
 - [ ] Refresh on age, on "no such route" and on request, with limits; the schema is read only when needed
 - [ ] stdio clients are told when the tool list changed
 - [ ] `whoami` shows product, version, edition, last look, changes and why a tool is missing
+- [ ] Useful without a schema and without a version: one custom module can break both (RESEARCH.md)
+- [ ] The profile says whether GraphQL is open to this credential
 - [ ] Tests: upgrade adds a path, module removed, permission removed, schema blocked

@@ -8,19 +8,29 @@ import {
   CORE_TOOLS,
   createBudget,
   createLogger,
-  DEFAULT_LIMITS,
+  createStores,
   newRequestId,
+  outboundFetch,
   systemClock,
   ToolRegistry,
   webCryptoRandom,
 } from '@storeadmin-bridge/core';
+import type { Config, Env } from './config.ts';
+import { LoginFile, stateDir } from './logins.ts';
 
-export function startStdio(): void {
-  const logger = createLogger({ level: 'info' });
+export function startStdio(config: Config, env: Env): void {
+  const { limits } = config;
+  const logger = createLogger({ level: config.logLevel });
+  const stores = createStores(config.connections, config.defaultConnection, {
+    fetch: outboundFetch,
+    savedLogins: new LoginFile(stateDir(env)),
+    loginHint: (c) =>
+      `Run "storeadmin-bridge login ${c.name}" in a terminal with the same settings, then ask again.`,
+  });
   const registry = new ToolRegistry();
   for (const tool of CORE_TOOLS) registry.register(tool);
-  const tools = registry.select({ maxCost: DEFAULT_LIMITS.callBudget });
-  logger.info('serving', { tools: tools.length });
+  const tools = registry.select({ maxCost: limits.callBudget });
+  logger.info('serving', { tools: tools.length, stores: config.connections.length });
   serveStdio(() =>
     buildMcpServer({
       tools,
@@ -29,8 +39,9 @@ export function startStdio(): void {
         clock: systemClock,
         random: webCryptoRandom,
         logger,
-        budget: createBudget(DEFAULT_LIMITS.callBudget),
-        limits: DEFAULT_LIMITS,
+        budget: createBudget(limits.callBudget),
+        limits,
+        stores,
         grantedTools: [],
       }),
       onToolCall: (e) => logger.info('tool call', { ...e }),

@@ -78,9 +78,7 @@ Documented, from Adobe's developer documentation:
 
 *To-verify* in P0-04 and P0-05:
 
-- Schema size and response time on a store with many modules.
 - How the schema can be read on SaaS.
-- Behaviour behind a CDN or firewall, and response times with real amounts of data.
 
 ### Measured on the local store
 
@@ -142,6 +140,30 @@ Documented, from Adobe's developer documentation:
   their own (12). Group prices for our server come from
   `tier_prices` in `GET /V1/products/{sku}`.
 - **System facts**: core has no REST path for indexers, cron or cache on either edition, only for bulk operations.
+
+### Hosted and customized stores
+
+2026-12-29, from read-only GET requests to a hosted store, and from an invented module on the local store.
+
+- Signed requests work through a CDN, and the 401 and 404 shapes stay the same. No 403 from a CDN was seen.
+- A page of 20 rows took about 2 s and one of 100 up to 6 s, so page size matters more than on a local store. 20
+  products without `fields` were over 500 KB.
+- **One endpoint can break the schema of the whole store.** With `@return json` in the documentation of one service (not
+  a real type), every schema request fails with a 500, for any service, while all endpoints keep working. A CDN may
+  show this as its own 503 page. The store profile must work without a schema.
+- **"The nonce is already being used by the consumer" does not mean a repeated nonce.** Two causes seen:
+  - Adobe Commerce gives this message for a wrong token or secret, also on the local store without a CDN. Mage-OS gives
+    the real reason.
+  - Behind the CDN, for a request that the store itself fails on. We think the CDN sends it again and the second copy is
+    refused, but could not check that. It is sometimes a passing fault: the next try worked.
+- **GraphQL may be closed.** A module can ask for its own token or headers before Magento sees the request, so a valid
+  integration gets a 403. Tools that need GraphQL must be able to be missing.
+- **One bad record can fail a whole page** of a list with a 404. That is not an empty list.
+- `/magento_version` can answer with more headers than Node accepts, so the version may not be readable.
+- Some paths answer without a credential, so they cannot prove that a credential works.
+- **Custom endpoints are looser than core ones.** Common shapes: arguments in the query string instead of the path or
+  `searchCriteria`, answers without declared fields, and `array` answers, where Magento drops the outer keys
+  (`{"sku": "A1"}` arrives as `["A1"]`). Manifest version 1 has no way to describe the first and the last yet.
 
 ### Limiting access to a website
 

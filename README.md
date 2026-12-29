@@ -10,4 +10,4 @@ with Adobe.
 - [ADR-0003](docs/adr/0003-extensions.md): extensions, and turning them on per project
 - [Contributing](CONTRIBUTING.md), [security policy](SECURITY.md), [rules for changes](AGENTS.md)
 
-The code so far is the server shell with one tool, `whoami`. It cannot connect to a store yet.
+The code so far is the server shell with one tool, `whoami`. It can be connected to a store, but has no tools that read it yet.
