@@ -79,7 +79,6 @@ Documented, from Adobe's developer documentation:
 *To-verify* in P0-04 and P0-05:
 
 - How the schema can be read on SaaS.
-- GraphQL on a hosted store, and why the schema failed on the one we measured.
 
 ### Measured on the local store
 
@@ -142,32 +141,29 @@ Documented, from Adobe's developer documentation:
   `tier_prices` in `GET /V1/products/{sku}`.
 - **System facts**: core has no REST path for indexers, cron or cache on either edition, only for bulk operations.
 
-### A hosted store
+### Hosted and customized stores
 
-`spikes/staging`, 2026-12-29: one Adobe Commerce Cloud staging store, behind its CDN and a bot-protection service, with
-an integration. GET requests only.
+2026-12-29, from read-only GET requests to a hosted store, and from an invented module on the local store.
 
-| Request | Time | Size |
-|---|---|---|
-| Store views, modules | 0.7 to 1.1 s | |
-| Orders: 20, then 100 newest, with `fields` | 1.8 to 2.2 s, 5.8 s | 2.5 KB for 20 |
-| Products: 20, then 100, with `fields` | 1.7 to 2.0 s, 4.3 s | 2 KB for 20 |
-| Orders and products, 20 without `fields` | 1.8 to 2.0 s | 112 KB, 536 KB |
-
-- Signed requests pass the CDN and the bot protection. Our error shapes for 401 and 404 are the same there. No 403 was
-  seen.
-- **The schema could not be read**: 503 with an HTML page for any service, signed or not. GraphQL over GET gave the same
-  page. The reason is in the store's logs, which we do not have. The store profile must work without a schema.
+- Signed requests work through a CDN, and the 401 and 404 shapes stay the same. No 403 from a CDN was seen.
+- A page of 20 rows took about 2 s and one of 100 up to 6 s, so page size matters more than on a local store. 20
+  products without `fields` were over 500 KB.
+- **One endpoint can break the schema of the whole store.** With `@return json` in the documentation of one service (not
+  a real type), every schema request fails with a 500, for any service, while all endpoints keep working. A CDN may
+  show this as its own 503 page. The store profile must work without a schema.
 - **"The nonce is already being used by the consumer" does not mean a repeated nonce.** Two causes seen:
   - Adobe Commerce gives this message for a wrong token or secret, also on the local store without a CDN. Mage-OS gives
     the real reason.
-  - A request that the store fails on. The signed schema request gave it every time, the unsigned one a 503. We think
-    the CDN sends the request again and the second copy is refused, but could not check that.
-  - It also came up twice on order lists that worked when repeated; 30 more requests in a row had none.
-- **One bad record fails a whole page**: a page of customers gave a 404 "No such entity" while the pages around it
-  worked. A 404 on a list is not an empty list.
-- `/magento_version` answered with more headers than Node accepts, so the version was not readable.
-- Some paths answer without a credential, store views among them, so they cannot prove that a credential works.
+  - Behind the CDN, for a request that the store itself fails on. We think the CDN sends it again and the second copy is
+    refused, but could not check that. It is sometimes a passing fault: the next try worked.
+- **GraphQL may be closed.** A module can ask for its own token or headers before Magento sees the request, so a valid
+  integration gets a 403. Tools that need GraphQL must be able to be missing.
+- **One bad record can fail a whole page** of a list with a 404. That is not an empty list.
+- `/magento_version` can answer with more headers than Node accepts, so the version may not be readable.
+- Some paths answer without a credential, so they cannot prove that a credential works.
+- **Custom endpoints are looser than core ones.** Common shapes: arguments in the query string instead of the path or
+  `searchCriteria`, answers without declared fields, and `array` answers, where Magento drops the outer keys
+  (`{"sku": "A1"}` arrives as `["A1"]`). Manifest version 1 has no way to describe the first and the last yet.
 
 ### Limiting access to a website
 
