@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0
+// A store in memory with invented data, that answers like the real ones measured in docs/RESEARCH.md: `fields`,
+// search criteria, `items: null` past the last page, a database error for an unknown field, and its error texts.
+import { type Connection, type FetchLike, Secret, StoreSession } from '../../src/index.ts';
+
+type Row = Record<string, unknown>;
+
+export interface FakeRequest {
+  readonly method: string;
+  readonly path: string;
+  readonly query: URLSearchParams;
+  readonly headers: Headers;
+  readonly body: unknown;
+}
+export type FakeReply = readonly [status: number, body: unknown, headers?: Record<string, string>];
+export type Handler = (r: FakeRequest) => FakeReply | undefined;
+
+export const ORDERS: readonly Row[] = Array.from({ length: 45 }, (_, i) => ({
+  entity_id: i + 1,
+  increment_id: String(100_000_001 + i),
+  status: i % 3 === 0 ? 'complete' : 'pending',
+  store_id: (i % 2) + 1,
+  created_at: `2026-01-${String((i % 28) + 1).padStart(2, '0')} 10:00:00`,
+  grand_total: 10 + i,
+  customer_email: `ada${i}@example.com`,
+  items: [
+    { sku: 'MUG-1', qty_ordered: 1, price: 10 },
+    { sku: 'TEE 50%', qty_ordered: 2, price: i },
+  ],
+}));
+
+/** Cuts a value as `fields` does; unknown names are ignored. */
+function cut(value: unknown, fields: string): unknown {
+  const parts: Array<[string, string | undefined]> = [];
+  let depth = 0;
+  let word = '';
+  for (const c of `${fields},`) {
+    if (c === ',' && depth === 0) {
+      const m = /^([^[]+)(?:\[(.*)\])?$/.exec(word);
+      if (m) parts.push([m[1] as string, m[2]]);
+      word = '';
+      continue;
+    }
+    if (c === '[') depth++;
+    if (c === ']') depth--;
+    word += c;
+  }
+  const one = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(one)
+      : v === null || typeof v !== 'object'
+        ? v
+        : Object.fromEntries(
+            parts
+              .filter(([k]) => k in v)
+              .map(([k, sub]) => [k, sub === undefined ? (v as Row)[k] : cut((v as Row)[k], sub)]),
+          );
+  return one(value);
+}
+
+function search(rows: readonly Row[], q: URLSearchParams): FakeReply {
+  let found = [...rows];
+  for (let g = 0; q.has(`searchCriteria[filterGroups][${g}][filters][0][field]`); g++) {
+    const at = (k: string) => q.get(`searchCriteria[filterGroups][${g}][filters][0][${k}]`) ?? '';
+    const [field, value, condition] = [at('field'), at('value'), at('conditionType')];
+    if (!rows.some((r) => field in r))
+      return [
+        400,
+        { message: `SQLSTATE[42S22]: Column not found: '${field}', query was: SELECT * FROM secret_table` },
+      ];
+    const like = new RegExp(
+      `^${value.replace(/\\?[\s\S]/g, (c) => (c === '%' ? '[\\s\\S]*' : c === '_' ? '.' : c.slice(-1).replace(/[^\w ]/g, '\\$&')))}$`,
+      'i',
+    );
+    found = found.filter((r) => {
+      const v = String(r[field]);
+      if (condition === 'in') return value.split(',').includes(v);
+      if (condition === 'gteq') return v >= value;
+      if (condition === 'lteq') return v <= value;
+      return condition === 'like' ? like.test(v) : v === value;
+    });
+  }
+  const sort = q.get('searchCriteria[sortOrders][0][field]');
+  if (sort !== null) {
+    const sign = q.get('searchCriteria[sortOrders][0][direction]') === 'ASC' ? 1 : -1;
+    found.sort((a, b) => sign * String(a[sort]).localeCompare(String(b[sort])));
+  }
+  const size = Number(q.get('searchCriteria[pageSize]') ?? found.length);
+  const start = (Number(q.get('searchCriteria[currentPage]') ?? 1) - 1) * size;
+  const items = found.slice(start, start + size);
+  return [200, { items: items.length === 0 ? null : items, search_criteria: {}, total_count: found.length }];
+}
+
+const builtIn: Handler = (r) => {
+  if (r.path === '/rest/V1/orders') return search(ORDERS, r.query);
+  const id = /^\/rest\/V1\/orders\/([^/]+)$/.exec(r.path)?.[1];
+  if (id !== undefined) {
+    const row = ORDERS.find((o) => String(o['entity_id']) === decodeURIComponent(id));
+    return row === undefined
+      ? [404, { message: "The entity that was requested doesn't exist. Verify the entity and try again." }]
+      : [200, row];
+  }
+  if (r.path === '/rest/V1/store/storeViews')
+    return [
+      200,
+      [
+        { id: 1, code: 'default' },
+        { id: 2, code: 'fr' },
+      ],
+    ];
+  if (r.path === '/rest/V1/modules') return [200, ['Magento_Store']];
+  return undefined;
+};
+
+/** `extra` handlers go first; the last one of a list of answers can be left to the store with `undefined`. */
+export function fakeStore(
+  extra: Handler = () => undefined,
+  over: Partial<Connection> = {},
+): { readonly session: StoreSession; readonly requests: readonly FakeRequest[] } {
+  const requests: FakeRequest[] = [];
+  const fetch: FetchLike = async (url, init) => {
+    const u = new URL(url);
+    const headers = new Headers(init.headers);
+    const r: FakeRequest = {
+      method: init.method ?? 'GET',
+      path: u.pathname,
+      query: u.searchParams,
+      headers,
+      body: init.body === undefined ? undefined : JSON.parse(String(init.body)),
+    };
+    requests.push(r);
+    const [status, body, more] = extra(r) ??
+      builtIn(r) ?? [404, { message: 'Request does not match any route.' }];
+    const fields = r.query.get('fields');
+    const shown = status === 200 && fields !== null ? cut(body, fields) : body;
+    const text = typeof shown === 'string' && shown.startsWith('<') ? shown : JSON.stringify(shown);
+    return new Response(text, { status, headers: more ?? {} });
+  };
+  const session = new StoreSession({
+    connection: {
+      name: 'fake',
+      url: 'https://store.example.com',
+      platform: 'self-managed',
+      customerData: false,
+      credential: {
+        kind: 'oauth',
+        consumerKey: new Secret('fake-consumer-key'),
+        consumerSecret: new Secret('fake-consumer-secret'),
+        accessToken: new Secret('fake-access-token'),
+        accessTokenSecret: new Secret('fake-token-secret'),
+      },
+      ...over,
+    },
+    fetch,
+    loginHint: 'Sign in again.',
+  });
+  return { session, requests };
+}

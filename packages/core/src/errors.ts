@@ -63,6 +63,8 @@ export interface SabErrorOptions {
    * are. Default false: details may carry upstream text and are shown only inside the untrusted-data envelope.
    */
   localDetails?: boolean;
+  /** Repeating the request cannot help, whatever the code usually means. */
+  final?: boolean;
   cause?: unknown;
 }
 
@@ -72,6 +74,7 @@ export class SabError extends Error {
   readonly hint: string | undefined;
   readonly details: Record<string, unknown> | undefined;
   readonly localDetails: boolean;
+  readonly final: boolean;
   /** Requests the upstream client had sent for the call that failed with this error; unset outside that client. */
   requestsSent?: number;
 
@@ -82,6 +85,7 @@ export class SabError extends Error {
     this.hint = options.hint;
     this.details = options.details;
     this.localDetails = options.localDetails === true;
+    this.final = options.final === true;
   }
 }
 

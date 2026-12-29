@@ -109,6 +109,11 @@
                             "limit"
                           ],
                           "description": "Filled in by the server: never an argument of the tool"
+                        },
+                        "in": {
+                          "description": "REST: sent as ?name=value instead of in the path",
+                          "type": "string",
+                          "const": "query"
                         }
                       },
                       "required": [
@@ -125,6 +130,15 @@
                             "string",
                             "integer"
                           ]
+                        },
+                        "in": {
+                          "description": "REST: sent as ?name=value instead of in the path",
+                          "type": "string",
+                          "const": "query"
+                        },
+                        "optional": {
+                          "description": "Only with in: query: the argument may be left out",
+                          "type": "boolean"
                         },
                         "argument": {
                           "description": "Name of the tool argument, when the parameter has another one",
@@ -155,6 +169,15 @@
                             "pattern": "^[\\w-]{1,40}$"
                           }
                         },
+                        "in": {
+                          "description": "REST: sent as ?name=value instead of in the path",
+                          "type": "string",
+                          "const": "query"
+                        },
+                        "optional": {
+                          "description": "Only with in: query: the argument may be left out",
+                          "type": "boolean"
+                        },
                         "argument": {
                           "type": "string",
                           "maxLength": 40,
@@ -172,7 +195,7 @@
                       "additionalProperties": false
                     }
                   ],
-                  "description": "A path parameter or a GraphQL variable"
+                  "description": "A path parameter, a query-string parameter or a GraphQL variable"
                 }
               },
               "answer": {
@@ -247,6 +270,11 @@
                             "limit"
                           ],
                           "description": "Filled in by the server: never an argument of the tool"
+                        },
+                        "in": {
+                          "description": "REST: sent as ?name=value instead of in the path",
+                          "type": "string",
+                          "const": "query"
                         }
                       },
                       "required": [
@@ -263,6 +291,15 @@
                             "string",
                             "integer"
                           ]
+                        },
+                        "in": {
+                          "description": "REST: sent as ?name=value instead of in the path",
+                          "type": "string",
+                          "const": "query"
+                        },
+                        "optional": {
+                          "description": "Only with in: query: the argument may be left out",
+                          "type": "boolean"
                         },
                         "argument": {
                           "description": "Name of the tool argument, when the parameter has another one",
@@ -293,6 +330,15 @@
                             "pattern": "^[\\w-]{1,40}$"
                           }
                         },
+                        "in": {
+                          "description": "REST: sent as ?name=value instead of in the path",
+                          "type": "string",
+                          "const": "query"
+                        },
+                        "optional": {
+                          "description": "Only with in: query: the argument may be left out",
+                          "type": "boolean"
+                        },
                         "argument": {
                           "type": "string",
                           "maxLength": 40,
@@ -310,7 +356,7 @@
                       "additionalProperties": false
                     }
                   ],
-                  "description": "A path parameter or a GraphQL variable"
+                  "description": "A path parameter, a query-string parameter or a GraphQL variable"
                 }
               },
               "answer": {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // One request to a configured store: the address is built here, redirects are reported, failures become our errors.
 import { ErrorCode, SabError } from '../errors.ts';
-import { discard, throwIfStopped } from '../http/read.ts';
+import { discard, throwIfStopped, timeLimitError } from '../http/read.ts';
 import { type FetchLike, noRedirects } from '../outbound.ts';
 import { USER_AGENT } from '../version.ts';
 import type { Connection } from './connection.ts';
@@ -22,6 +22,22 @@ export function restUrl(connection: Connection, path: string, storeView?: string
   return url;
 }
 
+export const graphqlUrl = (connection: Connection): string => `${connection.url}/graphql`;
+
+/** A failure to send a request or to read its answer. */
+export function transportError(cause: unknown, signal: AbortSignal | undefined): SabError {
+  if (signal?.aborted) return timeLimitError();
+  if ((cause as { name?: unknown } | null)?.name === 'TimeoutError')
+    return new SabError(ErrorCode.UpstreamTimeout, 'The store did not answer in time.', {
+      hint: 'Ask for less data, or try again later.',
+      cause,
+    });
+  return new SabError(ErrorCode.UpstreamUnavailable, 'The store could not be reached.', {
+    hint: 'Check the address of the connection, and that the store is up and reachable from this server.',
+    cause,
+  });
+}
+
 export interface SendOptions {
   readonly fetch: FetchLike;
   readonly timeoutMs: number;
@@ -40,16 +56,7 @@ export async function send(url: string, init: RequestInit, options: SendOptions)
       signal: options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout]),
     });
   } catch (cause) {
-    throwIfStopped(options.signal);
-    if (timeout.aborted)
-      throw new SabError(ErrorCode.UpstreamTimeout, 'The store did not answer in time.', {
-        hint: 'Ask for less data, or try again later.',
-        cause,
-      });
-    throw new SabError(ErrorCode.UpstreamUnavailable, 'The store could not be reached.', {
-      hint: 'Check the address of the connection, and that the store is up and reachable from this server.',
-      cause,
-    });
+    throw transportError(cause, options.signal);
   }
   // A Workers or browser fetch may hide the status of a redirect behind this type.
   if ((res.status >= 300 && res.status < 400 && res.status !== 304) || res.type === 'opaqueredirect') {

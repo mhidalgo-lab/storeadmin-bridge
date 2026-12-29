@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The connections a caller may use. The host builds one; tools reach a store only through it.
+import type { LimiterSource } from '../context.ts';
 import { ErrorCode, SabError } from '../errors.ts';
 import type { Connection } from './connection.ts';
 import { type SessionOptions, StoreSession } from './session.ts';
@@ -14,14 +15,20 @@ export interface Stores {
 export function createStores(
   connections: readonly Connection[],
   defaultName: string | undefined,
-  options: Omit<SessionOptions, 'connection' | 'loginHint'> & {
+  options: Omit<SessionOptions, 'connection' | 'loginHint' | 'limiter'> & {
+    readonly limiters?: LimiterSource;
     readonly loginHint: (connection: Connection) => string;
   },
 ): Stores {
   const sessions = new Map(
     connections.map((c) => [
       c.name,
-      new StoreSession({ ...options, connection: c, loginHint: options.loginHint(c) }),
+      new StoreSession({
+        ...options,
+        connection: c,
+        loginHint: options.loginHint(c),
+        ...(options.limiters === undefined ? {} : { limiter: options.limiters.for(c.name) }),
+      }),
     ]),
   );
   if (defaultName !== undefined && !sessions.has(defaultName)) throw new Error('unknown default connection');

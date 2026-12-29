@@ -24,7 +24,7 @@ A REST operation is `rest: GET /V1/...`; a GraphQL one is `graphql: query (...) 
 
 | Key | Meaning |
 |---|---|
-| `params` | One entry for each `{name}` in the path or `$name` in the query |
+| `params` | One entry for each `{name}` in the path or `$name` in the query, plus those sent as `?name=value` |
 | `search` | REST: searchable fields and their conditions. Present, even as `{}`, when the endpoint takes `searchCriteria` |
 | `sort` | REST with `search`: fields to sort by. The first is the default, newest first |
 | `answer` | How to read the answer, when it is not the usual shape |
@@ -35,7 +35,21 @@ A parameter is one of:
 - `{ enum: [search, tag] }`: an argument with fixed values
 - `{ use: store_view }`, `{ use: page }` or `{ use: limit }`: filled in by the server
 
+For REST, a parameter that is not in the path needs `in: query`:
+
+```yaml
+stock:
+  rest: GET /V1/acme/stock/{sku}
+  params:
+    sku: { type: string }
+    warehouse: { type: string, in: query, optional: true }
+```
+
+`optional` is only for those; the others are always required.
+
 The first two take `argument`, to give it another name, and `description`.
+
+An answer that is a plain list is read as rows without saying so.
 
 `answer` has `format` (`json`, or `json-string` for JSON inside a string), `rows` (where the list is), `keyed` (the rows
 are an object keyed by name), `total` and `error` (a field present only when a 200 answer is really a failure).
@@ -46,7 +60,7 @@ Never written in the manifest. They come from the operation:
 
 | In the operation | Argument |
 |---|---|
-| Path parameter or query variable | Its name, or `argument`. Required |
+| Parameter or query variable | Its name, or `argument`. Required unless `optional` |
 | `eq` | `status`, one value |
 | `in` | `status`, a list |
 | `gteq`, `lteq` | `created_at_from`, `created_at_to`, both included |

@@ -48,7 +48,7 @@ name one.
 | Variable | Meaning | Default |
 |---|---|---|
 | `SAB_CALL_BUDGET` | Most requests to a store in one tool call, 1 to 100 | 20 |
-| `SAB_CONCURRENCY` | Most requests to a store at the same time, 1 to 25. Used from task P1-02 on | 3 |
+| `SAB_CONCURRENCY` | Most requests to a store at the same time, 1 to 25. | 3 |
 | `SAB_LOG_LEVEL` | `debug`, `info`, `warn` or `error` | `info` |
 | `SAB_STATE_DIR` | Folder for logins made by hand | `~/.local/state/storeadmin-bridge`, or `%LOCALAPPDATA%` on Windows |
 

@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: Apache-2.0
+// Runs one operation on one store, built in or from an extension: request, retries, limits, and an answer reduced to
+// its declared fields (ADR-0004, ADR-0010). The only way for a tool to read a store.
+import type { ToolContext } from '../context.ts';
+import { ErrorCode, isSabError, SabError } from '../errors.ts';
+import { isPaged, type Operation } from '../extensions/manifest.ts';
+import { readCapped, retryAfterMs, throwIfStopped, waitUnlessStopped } from '../http/read.ts';
+import { redact } from '../redact.ts';
+import { statusError } from './admin-login.ts';
+import { at, pickFields, type Row, rowsOf } from './answer.ts';
+import { type OperationInput, type Paging, paramValues, restRequest } from './request.ts';
+import { transportError } from './send.ts';
+import type { StoreSession } from './session.ts';
+
+export interface RunOptions {
+  readonly sleep?: (ms: number) => Promise<void>;
+  /** From 0 to 1. */
+  readonly jitter?: () => number;
+}
+
+export type OperationResult =
+  | {
+      readonly kind: 'list';
+      readonly rows: readonly Row[];
+      /** As the store reports it; absent when it does not. */
+      readonly total?: number;
+      readonly page: number;
+      readonly limit: number;
+      readonly hasMore: boolean;
+    }
+  | { readonly kind: 'record'; readonly record: Row };
+
+const MAX_ATTEMPTS = 3;
+const BACKOFF_BASE_MS = 250;
+const BACKOFF_CAP_MS = 4_000;
+/** A store that asks us to wait longer than this ends the call instead. */
+const MAX_RETRY_AFTER_MS = 10_000;
+const RETRY_STATUS: ReadonlySet<number> = new Set([429, 502, 503, 504]);
+const NO_ROUTE_RE = /^Request does not match any route/;
+/** Some stores put the failed database query in the message. */
+const DATABASE_RE = /SQLSTATE|\bquery was:|\bSELECT\b[\s\S]*\bFROM\b/i;
+
+/** A message of the store, made safe to show inside the envelope. */
+export function storeMessage(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.trim() === '') return undefined;
+  if (DATABASE_RE.test(value)) return '(a database error; its text is not shown)';
+  return redact(value.slice(0, 500));
+}
+
+interface Received {
+  readonly status: number;
+  readonly headers: Headers;
+  readonly body: unknown;
+  /** Whether the body was JSON at all. */
+  readonly json: boolean;
+}
+
+async function receive(res: Response, ctx: ToolContext): Promise<Received> {
+  let bytes: Uint8Array;
+  try {
+    bytes = await readCapped(res, ctx.limits.maxResponseBytes);
+  } catch (error) {
+    if (isSabError(error)) throw error;
+    throw transportError(error, ctx.signal);
+  }
+  try {
+    const body: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    return { status: res.status, headers: res.headers, body, json: true };
+  } catch {
+    return { status: res.status, headers: res.headers, body: undefined, json: false };
+  }
+}
+
+/** Sends until there is an answer worth reading. Every attempt spends the call's budget. */
+async function withRetries(
+  ctx: ToolContext,
+  session: StoreSession,
+  op: Operation,
+  attempt: () => Promise<Response>,
+  options: RunOptions,
+): Promise<Received> {
+  const sleep = options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+  const jitter = options.jitter ?? Math.random;
+  const log = ctx.logger.child({ operation: op.id, connection: session.connection.name });
+  let last: SabError | undefined;
+  let lastAnswer: Received | undefined;
+  for (let n = 1; n <= MAX_ATTEMPTS; n++) {
+    // When the budget is over, the failure of the store is the news, not the budget.
+    if (n > 1 && !ctx.budget.canSpend()) break;
+    throwIfStopped(ctx.signal);
+    let wait: number | undefined;
+    const started = ctx.clock.now();
+    try {
+      const got = await session.limiter.run(async () => receive(await attempt(), ctx), ctx.signal);
+      log.debug('answer', { status: got.status, ms: ctx.clock.now() - started, attempt: n });
+      if (!RETRY_STATUS.has(got.status)) return got;
+      last = undefined;
+      lastAnswer = got;
+      wait = retryAfterMs(got.headers.get('retry-after'), ctx.clock.now());
+      if (wait !== undefined && wait > MAX_RETRY_AFTER_MS) break;
+    } catch (error) {
+      // Only a failure to reach the store is worth another try: a timeout or a refusal would repeat.
+      if (!isSabError(error) || error.code !== ErrorCode.UpstreamUnavailable || error.final) throw error;
+      last = error;
+      lastAnswer = undefined;
+    }
+    if (n === MAX_ATTEMPTS) break;
+    const backoff = Math.min(BACKOFF_CAP_MS, BACKOFF_BASE_MS * 2 ** n) * jitter();
+    log.info('retry', { attempt: n });
+    await waitUnlessStopped(sleep, Math.max(wait ?? 0, backoff), ctx.signal);
+  }
+  if (lastAnswer !== undefined) return lastAnswer;
+  throw last ?? new Error('no attempt was made');
+}
+
+const upstreamDetails = (body: unknown): { details?: Record<string, unknown> } => {
+  const message = storeMessage(at(body, 'message'));
+  return message === undefined ? {} : { details: { message } };
+};
+
+const unexpected = () =>
+  new SabError(ErrorCode.UpstreamError, 'The store answered in a form this server does not expect.', {
+    hint: 'Another module or a page in front of the store may have changed the answer.',
+  });
+
+function restFailure(op: Operation, got: Received): SabError {
+  const { status, body } = got;
+  if (status === 404 && got.json) {
+    if (NO_ROUTE_RE.test(String(at(body, 'message') ?? '')))
+      return new SabError(ErrorCode.NotSupported, 'This store does not have the endpoint this tool needs.', {
+        hint: 'Its module is not installed or not enabled there, or the version of the store has no such endpoint.',
+      });
+    if (isPaged(op))
+      return new SabError(
+        ErrorCode.UpstreamRejected,
+        'The store could not build this page: a record in it is broken. This does not mean that there are no results.',
+        {
+          hint: 'Use a smaller limit, another page or a narrower filter to get around it.',
+          ...upstreamDetails(body),
+        },
+      );
+    return new SabError(ErrorCode.NotFound, 'The store has no such record.', {
+      hint: 'Check the id or number, and the store view.',
+    });
+  }
+  if (status === 400)
+    return new SabError(ErrorCode.UpstreamRejected, 'The store refused the request.', {
+      hint: 'Check the values of the arguments.',
+      ...upstreamDetails(body),
+    });
+  return statusError(status);
+}
+
+const graphqlClosed = (got: Received): SabError =>
+  new SabError(
+    got.status >= 500 ? ErrorCode.UpstreamUnavailable : ErrorCode.UpstreamForbidden,
+    `GraphQL is not open to this server on this store (status ${got.status}).`,
+    {
+      hint: 'A module or a rule in front of the store may ask for its own credential. Tools that use REST still work.',
+      ...upstreamDetails(at(got.body, 'errors.0')),
+    },
+  );
+
+export async function runOperation(
+  ctx: ToolContext,
+  session: StoreSession,
+  op: Operation,
+  input: OperationInput,
+  options: RunOptions = {},
+): Promise<OperationResult> {
+  if (input.fields.length === 0) throw new Error(`${op.id}: no fields`);
+  const paging: Paging = {
+    page: Math.max(1, Math.trunc(input.page ?? 1)),
+    limit: Math.min(ctx.limits.maxRows, Math.max(1, Math.trunc(input.limit ?? ctx.limits.defaultRows))),
+  };
+  const view = input.storeView === undefined ? {} : { storeView: input.storeView };
+  let body: unknown;
+  if ('rest' in op) {
+    const request = restRequest(op, input, paging);
+    const got = await withRetries(ctx, session, op, () => session.get({ ...request, ...view }, ctx), options);
+    if (got.status !== 200) throw restFailure(op, got);
+    if (!got.json) throw unexpected();
+    body = got.body;
+  } else {
+    if ((input.filters?.length ?? 0) > 0 || input.sort !== undefined)
+      throw new Error(`${op.id}: a search is not declared`);
+    const variables = Object.fromEntries(paramValues(op, input, paging));
+    const request = { query: op.graphql, variables, ...view };
+    const got = await withRetries(ctx, session, op, () => session.graphql(request, ctx), options);
+    const errors = at(got.body, 'errors');
+    if (got.status !== 200) throw graphqlClosed(got);
+    if (Array.isArray(errors) && errors.length > 0)
+      throw new SabError(ErrorCode.UpstreamRejected, 'The store refused the GraphQL query.', {
+        hint: 'Check the values of the arguments. The module this needs may be missing or have another version.',
+        ...upstreamDetails(errors[0]),
+      });
+    if (!got.json) throw unexpected();
+    body = got.body;
+  }
+  return readAnswer(op, body, input.fields, paging);
+}
+
+function readAnswer(
+  op: Operation,
+  received: unknown,
+  fields: readonly string[],
+  paging: Paging,
+): OperationResult {
+  const answer = op.answer;
+  let body = received;
+  if (answer?.format === 'json-string') {
+    try {
+      body = JSON.parse(String(received));
+    } catch {
+      throw unexpected();
+    }
+  }
+  const failure = answer?.error === undefined ? undefined : at(body, answer.error);
+  if (failure !== undefined && failure !== null && failure !== false)
+    throw new SabError(ErrorCode.UpstreamRejected, 'The store reports that it could not do this.', {
+      hint: 'Check the values of the arguments: the record may not exist.',
+      details: { message: storeMessage(at(body, 'message')) ?? storeMessage(failure) ?? '(no message)' },
+    });
+
+  const where = answer?.rows ?? ('rest' in op && op.search !== undefined ? 'items' : undefined);
+  if (where === undefined && !Array.isArray(body)) {
+    if (body === null || typeof body !== 'object') throw unexpected();
+    return { kind: 'record', record: pickFields(body, fields) };
+  }
+  if (where !== undefined && (body === null || typeof body !== 'object')) throw unexpected();
+  const found = rowsOf(where === undefined ? body : at(body, where), answer?.keyed === true);
+  if (found === undefined) throw unexpected();
+  // An endpoint without pages may return any number: the cap of the call holds for it too.
+  const paged = isPaged(op);
+  const all = found.map((r) => pickFields(r, fields));
+  const start = paged ? 0 : (paging.page - 1) * paging.limit;
+  const rows = all.slice(start, start + paging.limit);
+  const reported = Number(at(body, answer?.total ?? 'total_count') ?? Number.NaN);
+  const total = paged ? (Number.isSafeInteger(reported) && reported >= 0 ? reported : undefined) : all.length;
+  return {
+    kind: 'list',
+    // Some stores repeat the last page when asked for one past the end.
+    rows: total !== undefined && (paging.page - 1) * paging.limit >= total ? [] : rows,
+    ...(total === undefined ? {} : { total }),
+    ...paging,
+    hasMore: total === undefined ? rows.length === paging.limit : paging.page * paging.limit < total,
+  };
+}

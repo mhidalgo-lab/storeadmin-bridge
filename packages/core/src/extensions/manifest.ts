@@ -21,13 +21,19 @@ const LINE = (max: number) => z.string().min(3).max(max);
 const CONDITIONS = ['eq', 'in', 'gteq', 'lteq', 'like'] as const;
 const USES = ['store_view', 'page', 'limit'] as const;
 
+const IN = z.literal('query').optional().describe('REST: sent as ?name=value instead of in the path');
+const OPTIONAL = z.boolean().optional().describe('Only with in: query: the argument may be left out');
+
 const paramSchema = z
   .union([
     z.strictObject({
       use: z.enum(USES).describe('Filled in by the server: never an argument of the tool'),
+      in: IN,
     }),
     z.strictObject({
       type: z.enum(['string', 'integer']),
+      in: IN,
+      optional: OPTIONAL,
       argument: NAME.optional().describe('Name of the tool argument, when the parameter has another one'),
       description: LINE(200).optional(),
     }),
@@ -36,11 +42,13 @@ const paramSchema = z
         .array(z.string().regex(/^[\w-]{1,40}$/))
         .min(1)
         .max(20),
+      in: IN,
+      optional: OPTIONAL,
       argument: NAME.optional(),
       description: LINE(200).optional(),
     }),
   ])
-  .describe('A path parameter or a GraphQL variable');
+  .describe('A path parameter, a query-string parameter or a GraphQL variable');
 
 const answerSchema = z
   .strictObject({
@@ -87,6 +95,8 @@ const restSchema = z.strictObject({
 });
 const graphqlSchema = z.strictObject({ graphql: z.string().min(10).max(4000), ...shared });
 
+const operationSchema = z.union([restSchema, graphqlSchema]);
+
 const scopeSchema = z
   .union([
     z.enum(['global', 'hidden']),
@@ -123,7 +133,7 @@ const manifestSchema = z.strictObject({
     .optional()
     .describe('Used to suggest the extension for a store. Its paths decide whether it works'),
   operations: z
-    .record(NAME, z.union([restSchema, graphqlSchema]))
+    .record(NAME, operationSchema)
     .refine((o) => Object.keys(o).length > 0 && Object.keys(o).length <= 40, 'needs 1 to 40 operations'),
   lookups: z
     .record(FIELD, z.strictObject({ operation: NAME, key: FIELD, label: FIELD }))
@@ -136,9 +146,21 @@ const manifestSchema = z.strictObject({
 
 type Opt<T> = T | undefined;
 export type ManifestParam =
-  | { use: 'store_view' | 'page' | 'limit' }
-  | { type: 'string' | 'integer'; argument?: Opt<string>; description?: Opt<string> }
-  | { enum: string[]; argument?: Opt<string>; description?: Opt<string> };
+  | { use: 'store_view' | 'page' | 'limit'; in?: Opt<'query'> }
+  | {
+      type: 'string' | 'integer';
+      in?: Opt<'query'>;
+      optional?: Opt<boolean>;
+      argument?: Opt<string>;
+      description?: Opt<string>;
+    }
+  | {
+      enum: string[];
+      in?: Opt<'query'>;
+      optional?: Opt<boolean>;
+      argument?: Opt<string>;
+      description?: Opt<string>;
+    };
 export interface ManifestAnswer {
   format: 'json' | 'json-string';
   rows?: Opt<string>;
@@ -211,8 +233,8 @@ export function toolArguments(op: ManifestOperation): Map<string, ToolArgument> 
   };
   for (const [name, p] of Object.entries(op.params ?? {})) {
     if ('use' in p) continue;
-    if ('enum' in p) add(p.argument ?? name, { type: 'string', required: true, enum: p.enum });
-    else add(p.argument ?? name, { type: p.type, required: true });
+    if ('enum' in p) add(p.argument ?? name, { type: 'string', required: p.optional !== true, enum: p.enum });
+    else add(p.argument ?? name, { type: p.type, required: p.optional !== true });
   }
   for (const [field, conditions] of Object.entries('rest' in op ? (op.search ?? {}) : {})) {
     const name = field.replaceAll('.', '_');
@@ -264,50 +286,76 @@ export interface ManifestCheck {
 export const servedName = (manifestId: string, tool: string): string =>
   `${manifestId.replaceAll('-', '_')}_${tool}`;
 
+/** An operation as written: defaults are not filled in yet. */
+export type OperationSource = (Omit<RestOperation, 'answer'> | Omit<GraphqlOperation, 'answer'>) & {
+  readonly answer?: Partial<ManifestAnswer>;
+};
+
+/** A named operation, ready to run: from an extension, or built in. */
+export type Operation = ManifestOperation & { readonly id: string };
+
+/** A built-in operation. Throws when the module loads if it breaks a rule that extensions must follow. */
+export function defineOperation(id: string, source: OperationSource): Operation {
+  const op = operationSchema.parse(source) as ManifestOperation;
+  const problems = operationProblems(op);
+  if (problems.length > 0) throw new Error(`${id}: ${problems.join('; ')}`);
+  return Object.freeze({ ...op, id });
+}
+
+/** What is wrong with an operation. The same rules hold for built-in ones. */
+export function operationProblems(op: ManifestOperation): string[] {
+  const problems: string[] = [];
+  const fail = (what: string) => problems.push(what);
+  const params = Object.entries(op.params ?? {});
+  if ('rest' in op) {
+    const path = op.rest.slice(4);
+    if (DENIED_PATH_RE.test(path)) fail('this path is not allowed in an extension');
+    const inPath = [...path.matchAll(/\{(\w+)\}/g)].map((x) => x[1] as string);
+    if (new Set(inPath).size !== inPath.length) fail('a path parameter appears twice');
+    const listed = params.filter(([, p]) => p.in === undefined).map(([k]) => k);
+    if ([...inPath].sort().join() !== listed.sort().join())
+      fail('params must list exactly the parameters in the path; others need in: query');
+    for (const [k, p] of params) {
+      if (p.in === undefined) {
+        if ('optional' in p && p.optional) fail(`"${k}" is in the path, so it cannot be optional`);
+      } else if (inPath.includes(k)) fail(`"${k}" is in the path, so it cannot be in the query too`);
+      else if (/^(?:fields|searchCriteria)$/i.test(k)) fail(`"${k}" is sent by the server`);
+      if (SECRET_FIELD_RE.test(k)) fail(`parameter "${k}" looks like a secret`);
+    }
+    if (op.search !== undefined && params.some(([, p]) => 'use' in p && p.use !== 'store_view'))
+      fail('a search already has pages: use page and limit are not allowed with it');
+    if (op.sort !== undefined && op.search === undefined) fail('sort needs search');
+  } else {
+    if (params.some(([, p]) => p.in !== undefined || ('optional' in p && p.optional)))
+      fail('in and optional are only for REST');
+    const problem = graphqlProblem(
+      op.graphql,
+      params.map(([k]) => k),
+    );
+    if (problem !== undefined) fail(`the query ${problem}`);
+    if (!op.answer?.rows?.startsWith('data.')) fail('a query needs answer.rows starting with data.');
+    if (op.answer?.format === 'json-string') fail('a query answers with json');
+  }
+  const uses = params.flatMap(([, p]) => ('use' in p ? [p.use] : []));
+  if (new Set(uses).size !== uses.length) fail('each use can appear once');
+  if (uses.includes('page') !== uses.includes('limit')) fail('page and limit go together');
+  if (op.answer?.keyed && op.answer.rows === undefined) fail('keyed needs rows');
+  try {
+    for (const arg of toolArguments(op).keys())
+      if (SECRET_FIELD_RE.test(arg)) fail(`argument "${arg}" looks like a secret`);
+  } catch (e) {
+    fail((e as Error).message);
+  }
+  return problems;
+}
+
 function check(m: Manifest): { errors: string[]; warnings: string[] } {
   const errors: string[] = [];
   const warnings: string[] = [];
   const used = new Set<string>();
 
-  for (const [name, op] of Object.entries(m.operations)) {
-    const fail = (what: string) => errors.push(`operations.${name}: ${what}`);
-    const params = Object.entries(op.params ?? {});
-    if ('rest' in op) {
-      const path = op.rest.slice(4);
-      if (DENIED_PATH_RE.test(path)) fail('this path is not allowed in an extension');
-      const inPath = [...path.matchAll(/\{(\w+)\}/g)].map((x) => x[1] as string);
-      if (new Set(inPath).size !== inPath.length) fail('a path parameter appears twice');
-      if (
-        [...inPath].sort().join() !==
-        params
-          .map(([k]) => k)
-          .sort()
-          .join()
-      )
-        fail('params must list exactly the parameters in the path');
-      if (op.search !== undefined && params.some(([, p]) => 'use' in p && p.use !== 'store_view'))
-        fail('a search already has pages: use page and limit are not allowed with it');
-      if (op.sort !== undefined && op.search === undefined) fail('sort needs search');
-    } else {
-      const problem = graphqlProblem(
-        op.graphql,
-        params.map(([k]) => k),
-      );
-      if (problem !== undefined) fail(`the query ${problem}`);
-      if (!op.answer?.rows?.startsWith('data.')) fail('a query needs answer.rows starting with data.');
-      if (op.answer?.format === 'json-string') fail('a query answers with json');
-    }
-    const uses = params.flatMap(([, p]) => ('use' in p ? [p.use] : []));
-    if (new Set(uses).size !== uses.length) fail('each use can appear once');
-    if (uses.includes('page') !== uses.includes('limit')) fail('page and limit go together');
-    if (op.answer?.keyed && op.answer.rows === undefined) fail('keyed needs rows');
-    try {
-      for (const arg of toolArguments(op).keys())
-        if (SECRET_FIELD_RE.test(arg)) fail(`argument "${arg}" looks like a secret`);
-    } catch (e) {
-      fail((e as Error).message);
-    }
-  }
+  for (const [name, op] of Object.entries(m.operations))
+    for (const problem of operationProblems(op)) errors.push(`operations.${name}: ${problem}`);
 
   for (const [field, l] of Object.entries(m.lookups ?? {})) {
     const op = m.operations[l.operation];
