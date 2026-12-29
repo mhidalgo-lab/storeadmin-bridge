@@ -1,0 +1,28 @@
+# Release: the shared process of the bridge servers. npm's trusted publisher names this file.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    uses: mhidalgo-lab/bridge-release/.github/workflows/release.yml@2658dc8cb27bb9a3fe51fa5a873fcda3b8bffc27 # v0.2.0
+    # The most the shared jobs may use; each one takes only what it needs.
+    permissions:
+      contents: write
+      pull-requests: write
+      packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    with:
+      package: storeadmin-bridge
+      enabled: ${{ vars.SAB_RELEASE_ENABLED == 'true' }}
