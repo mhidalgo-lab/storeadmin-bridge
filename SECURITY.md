@@ -5,7 +5,7 @@ Report vulnerabilities privately with
 not open a public issue. Say what you found, how to reproduce it and what an attacker could do with it. You will get an
 answer within 7 days.
 
-Nothing is released yet. After the first release, only the latest version gets security fixes until 1.0.
+Until 1.0, only the latest version gets security fixes.
 
 In scope: the npm package, the container image, the release files and this repository. Examples: leaking a credential;
 store text escaping the `<untrusted-data>` envelope; requests to hosts other than the configured stores; unbounded

@@ -3,7 +3,7 @@
 Unofficial MCP server for Adobe Commerce and Magento Open Source, over their REST and GraphQL APIs. Not affiliated
 with Adobe.
 
-**Status: phase 1.** Nothing is released yet.
+**Status: 0.x.** It only reads. Settings and tool names can still change between minor versions.
 
 - [Getting started](docs/guide/getting-started.md): the integration, its permissions, and your MCP client
 - [Roadmap](docs/ROADMAP.md): phases and tasks
