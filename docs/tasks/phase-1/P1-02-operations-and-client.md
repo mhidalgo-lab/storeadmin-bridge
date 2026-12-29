@@ -1,0 +1,16 @@
+---
+id: P1-02
+title: REST and GraphQL operations and client
+status: todo
+priority: high
+depends: [P1-01]
+adr: [0004]
+---
+
+## Acceptance
+
+- [ ] Typed REST GET operations and fixed GraphQL queries; undeclared parameters refused
+- [ ] Search criteria built from declared fields and conditions; page size and `fields` always sent
+- [ ] Budgets, retries, concurrency limit and response caps
+- [ ] GraphQL errors in a 200 answer become tool errors
+- [ ] A fake store with invented data used by every tool test

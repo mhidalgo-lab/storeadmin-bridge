@@ -1,0 +1,201 @@
+# Roadmap
+
+## Principles
+
+1. **Read before write.** Writes come late, opt-in, each approved by a person.
+2. **One core, many hosts.** stdio, Node/Docker and Cloudflare Workers run the same tools.
+3. **Every store is different.** A custom module is supported by an extension, not by a fork (ADR-0003).
+4. **Small catalogue per project.** A project sees only the packs and extensions turned on for it.
+5. **Typed operations only.** No tool takes a raw path, URL or GraphQL document (ADR-0004).
+6. **Unverified until verified.** Platform facts not seen on a real instance are tagged *to-verify* in RESEARCH.md.
+
+## Phases at a glance
+
+| Phase | Theme | What you can do afterwards | Release |
+|---|---|---|---|
+| **0** | Foundations, spikes | Name held, repository seeded, API behaviour measured, extension format frozen | - |
+| **1** | Core + stdio | `npx storeadmin-bridge`: read-only catalog, orders, stock and store tools for one or more stores | v0.1 |
+| **2** | Declarative extensions | Describe a custom module's endpoints in a file and get tools; draft that file from the store's own schema | v0.2 |
+| **3** | Team server | Node/Docker + SQLite: one workspace per project, packs and extensions on/off per workspace and per person, audit log | v0.3 |
+| **4** | Cloudflare Worker | The same server on Workers + D1, extensions included | v0.4 |
+| **5** | Identity + admin panel | Sign-in; install, configure and toggle extensions in the browser | v0.5 |
+| **6** | OAuth 2.1 | claude.ai, mobile and IDE clients connect with OAuth | v0.6 |
+| **7** | Tool breadth | Optional packs (inventory, promotions, content, B2B, returns), composite reports | v0.7 |
+| **8** | Cloud Service (SaaS) | Connect Adobe Commerce as a Cloud Service stores. Built from the documentation, marked experimental until checked on a real tenant | next minor when ready |
+| **9** | Opt-in writes | Order comments, shipments, stock, price and content changes: previewed, approved, audited; also from extensions | v0.8 |
+| **10** | Code extensions, power features | TypeScript extensions for multi-call logic; cache, deep links, doctor, keychain, telemetry | v0.9 |
+| **11** | Hardening + launch | Threat-model review, external review, docs site, support policy | **v1.0** |
+
+```mermaid
+flowchart LR
+  P0[0 Foundations] --> P1[1 Core + stdio]
+  P1 --> P2[2 Extensions]
+  P2 --> P3[3 Team server]
+  P3 --> P4[4 Worker]
+  P3 --> P5[5 Identity + admin]
+  P5 --> P6[6 OAuth]
+  P1 --> P7[7 Tool breadth]
+  P1 --> P8[8 SaaS]
+  P5 --> P9[9 Writes]
+  P6 --> P9
+  P7 --> P10[10 Code extensions + power]
+  P9 --> P10
+  P10 --> P11[11 Hardening + 1.0]
+```
+
+**What differs from the other bridges.** Extensions come before the team server because they change the access model,
+the storage schema and the tool registry; adding them later would mean migrating all three. Phases 3 to 6 are mostly a
+port of `mirakl-bridge` (ADR-0001). Phases 7 and 8 depend only on phase 1 and can run in parallel.
+Phase 8 blocks nothing: without a SaaS tenant it ships as experimental, or waits, and 1.0 does not depend on it.
+
+**Every phase ends** with a review task and read-only checks against a real store.
+
+## Task index
+
+Phases 0 and 1 have task files. Later phases get theirs when they start, so they can use what was learned.
+
+### Phase 0: Foundations and spikes
+
+| ID | Task | Priority | Depends on |
+|---|---|---|---|
+| P0-01 | [Owner decisions and name](tasks/phase-0/P0-01-owner-decisions-and-name.md) | high | - |
+| P0-02 | [Seed the repository from mirakl-bridge](tasks/phase-0/P0-02-seed-the-repository.md) | high | P0-01 |
+| P0-03 | [Release pipeline on bridge-release](tasks/phase-0/P0-03-release-pipeline.md) | high | P0-02 |
+| P0-04 | [Spike: authentication and API behaviour](tasks/phase-0/P0-04-spike-api-behaviour.md) | high | P0-01 |
+| P0-05 | [Spike: from store schema to extension draft](tasks/phase-0/P0-05-spike-schema-to-extension.md) | high | P0-04 |
+| P0-06 | [Freeze the extension format and tool contract](tasks/phase-0/P0-06-freeze-extension-format.md) | high | P0-04, P0-05 |
+
+### Phase 1: Core + stdio
+
+| ID | Task | Priority | Depends on |
+|---|---|---|---|
+| P1-01 | [Connections and authentication](tasks/phase-1/P1-01-connections-and-authentication.md) | high | P0-02, P0-04 |
+| P1-02 | [REST and GraphQL operations and client](tasks/phase-1/P1-02-operations-and-client.md) | high | P1-01 |
+| P1-03 | [Pack registry](tasks/phase-1/P1-03-pack-registry.md) | high | P0-06, P1-02 |
+| P1-04 | [Read tools of the default packs](tasks/phase-1/P1-04-read-tools.md) | high | P1-03 |
+| P1-05 | [CLI, doctor and Claude Code plugin](tasks/phase-1/P1-05-cli-doctor-plugin.md) | medium | P1-04 |
+| P1-06 | [Review, live check and release 0.1.0](tasks/phase-1/P1-06-first-release.md) | high | P0-03, P1-05 |
+
+### Phase 2: Declarative extensions
+
+| ID | Task | Priority | Depends on |
+|---|---|---|---|
+| P2-01 | Manifest parser, validation and version digest | high | P1-06 |
+| P2-02 | Extension runtime: REST GET and fixed GraphQL queries, field projection, envelope | high | P2-01 |
+| P2-03 | Requirement checks: does this store have the endpoints, and may the credential call them | high | P2-02 |
+| P2-04 | Local configuration: extensions and settings on/off per connection | high | P2-02 |
+| P2-05 | `extension init --from-store`: draft a manifest from the store's schema | high | P2-03 |
+| P2-06 | `extension check` and `extension test` with recorded, invented fixtures | medium | P2-02 |
+| P2-07 | Hostile-manifest and fuzz tests | high | P2-02 |
+| P2-08 | Authoring guide and the three reference extensions: cron manager, blog, returns (RESEARCH.md) | medium | P2-05, P2-06 |
+| P2-09 | Review, live check with one real custom module, release | high | all of the phase |
+
+### Phase 3: Team server
+
+| ID | Task | Priority | Depends on |
+|---|---|---|---|
+| P3-01 | Port storage, secret sealing, device tokens and the HTTP app | high | P2-09 |
+| P3-02 | Schema: installed extension versions, workspace extensions (pinned version, settings), grant extensions | high | P3-01 |
+| P3-03 | Resolver: installed, then workspace, then grant | high | P3-02 |
+| P3-04 | Store scope: limit a grant to websites or store views | high | P3-03 |
+| P3-05 | Admin API and CLI: install, inspect, enable, disable, update, roll back | high | P3-03 |
+| P3-06 | Audit every extension change and tag each tool call with extension and version | high | P3-05 |
+| P3-07 | Shared upstream limits per credential | high | P3-01 |
+| P3-08 | Isolation tests: one project never sees another's extensions, settings or data | high | P3-04, P3-05 |
+| P3-09 | Docker image and self-hosting guide | medium | P3-05 |
+| P3-10 | Review, live check, release | high | all of the phase |
+
+### Phase 4: Cloudflare Worker
+
+| ID | Task | Priority | Depends on |
+|---|---|---|---|
+| P4-01 | Worker entry, D1 driver, migrations | high | P3-10 |
+| P4-02 | Extensions from D1, with completed parses cached by digest | high | P4-01 |
+| P4-03 | Limits, budgets and CPU benchmark, extensions included | high | P4-02 |
+| P4-04 | Setup script, scheduled jobs, deployment guide | medium | P4-01 |
+| P4-05 | Review, staging check, release | high | all of the phase |
+
+### Phase 5: Identity and admin panel
+
+| ID | Task | Priority | Depends on |
+|---|---|---|---|
+| P5-01 | Port sign-in, sessions, roles and the panel | high | P3-10 |
+| P5-02 | Extension library: upload, review of the tools and paths it adds, version diff | high | P5-01 |
+| P5-03 | Workspace screen: pack and extension switches, settings, catalogue size | high | P5-02 |
+| P5-04 | Grant screen: which packs and extensions each person gets | high | P5-03 |
+| P5-05 | Members bring their own integration token or admin login, with the one-time code asked in the browser | high | P5-01 |
+| P5-06 | Browser tests, security review, docs, release | high | all of the phase |
+
+### Phase 6: OAuth 2.1
+
+| ID | Task | Priority | Depends on |
+|---|---|---|---|
+| P6-01 | Port the authorization server, metadata, registration and consent | high | P5-06 |
+| P6-02 | Consent shows the packs and extensions being granted | high | P6-01 |
+| P6-03 | Real-client matrix, review, release | high | P6-02 |
+
+### Phase 7: Tool breadth
+
+| ID | Task | Priority | Depends on |
+|---|---|---|---|
+| P7-01 | Pack `inventory`: sources, stocks, salable quantity (MSI) | high | P1-06 |
+| P7-02 | Pack `promotions`: cart price rules, coupons | high | P1-06 |
+| P7-03 | Pack `content`: CMS pages and blocks | medium | P1-06 |
+| P7-04 | Pack `customers`: off by default, personal data opt-in | medium | P1-06 |
+| P7-05 | Pack `b2b`: companies, shared catalogs, quotes (Adobe Commerce) | medium | P1-06 |
+| P7-06 | Pack `returns` (Adobe Commerce) | low | P1-06 |
+| P7-07 | Reports: catalogue quality, orders at risk, promotion conflicts, store view differences | high | P7-01, P7-02 |
+| P7-08 | Prompts, resources and LLM evals, with and without extensions on | high | P7-07 |
+| P7-09 | Review, live check, release | high | all of the phase |
+
+### Phase 8: Cloud Service (SaaS)
+
+| ID | Task | Priority | Depends on |
+|---|---|---|---|
+| P8-01 | Research from Adobe's published SaaS API reference: which operations of each pack exist there | medium | P1-06 |
+| P8-02 | IMS server-to-server credentials, with completed tokens cached | medium | P8-01 |
+| P8-03 | URL shape, `Store` header, fake SaaS store for tests | medium | P8-02 |
+| P8-04 | Packs and extensions declare the platforms they support; others are not offered | medium | P8-01 |
+| P8-05 | Release marked experimental | medium | P8-03, P8-04 |
+| P8-06 | Verification on a real tenant (blocked until there is access) | medium | P8-05 |
+
+### Phase 9: Opt-in writes
+
+| ID | Task | Priority | Depends on |
+|---|---|---|---|
+| P9-01 | ADR: which writes exist, and port of the write pipeline | high | P6-03 |
+| P9-02 | Wave 1: order comments, shipments and tracking | high | P9-01 |
+| P9-03 | Wave 2: one product's stock, price, status or content in one store view | high | P9-01 |
+| P9-04 | Wave 3: coupons, CMS blocks and pages | medium | P9-01 |
+| P9-05 | Writes declared by extensions, through the same pipeline and a separate switch | high | P9-01 |
+| P9-06 | Verification on a writable instance, threat model, release | high | all of the phase |
+
+### Phase 10: Code extensions and power features
+
+| ID | Task | Priority | Depends on |
+|---|---|---|---|
+| P10-01 | Extension SDK: a TypeScript package exporting tools | high | P9-06 |
+| P10-02 | Loading: listed at start-up on Node, compiled in on Workers | high | P10-01 |
+| P10-03 | Query cache, Admin deep links | medium | P7-09 |
+| P10-04 | Full doctor, keychain, config import/export with extensions | medium | P3-10 |
+| P10-05 | Telemetry, quotas, long-running tasks | low | P3-10 |
+| P10-06 | Review, release | high | all of the phase |
+
+### Phase 11: Hardening and launch
+
+| ID | Task | Priority | Depends on |
+|---|---|---|---|
+| P11-01 | Threat-model final review, with extensions as their own section | high | P10-06 |
+| P11-02 | External security review | high | P11-01 |
+| P11-03 | Docs site, support and deprecation policy, extension format compatibility promise | medium | P10-06 |
+| P11-04 | Launch checklist and 1.0.0 | high | P11-02, P11-03 |
+
+## Non-goals
+
+- Running arbitrary paths, GraphQL documents or SQL.
+- Reading the server's files, logs, cron or indexers. If a module in the store exposes them over REST, an extension
+  can use it (cron through a cron manager module, for example).
+- Generating Magento code, or driving Commerce Cloud environments.
+- Live Search rules and facets (`livesearch-bridge`), marketplace operations (`mirakl-bridge`).
+- A shopper-facing assistant (cart and checkout).
+- A public extension marketplace.

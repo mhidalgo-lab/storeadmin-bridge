@@ -1,0 +1,88 @@
+# Research
+
+Checked 2026-12-29. READMEs and listings were read; none of these projects was installed or run.
+
+## Similar projects
+
+| Project | Kind | Closest overlap | What is missing for us |
+|---|---|---|---|
+| [@hiberus-magento/magento-rest](https://www.npmjs.com/package/@hiberus-magento/magento-rest) 0.8.0, Apache-2.0 | External, TypeScript | The widest tool set; writes off by default; customer data opt-in; stdio or HTTP | Describes itself as serving one instance; no extension mechanism found in its README |
+| [@kaishj91/magento-mcp](https://www.npmjs.com/package/@kaishj91/magento-mcp) 0.3.0, Apache-2.0 | External, TypeScript | Reads the store's schema; custom routes through a reviewed local "route profiles" file; careful limits | Read-only stdio; one process per store and scope; bearer only; generic query tool instead of named tools |
+| [magebitcom/magento2-mcp-module](https://github.com/magebitcom/magento2-mcp-module) 1.4.2, MIT | Magento module, PHP | Extensible with sub-modules; per-tool admin ACL; OAuth 2.1; audit log; also logs, cron, indexers | Must be installed in every store; one server per store; extensions are PHP modules deployed with the store |
+| [@fahadhussain777/magento-mcp](https://www.npmjs.com/package/@fahadhussain777/magento-mcp) 0.1.6, MIT | External, TypeScript | REST with OAuth 1.0a, plus GraphQL | One store; includes direct SQL; writes confirmed by an argument the model itself sends |
+| [thomastx05/magento-mcp](https://github.com/thomastx05/magento-mcp), MIT | External, TypeScript | Two-step bulk changes, diagnostics | One store, local only |
+| [@adobe-commerce/commerce-extensibility-tools](https://www.npmjs.com/package/@adobe-commerce/commerce-extensibility-tools) | Adobe | None: App Builder development and docs search | Different purpose |
+
+Other PHP modules (Freento, miniOrange, Rise Commerce, Yu-dev) also run inside the store.
+
+**Adobe's own Commerce MCP server.** Announced in 2026 and, according to two third-party articles updated in November
+2026 ([Atwix](https://www.atwix.com/adobe-commerce/adobe-commerce-ai/),
+[Scandiweb](https://scandiweb.com/blog/adobe-commerce-ai-features/)), still "Coming Soon", with editions, price and
+tools unpublished. They describe it as data for building shopping agents. Adobe's announcement page could not be read.
+This is the largest risk to the project: check its status at the end of every phase.
+
+**Conclusion: build, for the combination nobody was found to offer.** One external server for many stores, with
+per-person access, and store-specific tools switched per project without deploying anything into the store. A team
+with a single store that can install PHP modules is probably better served by Magebit's module.
+
+**Worth learning from** (ideas, not code): route profiles checked against the live schema (kaishj91); inventory answers
+that say when legacy stock is misleading, and content writes that say what else Magento changes (hiberus).
+
+## Modules for the first extensions
+
+Method (2026-12-29): about 1,300 open source modules listed on Packagist, sorted by total installs; the 480
+most-installed GitHub repositories among them were checked for `webapi.xml` and `schema.graphqls`, at the root or in
+`src/`. 83 had one; 26 of those had a GET route that needs admin permission. Suites that keep modules in other folders
+can be missed. Installs include automated builds, so they show popularity only roughly.
+
+**Most of the popular modules checked expose no API**, including Mageplaza's core module, several Yireo modules and
+Fooman's email attachments, so there is nothing for an extension to call.
+
+| Module | Installs | Admin GET routes | Why |
+|---|---|---|---|
+| **[ethanyehuda/magento2-cronjobmanager](https://github.com/Ethan3600/magento2-CronjobManager)** | 3.1 M | 4 | First: small, and gives cron status, which core REST is not expected to have |
+| **[magefan/module-blog](https://github.com/magefan/module-blog)** | 2.6 M | 11 | Content per store view |
+| **[mage-os/module-rma](https://github.com/mage-os/module-rma)** | 98 k | 13 + GraphQL | Returns: search, order links, comments, personal data. The best test of the format |
+| [mageplaza/magento-2-blog-extension](https://github.com/mageplaza/magento-2-blog) | 849 k | 29 | Alternative to Magefan's blog |
+| [snowdog/module-menu](https://github.com/SnowdogApps/magento2-menu) | 2.1 M | 1 + GraphQL | Good GraphQL example |
+| [tig/postnl-magento2](https://github.com/postnl/postnl-magento2) | 630 k | 13 | Carrier shipments |
+| [m2epro/magento2-extension](https://github.com/m2epro/magento2-extension) | 756 k | 3 | eBay and Amazon orders |
+
+Payment modules (Adyen, Mollie, Amazon Pay) mostly expose checkout calls, which are out of scope. Paid modules
+(Amasty, Aheadworks and others) can be added from real projects under the rules of ADR-0003.
+
+## Platform facts
+
+Documented, from Adobe's developer documentation:
+
+- **OAuth 1.0a** integrations sign with HMAC-SHA256; tokens do not expire unless revoked.
+  [Source](https://developer.adobe.com/commerce/webapi/get-started/authentication/gs-authentication-oauth)
+- **Integration tokens as plain bearer tokens are off by default** (`oauth/consumer/enable_integration_as_bearer`), and
+  Adobe does not recommend turning it on. **Admin tokens** last 4 hours by default and need two-factor authentication.
+  [Source](https://developer.adobe.com/commerce/webapi/get-started/authentication/gs-authentication-token)
+- **With two-factor on, `POST /V1/integration/admin/token` never returns a token**: it points to the provider endpoints,
+  such as `/V1/tfa/provider/google/authenticate` with a one-time code.
+  [Source](https://github.com/magento/security-package/blob/HEAD/TwoFactorAuth/Model/AdminAccessTokenService.php)
+- **Search criteria**: filters in a group are ORed, groups are ANDed, only top-level attributes. Without a page size,
+  everything is returned. [Source](https://developer.adobe.com/commerce/webapi/rest/use-rest/performing-searches)
+- **Input limits** are optional and configurable per store; when on, the default maximum page size is 300.
+  [Source](https://developer.adobe.com/commerce/webapi/get-started/api-security)
+- **The store describes itself.** `GET /rest/<store_code>/schema?services=...` returns a JSON schema that can include
+  third-party modules and extension attributes, limited to what the token may access.
+  [Source](https://github.com/adobedocs/commerce-webapi/blob/main/src/pages/rest/quick-reference/generate-local.md)
+- **GraphQL** introspection is on by default and can be disabled; default limits are complexity 300 and depth 20.
+  [Source](https://github.com/adobedocs/commerce-webapi/blob/main/src/pages/graphql/usage/security-configuration.md)
+- **Cloud Service (SaaS)** uses IMS tokens only, a different URL (`https://<server>.api.commerce.adobe.com/<tenant>/`),
+  a `Store` header instead of the store code in the path, and fewer endpoints.
+  [Source](https://github.com/adobedocs/commerce-webapi/blob/main/src/pages/rest/index.md)
+
+*To-verify* in P0-04 and P0-05:
+
+- Whether an OAuth 1.0a integration (not only an admin token) gets the full schema, and in production mode.
+- Schema size and response time on a store with many modules.
+- How the schema can be read on SaaS.
+- GraphQL as an integration: assumed storefront-only, with admin data coming from REST.
+- Behaviour of admin tokens: lifetime, refusal with two-factor on, several tokens for one user.
+- 401, 403 and 404 shapes; behaviour behind a CDN or firewall; `fields` on nested and extension attributes.
+- Whether anything limits an integration to one website. Assumed not, so our server must enforce store scope.
+- Which system facts (indexers, cron, cache) core REST exposes. Assumed none.
