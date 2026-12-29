@@ -23,7 +23,7 @@ nothing links the two afterwards.
 | Worker host, Docker image, CI, test and release scripts | Fake store and fixtures |
 
 - Phase 1 takes only what stdio needs. The team parts come in when phases 3 to 6 start, from the then newest version.
-- The source commit of each import is recorded here.
+- The source commit of each import is recorded below.
 - While porting, keep domain words out of the storage, auth, HTTP and admin packages.
 - After phase 6, decide whether those packages become a shared `bridge-kit`. Only then is there a clean copy to
   extract, and a real list of what differs.
@@ -33,3 +33,9 @@ nothing links the two afterwards.
 - **Extract the kit first.** Fixes the duplication, but delays this server and risks four released ones.
 - **Contribute to an existing project.** None found has a multi-store team server; it would be a rewrite of theirs.
 - **Write everything again.** Nothing inherited, but it repeats solved security and platform work.
+
+## Imports
+
+| Date | Task | Source commit of mirakl-bridge | What |
+|---|---|---|---|
+| 2026-12-29 | P0-02 | `49ad3947b11ffc9fc65dbf13670f202bf33e5f6e` | Core shell (output, errors, redaction, limits, paging), checks, CI, image, general ADRs |

@@ -8,3 +8,6 @@ with Adobe.
 - [Roadmap](docs/ROADMAP.md): phases and tasks
 - [Research](docs/RESEARCH.md): similar projects and API facts
 - [ADR-0003](docs/adr/0003-extensions.md): extensions, and turning them on per project
+- [Contributing](CONTRIBUTING.md), [security policy](SECURITY.md), [rules for changes](AGENTS.md)
+
+The code so far is the server shell with one tool, `whoami`. It cannot connect to a store yet.

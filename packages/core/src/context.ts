@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0
+// Everything a tool call may use, injected by the host (ADR-0007). Core never reads a global for request data: a
+// fresh, frozen context is built for every call, so concurrent calls never see each other's state.
+import { ErrorCode, SabError } from './errors.ts';
+import type { Logger } from './logger.ts';
+
+export interface Clock {
+  now(): number;
+}
+
+export interface Random {
+  bytes(n: number): Uint8Array;
+}
+
+export const systemClock: Clock = Object.freeze({ now: () => Date.now() });
+
+export const webCryptoRandom: Random = Object.freeze({
+  bytes: (n: number) => crypto.getRandomValues(new Uint8Array(n)),
+});
+
+export interface Limiter {
+  /** `signal`: a call still waiting for a slot gives it up (with the time-limit error) when this fires. */
+  run<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T>;
+}
+
+/** Where a call finds the in-process limiter of a credential (`LimiterPool`, or `UNQUEUED_LIMITERS` on Workers). */
+export interface LimiterSource {
+  for(credentialId: string): Limiter;
+}
+
+/** Limits, with units in the names. A host may tighten them; nothing raises them past the hard maximums. */
+export interface Limits {
+  /** Default rows per list call. */
+  readonly defaultRows: number;
+  /** Most rows a caller may ask for in one call (one upstream page). */
+  readonly maxRows: number;
+  /** Rows rendered in the text block. */
+  readonly maxOutputRows: number;
+  /** Upstream response cap, enforced while streaming, before parsing (ADR-0010). */
+  readonly maxResponseBytes: number;
+  /** Timeout of one upstream request, body included (ADR-0010). */
+  readonly requestTimeoutMs: number;
+  /** Upstream requests one tool call may make, retries included (ADR-0010). */
+  readonly callBudget: number;
+}
+
+export const DEFAULT_LIMITS: Limits = Object.freeze({
+  defaultRows: 20,
+  maxRows: 100,
+  maxOutputRows: 100,
+  maxResponseBytes: 4 * 1024 * 1024,
+  requestTimeoutMs: 20_000,
+  callBudget: 20,
+});
+
+/** Per-call budget of upstream requests (ADR-0010). Every attempt, retries included, spends from it. */
+export interface Budget {
+  readonly limit: number;
+  readonly used: number;
+  readonly remaining: number;
+  canSpend(n?: number): boolean;
+  /** Spend `n` requests or throw SAB_BUDGET_EXHAUSTED. */
+  spend(n?: number, what?: string): void;
+}
+
+export function createBudget(limit: number): Budget {
+  let used = 0;
+  return {
+    limit,
+    get used() {
+      return used;
+    },
+    get remaining() {
+      return Math.max(0, limit - used);
+    },
+    canSpend: (n = 1) => used + n <= limit,
+    spend(n = 1, what = 'an upstream request') {
+      if (used + n > limit) {
+        throw new SabError(
+          ErrorCode.BudgetExhausted,
+          `This call reached its limit of ${limit} upstream requests before ${what}.`,
+          {
+            hint: 'Ask a narrower question (fewer stores, fewer checks).',
+            details: { limitRequests: limit, usedRequests: used },
+            localDetails: true,
+          },
+        );
+      }
+      used += n;
+    },
+  };
+}
+
+export interface ToolContext {
+  readonly requestId: string;
+  readonly clock: Clock;
+  readonly random: Random;
+  readonly logger: Logger;
+  readonly budget: Budget;
+  readonly limits: Limits;
+  /** Names of the tools this caller holds. */
+  readonly grantedTools: readonly string[];
+  /** Aborted when the host's time limit for this call is over: upstream requests, retries and waits stop. */
+  readonly signal?: AbortSignal;
+}
+
+export function freezeContext(ctx: ToolContext): ToolContext {
+  return Object.freeze({ ...ctx, grantedTools: Object.freeze([...ctx.grantedTools]) });
+}
+
+/** A request id: 16 random hex characters. */
+export function newRequestId(random: Random): string {
+  return Array.from(random.bytes(8), (b) => b.toString(16).padStart(2, '0')).join('');
+}

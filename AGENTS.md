@@ -1,0 +1,53 @@
+# AGENTS.md
+
+Rules for anyone changing this repository, human or coding agent. They hold unless an ADR in `docs/adr/` changes them.
+
+## Map
+
+| Path | What |
+|---|---|
+| `packages/core` | Everything domain and MCP: tools, registry, output contract, errors, limits. **Web runtime only.** |
+| `apps/cli` | `storeadmin-bridge`, the published npm package. Bundles core. Node only code goes here. |
+| `docker/` | The container image (distroless, non-root). |
+| `scripts/` | Repository checks, version sync, smoke tests. |
+| `docs/` | Roadmap, ADRs, research, lessons, task files. |
+
+What exists and what comes next: `docs/ROADMAP.md`. Parts of the code were imported from another bridge (ADR-0001).
+
+## Commands
+
+```sh
+pnpm install
+pnpm lint          # biome + runtime imports + SPDX + leftover names + denylist + workflows + version sync
+pnpm typecheck
+pnpm test
+pnpm build && pnpm smoke:stdio && pnpm check:package
+pnpm smoke:docker  # builds the image and tests it (skips without Docker locally; CI never skips)
+```
+
+## Hard rules
+
+1. **Core is web-only** (ADR-0007). No `node:*`, `process`, `Buffer` or `require` in `packages/core/src`.
+2. **Typed operations only** (ADR-0004). No tool takes a raw path, URL, query string or GraphQL document.
+3. **Read-only** (ADR-0011). The registry refuses any other kind. Writes come in phase 9 behind an approval pipeline.
+4. **No module-level request state.** Everything a call needs arrives in its frozen `ToolContext`.
+5. **No secrets as tool arguments**, one-time codes included. The registry refuses secret-like names. Never log or echo
+   a secret: wrap it in `Secret`.
+6. **stdout is the protocol.** Logs go to stderr through the redacting logger.
+7. **Outbound requests only through `outbound.ts`**, only to configured stores. No redirects followed; responses capped
+   before parsing.
+8. **Every upstream string goes inside the envelope** (ADR-0009). Use `shapeResult`.
+9. **Declared cost is a ceiling** (ADR-0010): the most upstream requests one call makes, retries excluded.
+10. **Every tool declares its `storeScope`** (ADR-0003), so a person limited to some stores never sees another one.
+11. **No third-party references.** No names, URLs, identifiers, data or documents of any client, company or private
+    project, in code, fixtures, docs or commit messages. `scripts/check-denylist.ts` checks against a private list.
+    Public modules may be named.
+12. **Unofficial.** Every public surface says the project is not affiliated with Adobe (ADR-0002).
+
+## Conventions
+
+- A change to a hard rule or a public contract (tool names, arguments, output, error codes, environment names) needs an
+  ADR (ADR-0005). Work is tracked in `docs/tasks/`.
+- Commits: Conventional Commits, signed off (`git commit -s`). Add a changeset (`pnpm changeset`) for any change a user
+  of the npm package would notice.
+- Every source file starts with `// SPDX-License-Identifier: Apache-2.0`.
