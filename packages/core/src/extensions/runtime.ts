@@ -236,7 +236,9 @@ function toolOf(extension: Extension, name: string, tool: ManifestTool): ToolDef
     [...plan].flatMap(([arg, { target }]) => {
       if (target === 'paging') return [];
       const about = 'field' in target ? target.field : target.param;
-      return isPersonal(about) || isIdentity(about) || isIdentity(arg) ? [arg] : [];
+      // A search often names `customer.name` as `customer_name`.
+      const alias = marked.some((p) => shownName(p) === shownName(about));
+      return alias || isPersonal(about) || isIdentity(about) || isIdentity(arg) ? [arg] : [];
     }),
   );
   const lookups = tool.fields.filter((f) => Object.hasOwn(manifest.lookups ?? {}, f));
