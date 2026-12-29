@@ -14,6 +14,10 @@
   the credential code know the difference. SaaS ships in phase 8.
 - Three credential kinds, described below: integration with OAuth 1.0a, integration bearer token, admin user.
 - Store scope is explicit: every tool takes an optional `store_view`, and answers name the scope they were read in.
+- GraphQL is sent without the credential: a store treats an integration as a guest there anyway, and a guest is what
+  we want to see.
+- Built-in operations are written in the format of extensions (ADR-0014), so both follow the same rules and use the same
+  client.
 - Customer personal data is hidden unless the connection allows it.
 
 ## Credentials

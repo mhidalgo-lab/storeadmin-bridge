@@ -9,6 +9,7 @@ import {
   createBudget,
   createLogger,
   createStores,
+  LimiterPool,
   newRequestId,
   outboundFetch,
   systemClock,
@@ -23,6 +24,7 @@ export function startStdio(config: Config, env: Env): void {
   const logger = createLogger({ level: config.logLevel });
   const stores = createStores(config.connections, config.defaultConnection, {
     fetch: outboundFetch,
+    limiters: new LimiterPool(config.concurrency),
     savedLogins: new LoginFile(stateDir(env)),
     loginHint: (c) =>
       `Run "storeadmin-bridge login ${c.name}" in a terminal with the same settings, then ask again.`,

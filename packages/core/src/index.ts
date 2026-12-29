@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 export { TtlCache } from './cache.ts';
 export * from './commerce/admin-login.ts';
+export { at, pickFields, type Row } from './commerce/answer.ts';
 export * from './commerce/connection.ts';
 export { encodeQuery, oauthHeader, percentEncode, type Query } from './commerce/oauth.ts';
+export type { Condition, Filter, OperationInput } from './commerce/request.ts';
+export { type OperationResult, type RunOptions, runOperation } from './commerce/run.ts';
 export { restUrl } from './commerce/send.ts';
 export * from './commerce/session.ts';
 export * from './commerce/stores.ts';

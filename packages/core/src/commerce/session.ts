@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // A signed-in store: adds the credential to each request and explains a refusal (ADR-0004). One per connection, kept
 // by the host for the life of the process, because it remembers a refused login so that it is never repeated.
-import type { ToolContext } from '../context.ts';
+import type { Limiter, ToolContext } from '../context.ts';
 import { ErrorCode, SabError } from '../errors.ts';
+import { UNQUEUED_LIMITERS } from '../http/limiter.ts';
 import { discard, readCapped } from '../http/read.ts';
 import type { FetchLike } from '../outbound.ts';
 import type { Secret } from '../secret.ts';
 import { type SignInResult, signInAdmin, statusError, tokenExpiry } from './admin-login.ts';
-import type { Connection } from './connection.ts';
+import { type Connection, STORE_VIEW_RE } from './connection.ts';
 import { encodeQuery, oauthHeader, type Query } from './oauth.ts';
-import { restUrl, send } from './send.ts';
+import { graphqlUrl, restUrl, send } from './send.ts';
 
 /** Tokens of admin users who signed in by hand. The host decides where they are kept. */
 export interface SavedLogins {
@@ -24,10 +25,19 @@ export interface StoreRequest {
   readonly storeView?: string;
 }
 
+export interface GraphqlRequest {
+  /** A fixed document from an operation, never text of a caller. */
+  readonly query: string;
+  readonly variables: Readonly<Record<string, string | number>>;
+  readonly storeView?: string;
+}
+
 export interface SessionOptions {
   readonly connection: Connection;
   readonly fetch: FetchLike;
   readonly savedLogins?: SavedLogins;
+  /** Holds back requests over the limit of this connection. Default: none. */
+  readonly limiter?: Limiter;
   /** What a person does to sign in, such as a command. Ours, never upstream text. */
   readonly loginHint: string;
 }
@@ -46,6 +56,7 @@ const NONCE_RE = /^The nonce is already being used/;
 
 export class StoreSession {
   readonly connection: Connection;
+  readonly limiter: Limiter;
   readonly #o: SessionOptions;
   #token: Secret | undefined;
   /** Tokens the store refused: a saved login that holds one is not used again. */
@@ -55,6 +66,7 @@ export class StoreSession {
 
   constructor(options: SessionOptions) {
     this.connection = options.connection;
+    this.limiter = options.limiter ?? UNQUEUED_LIMITERS.for(options.connection.name);
     this.#o = options;
   }
 
@@ -68,8 +80,7 @@ export class StoreSession {
       used = token;
     });
     if (first.status !== 401) return first;
-    if (first.headers.get('www-authenticate')?.toLowerCase().startsWith('basic'))
-      throw await statusError(first);
+    if (first.headers.get('www-authenticate')?.toLowerCase().startsWith('basic')) throw statusError(401);
     const hidden = NONCE_RE.test(await message(first, ctx));
     if (this.connection.credential?.kind === 'oauth') {
       if (!hidden) return this.#explain(ctx);
@@ -93,11 +104,32 @@ export class StoreSession {
     throw missingPermission();
   }
 
+  /**
+   * Sends one fixed query as a guest, to see what a shopper sees. Without the credential on purpose: a store treats an
+   * integration as a guest there anyway (RESEARCH.md), so it is not given a chance to leak or to change the answer.
+   */
+  async graphql(request: GraphqlRequest, ctx: CallContext): Promise<Response> {
+    this.#checkPlatform();
+    const view = request.storeView ?? this.connection.storeView;
+    if (view !== undefined && !STORE_VIEW_RE.test(view)) throw badStoreView();
+    ctx.budget.spend(1);
+    return send(
+      graphqlUrl(this.connection),
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(view === undefined ? {} : { store: view }) },
+        body: JSON.stringify({ query: request.query, variables: request.variables }),
+      },
+      { fetch: this.#o.fetch, timeoutMs: ctx.limits.requestTimeoutMs, signal: ctx.signal },
+    );
+  }
+
   async #attempt(
     request: StoreRequest,
     ctx: CallContext,
     onToken?: (token: Secret | undefined) => void,
   ): Promise<Response> {
+    if (request.storeView !== undefined && !STORE_VIEW_RE.test(request.storeView)) throw badStoreView();
     const url = restUrl(this.connection, request.path, request.storeView);
     const query = request.query ?? [];
     const authorization = await this.#authorization(url, query, ctx);
@@ -111,11 +143,8 @@ export class StoreSession {
   }
 
   async #authorization(url: string, query: Query, ctx: CallContext): Promise<string> {
+    this.#checkPlatform();
     const c = this.connection.credential;
-    if (this.connection.platform === 'saas')
-      throw new SabError(ErrorCode.NotSupported, 'Adobe Commerce as a Cloud Service is not supported yet.', {
-        hint: 'Use a store that runs on premises or on Commerce Cloud.',
-      });
     if (c === undefined)
       throw new SabError(ErrorCode.ConfigMissing, 'This connection has no credential.', {
         hint: 'Add an integration or an admin user to it.',
@@ -124,6 +153,13 @@ export class StoreSession {
       return oauthHeader({ method: 'GET', url, query, credential: c, clock: ctx.clock, random: ctx.random });
     if (c.kind === 'bearer') return `Bearer ${c.token.reveal()}`;
     return `Bearer ${(await this.#adminToken(c.username, c.password, ctx)).reveal()}`;
+  }
+
+  #checkPlatform(): void {
+    if (this.connection.platform === 'saas')
+      throw new SabError(ErrorCode.NotSupported, 'Adobe Commerce as a Cloud Service is not supported yet.', {
+        hint: 'Use a store that runs on premises or on Commerce Cloud.',
+      });
   }
 
   #usable(token: Secret | undefined, ctx: CallContext): token is Secret {
@@ -190,8 +226,8 @@ export class StoreSession {
   async #probe(ctx: CallContext): Promise<boolean> {
     const res = await this.#attempt(PROBE, ctx);
     const status = res.status;
-    if (status !== 200 && status !== 401) throw await statusError(res);
     discard(res);
+    if (status !== 200 && status !== 401) throw statusError(status);
     return status === 200;
   }
 
@@ -204,6 +240,7 @@ export class StoreSession {
         'The store failed on this request and hid the reason.',
         {
           hint: 'The credential works for other requests. The logs of the store say what failed.',
+          final: true,
         },
       );
     }
@@ -219,6 +256,11 @@ export class StoreSession {
     );
   }
 }
+
+const badStoreView = (): SabError =>
+  new SabError(ErrorCode.InputInvalid, 'That is not the code of a store view.', {
+    hint: 'Use a code such as "default", not a name or an id.',
+  });
 
 const missingPermission = (): SabError =>
   new SabError(ErrorCode.UpstreamForbidden, 'The credential has no permission for this in the store.', {

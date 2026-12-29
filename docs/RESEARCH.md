@@ -163,7 +163,7 @@ Documented, from Adobe's developer documentation:
 - Some paths answer without a credential, so they cannot prove that a credential works.
 - **Custom endpoints are looser than core ones.** Common shapes: arguments in the query string instead of the path or
   `searchCriteria`, answers without declared fields, and `array` answers, where Magento drops the outer keys
-  (`{"sku": "A1"}` arrives as `["A1"]`). Manifest version 1 has no way to describe the first and the last yet.
+  (`{"sku": "A1"}` arrives as `["A1"]`). Manifest version 1 describes the first (`in: query`), but not the last.
 
 ### Limiting access to a website
 

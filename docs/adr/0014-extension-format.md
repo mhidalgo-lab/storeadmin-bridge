@@ -22,6 +22,9 @@ The format is `storeadmin-bridge/v1`, defined by `packages/core/src/extensions/m
 - **GraphQL** takes one query with variables. No strings, directives, fragments, introspection or mutations.
 - Only `GET` in REST. Writes need a new decision in phase 9.
 
+- **Query-string parameters** (added 2026-12-29, before any release): a parameter that is not in the path has `in: query`,
+  and may be `optional`. Many custom endpoints take their arguments this way.
+
 Changed from the sketch: `requires` names modules and only suggests an extension, since the store's paths decide
 (ADR-0013). `from` and `to` became `gteq` and `lteq`, the store's own names. Per-project `settings` are left out: none
 of the three modules needed one.

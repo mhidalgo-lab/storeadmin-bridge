@@ -203,6 +203,58 @@ describe('extension manifest', () => {
     expect(r.errors.join('\n')).toMatch(message);
   });
 
+  it('takes parameters in the query string', () => {
+    const r = parseManifest(
+      manifest((m) => {
+        m.operations.claim.params.region = { type: 'string', in: 'query', optional: true };
+        m.operations.claim.params.lang = { enum: ['en', 'fr'], in: 'query' };
+      }),
+    );
+    expect(r.errors).toEqual([]);
+    expect(
+      [...toolArguments(r.manifest?.operations['claim'] as never)].map(([k, a]) => [k, a.required]),
+    ).toEqual([
+      ['claim_id', true],
+      ['region', false],
+      ['lang', true],
+    ]);
+  });
+
+  it.each<[string, (m: any) => void, RegExp]>([
+    [
+      'an optional path parameter',
+      (m) => void (m.operations.claim.params.id.optional = true),
+      /cannot be optional/,
+    ],
+    [
+      'a path parameter in the query too',
+      (m) => void (m.operations.claim.params.id.in = 'query'),
+      /in the path/,
+    ],
+    [
+      'fields',
+      (m) => void (m.operations.claim.params.fields = { type: 'string', in: 'query' }),
+      /sent by the server/,
+    ],
+    [
+      'a secret under another name',
+      (m) => void (m.operations.claim.params.api_key = { type: 'string', in: 'query', argument: 'code' }),
+      /looks like a secret/,
+    ],
+    [
+      'a query string in GraphQL',
+      (m) => void (m.operations.notes.params.store.in = 'query'),
+      /only for REST/,
+    ],
+    [
+      'another place',
+      (m) => void (m.operations.claim.params.x = { type: 'string', in: 'header' }),
+      /operations/,
+    ],
+  ])('refuses %s as a query parameter', (_what, change, message) => {
+    expect(parseManifest(manifest(change)).errors.join()).toMatch(message);
+  });
+
   it('warns about unmarked personal data, a global tool and a title that hides that it is unofficial', () => {
     const r = parseManifest(
       manifest((m) => {

@@ -72,17 +72,15 @@ export async function signInAdmin(
         .slice(0, 10),
     };
   }
-  throw await statusError(res);
+  discard(res);
+  throw statusError(status);
 }
 
-/** The error of a status that says nothing about the credential. Upstream text goes only into `details`. */
-export async function statusError(res: Response): Promise<SabError> {
-  const status = res.status;
+/** The error of a status that says nothing about the credential. */
+export function statusError(status: number): SabError {
   const details = { status };
-  const fail = (code: ErrorCode, message: string, hint: string) => {
-    discard(res);
-    return new SabError(code, message, { hint, details, localDetails: true });
-  };
+  const fail = (code: ErrorCode, message: string, hint: string) =>
+    new SabError(code, message, { hint, details, localDetails: true });
   if (status === 401)
     return fail(
       ErrorCode.UpstreamAuth,
