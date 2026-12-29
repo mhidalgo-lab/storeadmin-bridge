@@ -94,6 +94,7 @@ export async function startStdio(config: Config, env: Env): Promise<void> {
     },
   });
   await host.profiles.load();
+  host.profiles.start();
   logger.info('serving', { tools: offered().length, stores: config.connections.length });
   serveStdio(() => {
     const built = buildChangingServer({

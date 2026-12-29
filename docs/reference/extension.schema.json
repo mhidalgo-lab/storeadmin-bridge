@@ -54,7 +54,7 @@
               "rest": {
                 "type": "string",
                 "maxLength": 200,
-                "pattern": "^GET \\/V[1-9](?:\\/(?:[A-Za-z0-9_-]+|\\{[A-Za-z]\\w*\\}))+$"
+                "pattern": "^GET \\/V[1-9]\\/[A-Za-z0-9_-]+(?:\\/(?:[A-Za-z0-9_-]+|\\{[A-Za-z]\\w*\\}))*$"
               },
               "search": {
                 "description": "Fields that can be searched and how. Present, even if empty: the endpoint takes searchCriteria",

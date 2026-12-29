@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // From typed values to a request: only what the operation declares can be sent (ADR-0004).
 import { ErrorCode, SabError } from '../errors.ts';
-import type { ManifestOperation, ManifestParam, Operation, RestOperation } from '../extensions/manifest.ts';
+import {
+  DENIED_PATH_RE,
+  type ManifestOperation,
+  type ManifestParam,
+  type Operation,
+  type RestOperation,
+} from '../extensions/manifest.ts';
 import { fieldsParam } from './answer.ts';
 import { percentEncode } from './oauth.ts';
 
@@ -168,6 +174,7 @@ export function restRequest(
   const path = op.rest
     .slice(4)
     .replace(/\{(\w+)\}/g, (_m, name: string) => percentEncode(String(values.get(name))));
+  if (DENIED_PATH_RE.test(path)) throw new Error(`${op.id}: this path is not allowed`);
   const query: Array<[string, string]> = [];
   for (const [name, v] of values) if (op.params?.[name]?.in === 'query') query.push([name, String(v)]);
   if (op.search !== undefined) query.push(...searchQuery(op, input, paging));

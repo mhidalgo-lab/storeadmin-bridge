@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Row } from '../commerce/answer.ts';
+import { ErrorCode } from '../errors.ts';
 import { defineOperation, type Operation } from '../extensions/manifest.ts';
 import { shapeResult } from '../output/result.ts';
 import type { Pack } from '../registry.ts';
@@ -106,11 +107,15 @@ const getStock = defineStoreTool({
       notes.push(
         `Inventory sources could not be read (${bySource.failed}): the store does not use them, or the credential has no permission. Only the general figure is shown.`,
       );
-    else if (sources.length > 1 || sources.some((s) => s.source !== 'default'))
+    else if ('failed' in bySource)
+      notes.push(`The sources could not be read (${bySource.failed}), so they are not known.`);
+    else if ('failed' in stockList)
+      notes.push(`The stocks could not be read (${stockList.failed}): how much can be sold is not known.`);
+    if (sources.length > 1 || sources.some((s) => s.source !== 'default'))
       notes.push(
         'This product is kept in several sources, or in another one than "default". The general quantity only follows the source "default": use the sources and stocks instead.',
       );
-    if (!general.stock_is_managed)
+    if (item !== undefined && !yes(item['manage_stock']))
       notes.push('Stock is not managed for this product: it can be sold without any.');
 
     const known = !inAddress || 'failed' in stockList ? [] : stockList.value.rows;
@@ -118,6 +123,7 @@ const getStock = defineStoreTool({
       notes.push(
         `The store has ${known.length} stocks; the quantity that can be sold is shown for ${MAX_STOCKS} of them.`,
       );
+    const failures = new Set<string>();
     const perStock = await Promise.all(
       known.slice(0, MAX_STOCKS).map(async (s): Promise<Row> => {
         const got = await attempt(
@@ -125,6 +131,7 @@ const getStock = defineStoreTool({
             .run(salable, { params: { sku, stock_id: num(s['stock_id']) }, fields: ['value'] })
             .then(recordIn),
         );
+        if ('failed' in got) failures.add(got.failed);
         return {
           stock: s['name'],
           stock_id: s['stock_id'],
@@ -135,9 +142,15 @@ const getStock = defineStoreTool({
         };
       }),
     );
-    if (perStock.some((s) => s['can_be_sold'] === undefined))
+    // The store refuses the question itself for a product that has no stock there.
+    const noFigure = [ErrorCode.UpstreamRejected, ErrorCode.NotFound].filter((c) => failures.delete(c));
+    if (noFigure.length > 0)
       notes.push(
-        'An empty can_be_sold means that the store gives no figure there: the product is not in that stock, or its type has no stock of its own, such as configurable.',
+        'An empty can_be_sold can mean that the product is not in that stock, or that its type has no stock of its own, such as configurable.',
+      );
+    if (failures.size > 0)
+      notes.push(
+        `How much can be sold could not be read (${[...failures].join(', ')}): where it is empty it is not known.`,
       );
     return shapeResult(call.ctx, {
       summary: `Stock of one product in ${sources.length} source(s) and ${perStock.length} stock(s), ${call.where}.`,

@@ -71,10 +71,7 @@ export async function pageResult(call: StoreCall, spec: PageSpec): Promise<ToolO
       rows.length === 0
         ? `No ${spec.noun} found ${call.where}.`
         : `${shown(rows)}${total === undefined ? '' : ` of ${total}`} ${spec.noun} shown, ${call.where}.`,
-    notes: [
-      ...(spec.notes ?? []),
-      ...(got.hasMore ? ['There are more: pass nextCursor back as cursor.'] : []),
-    ],
+    notes: spec.notes ?? [],
     blocks: [{ source: spec.noun, rows, columns: spec.columns }],
     structured: { items: rows, ...(total === undefined ? {} : { total }), ...next },
     resume: { rows, at: (shown) => ({ nextCursor: encodeCursor(page, from.size, binding, skip + shown) }) },

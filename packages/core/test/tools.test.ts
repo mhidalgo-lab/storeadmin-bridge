@@ -103,6 +103,8 @@ describe('catalog', () => {
     expect(items(first)).toHaveLength(2);
     expect(first.structured['total']).toBe(3);
     const cursor = first.structured['nextCursor'];
+    // Also for clients that only pass the text on.
+    expect(first.text).toContain(`pass cursor: ${cursor}`);
     const second = await t.call('search_products', { status: 'enabled', cursor });
     expect(items(second)).toHaveLength(1);
     expect(second.structured['nextCursor']).toBeUndefined();
@@ -138,6 +140,7 @@ describe('catalog', () => {
     const stock = await t.call('get_stock', { sku: 'A/B 1' });
     expect(stock.isError).toBe(false);
     expect(stock.text).toContain('has a slash');
+    expect(stock.text).not.toContain('not managed');
   });
 
   it('reads in the store view that is asked for, else in the one of the connection', async () => {
@@ -228,6 +231,24 @@ describe('stock', () => {
     expect(r.text).toContain('several sources');
   });
 
+  it.each<[string, RegExp, number, RegExp]>([
+    ['salable refused', /salable/, 403, /could not be read \(SAB_UPSTREAM_FORBIDDEN\)/],
+    ['salable failing', /salable/, 500, /could not be read \(SAB_UPSTREAM_UNAVAILABLE\)/],
+    ['stocks refused', /inventory\/stocks$/, 403, /stocks could not be read/],
+    ['sources refused', /source-items$/, 403, /sources could not be read/],
+  ])(
+    'says what is not known: %s',
+    async (_what, path, status, words) => {
+      const t = await connectShop({
+        extra: (r) => (path.test(r.path) ? [status, { message: 'no' }] : undefined),
+      });
+      const r = await t.call('get_stock', { sku: 'MUG-1' });
+      expect(r.text).toMatch(words);
+      expect(r.text).not.toContain('not in that stock');
+    },
+    15_000,
+  );
+
   it('works on a store without inventory sources', async () => {
     const t = await connectShop({
       extra: (r) =>
@@ -252,6 +273,35 @@ describe('diagnoses', () => {
       stock: 'attention',
       storefront: 'pass',
     });
+  });
+
+  it('does not trust the general stock mark against the storefront', async () => {
+    const shop = shopData();
+    shop.stockItem['is_in_stock'] = false;
+    const r = await (await connectShop({ shop })).call('diagnose_product', { sku: 'MUG-1' });
+    expect(checks(r)).toMatchObject({ stock: 'attention', storefront: 'pass' });
+  });
+
+  it.each<[string, Row[], string]>([
+    [
+      'part shipped, part refunded',
+      [{ item_id: 1, qty_ordered: 2, qty_invoiced: 2, qty_shipped: 1, qty_refunded: 1 }],
+      'unknown',
+    ],
+    [
+      'a bundle with a virtual part',
+      [
+        { item_id: 1, product_type: 'bundle', qty_ordered: 1, qty_invoiced: 1 },
+        { item_id: 2, parent_item_id: 1, qty_ordered: 1, qty_invoiced: 1, qty_shipped: 1 },
+        { item_id: 3, parent_item_id: 1, product_type: 'virtual', qty_ordered: 1, qty_invoiced: 1 },
+      ],
+      'pass',
+    ],
+  ])('what is left to ship: %s', async (_what, lines, expected) => {
+    const shop = shopData();
+    shop.orders[3] = { ...shop.orders[3], items: lines };
+    const r = await (await connectShop({ shop })).call('diagnose_order', { order_id: 4 });
+    expect(checks(r)).toMatchObject({ shipment: expected });
   });
 
   it('a product that is off, in another website', async () => {

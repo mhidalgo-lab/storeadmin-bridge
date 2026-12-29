@@ -72,9 +72,9 @@ export function defineStoreTool<S extends z.ZodRawShape>(spec: StoreToolSpec<S>)
       const a = args as { connection?: string; store_view?: string };
       const session = ctx.stores.session(a.connection);
       const { connection } = session;
-      ctx.toolset?.check(tool, connection);
       const profiles = ctx.toolset?.profiles;
       profiles?.touch(connection.name);
+      ctx.toolset?.check(tool, connection);
       const storeView = a.store_view ?? (views === 'read' ? connection.storeView : undefined);
       const readIn = views === 'read' ? storeView : undefined;
       const everywhere = views === 'read' ? 'default store view' : 'all store views';

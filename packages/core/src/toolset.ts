@@ -3,7 +3,7 @@
 // what the tool needs. With several connections a tool is listed when it works on one of them, and checked again for
 // the connection of each call.
 import type { Connection } from './commerce/connection.ts';
-import { hasOperation, type Profiles } from './commerce/profile.ts';
+import { canConnect, hasOperation, type Profiles } from './commerce/profile.ts';
 import type { Stores } from './commerce/stores.ts';
 import { ErrorCode, SabError } from './errors.ts';
 import type { ToolRegistry } from './registry.ts';
@@ -55,7 +55,7 @@ export class Toolset {
 
   missing(tool: ToolDefinition, connection: Connection): Missing | undefined {
     if (tool.needs === undefined) return undefined;
-    if (connection.platform === 'saas') return 'not-supported';
+    if (!canConnect(connection)) return 'not-supported';
     if (!this.#o.registry.packOn(tool.pack, connection.packs)) return 'pack-off';
     const profile = this.#o.profiles?.get(connection.name);
     return tool.needs.every((op) => hasOperation(profile, op)) ? undefined : 'not-in-store';

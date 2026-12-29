@@ -137,11 +137,15 @@ export function shapeResult(ctx: ToolContext, spec: ResultSpec): ToolOutput<Reco
   const say = (line: string | Counted): string =>
     typeof line === 'string' ? line : line((rows) => cut.get(rows) ?? rows.length);
   const said = notes.map(say);
+  const capped = spec.structured === undefined ? undefined : capRows(spec, spec.structured, cut);
+  // Clients that show the model only the text need it there too. It is ours, not text of the store.
+  const cursor = capped?.['nextCursor'];
+  if (typeof cursor === 'string') said.push(`There are more. For the next page pass cursor: ${cursor}`);
   const text = [say(spec.summary), ...said.map((n) => `Note: ${n}`), ...parts].join('\n');
   const structured =
     spec.structured === undefined
       ? undefined
-      : { ...cleanStructured(capRows(spec, spec.structured, cut)), ...(said.length ? { notes: said } : {}) };
+      : { ...cleanStructured(capped), ...(said.length ? { notes: said } : {}) };
   return {
     text,
     ...(structured === undefined ? {} : { structured }),

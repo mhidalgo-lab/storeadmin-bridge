@@ -19,11 +19,12 @@ const json = (value: unknown): string => JSON.stringify(value, null, 2);
 export function snippet(client: Client): string {
   switch (client) {
     case 'claude-code':
+      // One line and double quotes: the same in every shell, Windows included.
       return [
-        'claude mcp add storeadmin \\',
-        ...Object.entries(ENV).map(([k, v]) => `  -e ${k}='${v}' \\`),
-        '  -- npx -y storeadmin-bridge',
-      ].join('\n');
+        'claude mcp add storeadmin',
+        ...Object.entries(ENV).map(([k, v]) => `-e ${k}="${v}"`),
+        '-- npx -y storeadmin-bridge',
+      ].join(' ');
     case 'claude-desktop':
     case 'cursor':
     case 'gemini-cli':

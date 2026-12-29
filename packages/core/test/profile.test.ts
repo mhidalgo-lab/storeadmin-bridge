@@ -308,6 +308,36 @@ describe('profiles and tools', () => {
     expect(t.asked('/rest/V1/modules')).toBe(2);
   });
 
+  it('reads the endpoints when asked, also while another look is running', async () => {
+    const t = setup();
+    t.kept.push(await read(t.session));
+    await t.profiles.load();
+    now += 25 * HOUR;
+    t.store.paths = ['/V1/returns'];
+    t.profiles.touch('fake');
+    await t.profiles.refresh('fake');
+    expect(t.names()).toEqual(['list_returns']);
+  });
+
+  it('looks at the start when the kept profile is old, so that a hidden tool comes back', async () => {
+    const t = setup();
+    t.store.paths = ['/V1/other'];
+    t.kept.push(await read(t.session));
+    await t.profiles.load();
+    expect(t.names()).toEqual([]);
+    t.store.paths = ['/V1/orders'];
+    now += 8 * 24 * HOUR;
+    t.profiles.start();
+    await expect.poll(() => t.names()).toEqual(['list_orders']);
+  });
+
+  it('asks nothing of a connection without a credential, and offers it no tools', async () => {
+    const t = setup({ credential: undefined as never });
+    await t.profiles.refresh('fake');
+    expect(t.requests).toHaveLength(0);
+    expect(t.names()).toEqual([]);
+  });
+
   it('starts with the profile of the last run', async () => {
     const t = setup();
     t.kept.push(await read(t.session));

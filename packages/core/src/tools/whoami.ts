@@ -96,7 +96,9 @@ export const whoami: ToolDefinition = defineTool({
                 `${c.name}${c.name === stores.defaultName ? ' (default)' : ''}: ${c.url}, signs in as ${d.signIn}. ${
                   c.platform === 'saas'
                     ? 'Adobe Commerce as a Cloud Service is not supported yet.'
-                    : profileLine(toolset?.profiles?.get(c.name))
+                    : c.credential === undefined
+                      ? 'It has no credential yet: set the four values of an integration, or an admin user. See docs/guide/getting-started.md.'
+                      : profileLine(toolset?.profiles?.get(c.name))
                 }`,
                 ...(d.unavailableTools.length === 0
                   ? []

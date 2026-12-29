@@ -235,6 +235,9 @@ export async function readProfile(
   return next;
 }
 
+/** Whether there is anything to ask: a supported platform, and a credential. */
+export const canConnect = (c: Connection): boolean => c.platform !== 'saas' && c.credential !== undefined;
+
 /** Keeps profiles between runs. It holds what the store runs, so only the user of the server may read it. */
 export interface ProfileCache {
   read(connection: Connection): Promise<unknown>;
@@ -260,6 +263,7 @@ export class Profiles {
   readonly #o: ProfilesOptions;
   readonly #known = new Map<string, StoreProfile>();
   readonly #running = new Map<string, Promise<StoreProfile | undefined>>();
+  readonly #runningFull = new Set<string>();
   readonly #lastFull = new Map<string, number>();
 
   constructor(options: ProfilesOptions) {
@@ -278,6 +282,11 @@ export class Profiles {
         if (kept !== undefined) this.#known.set(connection.name, kept);
       }),
     );
+  }
+
+  /** At the start: a kept profile that is old may hide a tool that works by now, and then nothing would use it. */
+  start(): void {
+    for (const name of this.#known.keys()) this.touch(name);
   }
 
   /** On each use of a connection: looks in the background when nothing is known, or when it is a day old. */
@@ -308,17 +317,23 @@ export class Profiles {
 
   #look(name: string, full: boolean): Promise<StoreProfile | undefined> {
     const running = this.#running.get(name);
-    if (running !== undefined) return running;
-    const look = this.#lookNow(name, full)
+    // A look that is running may not read the endpoints: one that must read them comes after it.
+    if (running !== undefined && (!full || this.#runningFull.has(name))) return running;
+    if (full) this.#runningFull.add(name);
+    const look: Promise<StoreProfile | undefined> = (running ?? Promise.resolve(undefined))
+      .then(() => this.#lookNow(name, full))
       .catch(() => undefined)
-      .finally(() => this.#running.delete(name));
+      .finally(() => {
+        if (this.#running.get(name) === look) this.#running.delete(name);
+        if (full) this.#runningFull.delete(name);
+      });
     this.#running.set(name, look);
     return look;
   }
 
   async #lookNow(name: string, full: boolean): Promise<StoreProfile | undefined> {
     const session = this.#o.sessions().find((s) => s.connection.name === name);
-    if (session === undefined || session.connection.platform === 'saas') return undefined;
+    if (session === undefined || !canConnect(session.connection)) return undefined;
     const before = this.#known.get(name);
     const next = await readProfile(session, this.#o.contextFor(), before, full);
     this.#known.set(name, next);

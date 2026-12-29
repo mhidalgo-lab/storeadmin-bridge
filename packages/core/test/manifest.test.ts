@@ -297,3 +297,14 @@ describe('extension manifest', () => {
     fuzzTimeout,
   );
 });
+
+it('does not let a parameter choose what kind of record is read', () => {
+  const op = (rest: string, params: string[]) => () =>
+    defineOperation('x', {
+      rest,
+      params: Object.fromEntries(params.map((p) => [p, { type: 'string' as const }])),
+    });
+  expect(op('GET /V1/{a}/{b}', ['a', 'b'])).toThrow();
+  expect(op('GET /V1/{a}', ['a'])).toThrow();
+  expect(op('GET /V1/acme/{a}/{b}', ['a', 'b'])).not.toThrow();
+});

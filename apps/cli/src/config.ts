@@ -101,6 +101,8 @@ interface Draft {
   readonly storeView: string | undefined;
   readonly packs: readonly string[] | undefined;
   readonly customerData: boolean;
+  /** A client that asks for the values may start before they are filled in: `whoami` then says so. */
+  readonly mayWait?: true;
 }
 
 function connectionFrom(d: Draft): Connection {
@@ -123,7 +125,7 @@ function connectionFrom(d: Draft): Connection {
       `${d.at('packs')} has an unknown pack: ${unknown.join(', ')}. Packs: ${packs.join(', ')}.`,
     );
   const credential = credentialFrom(d);
-  if (credential === undefined && platform !== 'saas')
+  if (credential === undefined && platform !== 'saas' && d.mayWait !== true)
     throw new ConfigError(
       `The connection "${d.name}" has no credential: set the four values of an integration, or an admin user name.`,
     );
@@ -179,6 +181,7 @@ function fromEnv(env: Env): Connection[] {
   return [
     connectionFrom({
       name: 'default',
+      mayWait: true,
       at: (part) => ENV_NAME[part] ?? `SAB_${part.toUpperCase()}`,
       url: env['SAB_URL'],
       platform: env['SAB_PLATFORM'],

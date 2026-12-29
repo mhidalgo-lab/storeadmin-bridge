@@ -145,13 +145,28 @@ const diagnoseProduct = defineStoreTool({
           : check('price', 'attention', 'The price is zero or not set.'),
       );
 
+    const notes: string[] = [];
+    const seen =
+      'failed' in storefront
+        ? undefined
+        : storefront.value.rows.find((r) => String(r['sku']).toLowerCase() === sku.toLowerCase());
     if ('failed' in stock)
       checks.push(check('stock', 'unknown', `The stock could not be read (${stock.failed}).`));
     else {
       const s = stock.value;
       if (!yes(s['manage_stock']))
         checks.push(check('stock', 'pass', 'Stock is not managed: it can always be sold.'));
-      else if (!yes(s['is_in_stock'])) checks.push(check('stock', 'fail', 'Marked as out of stock.'));
+      else if (!yes(s['is_in_stock']))
+        // The general mark only follows the source "default": it is wrong where a product is kept in others.
+        checks.push(
+          'failed' in storefront || seen?.['stock_status'] === 'IN_STOCK'
+            ? check(
+                'stock',
+                'attention',
+                'The general mark says out of stock. With several sources it can be wrong: see get_stock.',
+              )
+            : check('stock', 'fail', 'Marked as out of stock.'),
+        );
       else if (!composite && num(s['qty']) <= 0 && num(s['backorders']) === 0)
         checks.push(
           check('stock', 'attention', 'Marked as in stock, but the general quantity is zero: see get_stock.'),
@@ -159,7 +174,6 @@ const diagnoseProduct = defineStoreTool({
       else checks.push(check('stock', 'pass', 'Marked as in stock.'));
     }
 
-    const notes: string[] = [];
     if ('failed' in storefront)
       checks.push(
         check(
@@ -169,7 +183,6 @@ const diagnoseProduct = defineStoreTool({
         ),
       );
     else {
-      const seen = storefront.value.rows.find((r) => String(r['sku']).toLowerCase() === sku.toLowerCase());
       if (seen === undefined) {
         checks.push(check('storefront', 'fail', 'The storefront does not return this product to a guest.'));
         if (!checks.some((c) => c.result === 'fail' && c.check !== 'storefront')) {
@@ -202,32 +215,39 @@ const VIRTUAL = new Set(['virtual', 'downloadable']);
 interface Line {
   readonly toInvoice: number;
   readonly toShip: number;
+  /** Part was shipped and part refunded, and only some versions of the platform count something as left. */
+  readonly unclear: boolean;
 }
+
+const isVirtual = (i: Row): boolean => yes(i['is_virtual']) || VIRTUAL.has(String(i['product_type']));
+const left = (i: Row, ...done: number[]): number =>
+  Math.max(0, num(i['qty_ordered']) - num(i['qty_canceled']) - done.reduce((a, b) => a + b, 0));
+const unInvoiced = (i: Row): number => left(i, num(i['qty_invoiced']));
+/** Mage-OS 4.2 and Adobe Commerce 2.4.9 take off both; some patch versions take off the larger one. */
+const unShipped = (i: Row): number => left(i, num(i['qty_shipped']), num(i['qty_refunded']));
+const unShippedAtMost = (i: Row): number => left(i, Math.max(num(i['qty_shipped']), num(i['qty_refunded'])));
 
 /** What is still to invoice and to ship, by the rules of the platform. */
 function openLines(items: readonly Row[]): Line[] {
-  const left = (i: Row, done: string) =>
-    Math.max(
-      0,
-      num(i['qty_ordered']) -
-        num(i[done]) -
-        num(i['qty_canceled']) -
-        (done === 'qty_shipped' ? num(i['qty_refunded']) : 0),
-    );
   return items
     .filter((i) => !i['parent_item_id'])
     .map((i) => {
       const parts = items.filter((x) => x['parent_item_id'] === i['item_id']);
       // A bundle is shipped whole or in parts: either way of counting may reach zero first.
-      const open = (done: string) =>
+      const open = (count: (x: Row) => number, those: readonly Row[]) =>
         parts.length === 0
-          ? left(i, done)
+          ? count(i)
           : Math.min(
-              left(i, done),
-              parts.reduce((n, x) => n + left(x, done), 0),
+              count(i),
+              those.reduce((n, x) => n + count(x), 0),
             );
-      const virtual = yes(i['is_virtual']) || VIRTUAL.has(String(i['product_type']));
-      return { toInvoice: open('qty_invoiced'), toShip: virtual ? 0 : open('qty_shipped') };
+      const goods = parts.filter((x) => !isVirtual(x));
+      const toShip = isVirtual(i) ? 0 : open(unShipped, goods);
+      return {
+        toInvoice: open(unInvoiced, parts),
+        toShip,
+        unclear: !isVirtual(i) && toShip === 0 && open(unShippedAtMost, goods) > 0,
+      };
     });
 }
 
@@ -270,6 +290,7 @@ const diagnoseOrder = defineStoreTool({
     const lines = openLines(list(o['items']));
     const toInvoice = lines.filter((l) => l.toInvoice > 0).length;
     const toShip = lines.filter((l) => l.toShip > 0).length;
+    const unclear = lines.filter((l) => l.unclear).length;
     const checks: Check[] = [];
     const notes: string[] = [];
     const over = state === 'complete' || state === 'closed' || state === 'canceled';
@@ -317,13 +338,19 @@ const diagnoseOrder = defineStoreTool({
           : check('invoice', 'pass', 'Every line is invoiced.'),
         toShip > 0
           ? check('shipment', 'attention', `${toShip} of ${lines.length} line(s) are not fully shipped.`)
-          : check('shipment', 'pass', 'Nothing left to ship.'),
+          : unclear > 0
+            ? check(
+                'shipment',
+                'unknown',
+                `${unclear} line(s) were partly shipped and partly refunded. If the refund was for units already sent, something is left to ship.`,
+              )
+            : check('shipment', 'pass', 'Nothing left to ship.'),
       );
       if (state === 'complete' && (toInvoice > 0 || toShip > 0 || due > 0))
         notes.push(
           'The order is complete although something is open: a person or an integration set the state by hand.',
         );
-      if (state === 'processing' && toInvoice === 0 && toShip === 0)
+      if (state === 'processing' && toInvoice === 0 && toShip === 0 && unclear === 0)
         notes.push(
           'Everything is invoiced and shipped, but the state is still processing: look for an error of the last shipment or an integration.',
         );
