@@ -15,6 +15,8 @@ export function at(value: unknown, path: string): unknown {
   return v;
 }
 
+const MAX_NESTED_LISTS = 8;
+
 interface Tree extends Map<string, Tree> {}
 
 function treeOf(fields: readonly string[]): Tree {
@@ -42,9 +44,10 @@ export function fieldsParam(fields: readonly string[]): string {
 
 /** Only these fields of a record. A dot also goes through a list: `items.sku` is the sku of every item. */
 export function pickFields(row: unknown, fields: readonly string[]): Row {
-  const pick = (v: unknown, t: Tree): unknown => {
+  const pick = (v: unknown, t: Tree, lists = 0): unknown => {
     if (t.size === 0) return v;
-    if (Array.isArray(v)) return v.map((x) => pick(x, t));
+    // Lists in lists without end would overflow the stack, and no real answer has them.
+    if (Array.isArray(v)) return lists < MAX_NESTED_LISTS ? v.map((x) => pick(x, t, lists + 1)) : undefined;
     if (!isObject(v)) return undefined;
     const out: Row = {};
     for (const [k, sub] of t) {
