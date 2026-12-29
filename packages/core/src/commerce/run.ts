@@ -224,8 +224,9 @@ function readAnswer(
 
   const where = answer?.rows ?? ('rest' in op && op.search !== undefined ? 'items' : undefined);
   if (where === undefined && !Array.isArray(body)) {
-    if (body === null || typeof body !== 'object') throw unexpected();
-    return { kind: 'record', record: pickFields(body, fields) };
+    if (body === null || body === undefined) throw unexpected();
+    // Some endpoints answer with a bare number, text or true: that is the field `value`.
+    return { kind: 'record', record: pickFields(typeof body === 'object' ? body : { value: body }, fields) };
   }
   if (where !== undefined && (body === null || typeof body !== 'object')) throw unexpected();
   const found = rowsOf(where === undefined ? body : at(body, where), answer?.keyed === true);

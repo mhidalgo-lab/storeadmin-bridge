@@ -1,42 +1,116 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from 'zod';
-import { describeConnection } from '../commerce/connection.ts';
+import { type Connection, describeConnection, signInOf } from '../commerce/connection.ts';
+import type { StoreProfile } from '../commerce/profile.ts';
+import type { ToolContext } from '../context.ts';
 import { shapeResult } from '../output/result.ts';
 import { defineTool, type ToolDefinition } from '../tool.ts';
 import { VERSION } from '../version.ts';
 
+const time = (ms: number): string => `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+
+function profileLine(p: StoreProfile | undefined): string {
+  if (p === undefined) return 'Not looked at yet: that happens on first use, or with refresh.';
+  const what =
+    p.product === undefined
+      ? 'Product unknown'
+      : `${p.product}${p.version === undefined ? ', version unknown' : ` ${p.version}`}`;
+  const parts = [
+    `${what}, looked at ${time(p.checkedAt)}.`,
+    p.reads === undefined
+      ? 'The store does not say which endpoints it has, so a tool may turn out not to work there.'
+      : '',
+    p.graphql === 'closed' ? 'GraphQL is not open to this server.' : '',
+  ];
+  const c = p.changed;
+  if (c !== undefined)
+    parts.push(
+      `Last change seen ${time(c.at)}: ${c.fromVersion === undefined ? '' : `version was ${c.fromVersion}, `}modules +${c.modulesAdded} -${c.modulesRemoved}, endpoints +${c.endpointsAdded} -${c.endpointsRemoved}.`,
+    );
+  const failed = Object.entries(p.problems).map(([source, code]) => `${source} (${code})`);
+  if (failed.length > 0) parts.push(`Could not read: ${failed.join(', ')}.`);
+  return parts.filter((x) => x !== '').join(' ');
+}
+
+function describe(ctx: ToolContext, c: Connection) {
+  const p = ctx.toolset?.profiles?.get(c.name);
+  const unavailable = ctx.toolset?.unavailable(c) ?? [];
+  return {
+    ...describeConnection(c),
+    signIn: signInOf(c),
+    store:
+      p === undefined
+        ? null
+        : {
+            product: p.product ?? null,
+            version: p.version ?? null,
+            modules: p.modules?.length ?? null,
+            readableEndpoints: p.reads?.length ?? null,
+            graphql: p.graphql ?? 'unknown',
+            checkedAt: new Date(p.checkedAt).toISOString(),
+            problems: p.problems,
+            lastChange: p.changed ?? null,
+          },
+    unavailableTools: unavailable,
+  };
+}
+
 export const whoami: ToolDefinition = defineTool({
   name: 'whoami',
-  title: 'Check server and connection',
+  title: 'Check server and connections',
   description:
-    'Show the version of this server, the stores it is set up for and the tools it serves. It does not contact a store. Use it when something does not work as expected; other tools do not need it first. Not paged.',
+    'Show the connections that are configured, the Magento product and version of each store, its last change, and which tools it cannot run. Use it when something does not work as expected, or with refresh after a store was upgraded; other tools do not need it first. Not paged.',
   kind: 'read',
   pack: 'core',
   storeScope: 'global',
+  // A refresh is not paid by the call: it has its own few requests (ADR-0013).
   cost: 0,
-  inputSchema: z.object({}),
-  async handler(_args, ctx) {
-    const { connections, defaultName } = ctx.stores;
-    const listed = connections.map(describeConnection);
+  inputSchema: z.object({
+    connection: z.string().max(40).optional().describe('Only this connection. Default: all of them'),
+    refresh: z
+      .boolean()
+      .optional()
+      .describe('Look at the store again now. Needs connection when there are several'),
+  }),
+  async handler(args, ctx) {
+    const { connection, refresh } = args as { connection?: string; refresh?: boolean };
+    const { stores, toolset } = ctx;
+    const wanted =
+      connection === undefined && !(refresh === true && stores.connections.length > 0)
+        ? stores.connections
+        : [stores.session(connection).connection];
+    if (refresh === true) for (const c of wanted) await toolset?.profiles?.refresh(c.name);
+    const listed = wanted.map((c) => describe(ctx, c));
+    const n = stores.connections.length;
     return shapeResult(ctx, {
       summary:
-        listed.length === 0
+        n === 0
           ? `storeadmin-bridge ${VERSION}: no store is configured.`
-          : `storeadmin-bridge ${VERSION}: ${listed.length} store${listed.length === 1 ? '' : 's'} configured.`,
+          : `storeadmin-bridge ${VERSION}: ${n} store${n === 1 ? '' : 's'} configured.`,
       notes: [
-        ...(listed.length === 0
+        ...(n === 0
           ? ['Set the address and the credential of a store: see docs/reference/configuration.md.']
-          : listed.map(
-              (c) =>
-                `${c['name']}${c['name'] === defaultName ? ' (default)' : ''}: ${c['url']}, ${c['platform']}, signs in as ${c['signIn']}.`,
-            )),
-        'This early version has no tools that read a store yet.',
+          : wanted.flatMap((c, i) => {
+              const d = listed[i] as (typeof listed)[number];
+              return [
+                `${c.name}${c.name === stores.defaultName ? ' (default)' : ''}: ${c.url}, signs in as ${d.signIn}. ${
+                  c.platform === 'saas'
+                    ? 'Adobe Commerce as a Cloud Service is not supported yet.'
+                    : profileLine(toolset?.profiles?.get(c.name))
+                }`,
+                ...(d.unavailableTools.length === 0
+                  ? []
+                  : [
+                      `${c.name} cannot run: ${d.unavailableTools.join(', ')}. The store does not have what they need, or the credential has no permission for it.`,
+                    ]),
+              ];
+            })),
         'Unofficial project, not affiliated with or endorsed by Adobe. Read-only.',
       ],
       structured: {
         version: VERSION,
         connections: listed,
-        defaultConnection: defaultName ?? null,
+        defaultConnection: stores.defaultName ?? null,
         tools: ctx.grantedTools,
       },
     });

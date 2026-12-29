@@ -1,7 +1,7 @@
 # Configuration
 
 Settings are environment variables, for one store, or a file, for several. A name the server does not know stops the
-start, so a typing mistake is never ignored. **No tool reads a store yet**: they come in the next tasks of phase 1.
+start, so a typing mistake is never ignored.
 
 ## One store
 
@@ -12,11 +12,24 @@ start, so a typing mistake is never ignored. **No tool reads a store yet**: they
 | `SAB_BEARER_TOKEN` | An integration token used alone. Stores refuse this by default |
 | `SAB_ADMIN_USERNAME`, `SAB_ADMIN_PASSWORD` | An admin user. The password may be left out: `login` then asks for it |
 | `SAB_STORE_VIEW` | Code of the store view to use when a question names none |
-| `SAB_PACKS` | Packs to turn on, separated by commas |
+| `SAB_PACKS` | Packs to turn on, separated by commas. Default: all of the ones below |
 | `SAB_CUSTOMER_DATA` | `true` shows personal data of customers. Default `false` |
 | `SAB_PLATFORM` | `self-managed` (default) or `saas`, which is not supported yet |
 
 Use one kind of credential.
+
+## Packs
+
+| Pack | Tools |
+|---|---|
+| `core` (always on) | `whoami`, `list_stores` |
+| `catalog` | `search_products`, `get_product`, `list_categories`, `get_attribute` |
+| `orders` | `search_orders`, `get_order`, `list_order_documents` |
+| `stock` | `get_stock` |
+| `diagnostics` | `diagnose_product`, `diagnose_order` |
+
+A tool is offered when its pack is on and the store has what it needs. The server looks at each store on first use, once
+a day, and when `whoami` is called with `refresh`: after an upgrade nothing has to be configured.
 
 ## Several stores
 
@@ -50,7 +63,7 @@ name one.
 | `SAB_CALL_BUDGET` | Most requests to a store in one tool call, 1 to 100 | 20 |
 | `SAB_CONCURRENCY` | Most requests to a store at the same time, 1 to 25. | 3 |
 | `SAB_LOG_LEVEL` | `debug`, `info`, `warn` or `error` | `info` |
-| `SAB_STATE_DIR` | Folder for logins made by hand | `~/.local/state/storeadmin-bridge`, or `%LOCALAPPDATA%` on Windows |
+| `SAB_STATE_DIR` | Folder for logins made by hand, and for what is known about each store | `~/.local/state/storeadmin-bridge`, or `%LOCALAPPDATA%` on Windows |
 
 ## Admin users and two-factor sign-in
 

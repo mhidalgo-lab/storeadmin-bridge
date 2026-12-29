@@ -46,6 +46,7 @@ jobs:
           SAB_DENYLIST: ${{ secrets.SAB_DENYLIST }}
       - run: pnpm typecheck
       - run: pnpm test
+      - run: pnpm eval:router
       - run: pnpm build
       - run: pnpm smoke:stdio
       - run: pnpm check:package

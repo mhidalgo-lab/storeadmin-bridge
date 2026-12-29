@@ -13,6 +13,7 @@
     "typecheck": "tsc -p scripts && pnpm -r run typecheck",
     "test": "vitest run",
     "lint": "biome check . && node scripts/check-runtime-imports.ts && node scripts/check-spdx.ts && node scripts/check-leftovers.ts && node scripts/check-denylist.ts && node scripts/check-workflows.ts && node scripts/extension-schema.ts --check && node scripts/release.ts sync-version --check",
+    "eval:router": "node scripts/evals/run-router.ts",
     "lint:fix": "biome check --write .",
     "changeset": "changeset",
     "version-packages": "changeset version && node scripts/release.ts sync-version",
@@ -20,7 +21,7 @@
     "check:package": "node scripts/check-package.ts",
     "smoke:stdio": "node scripts/smoke-stdio.ts",
     "smoke:docker": "node scripts/smoke-docker.ts",
-    "release:check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm smoke:stdio && pnpm check:package"
+    "release:check": "pnpm lint && pnpm typecheck && pnpm test && pnpm eval:router && pnpm build && pnpm smoke:stdio && pnpm check:package"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",

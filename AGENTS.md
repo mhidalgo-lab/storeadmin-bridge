@@ -9,7 +9,7 @@ Rules for anyone changing this repository, human or coding agent. They hold unle
 | `packages/core` | Everything domain and MCP: tools, registry, output contract, errors, limits. **Web runtime only.** |
 | `apps/cli` | `storeadmin-bridge`, the published npm package. Bundles core. Node only code goes here. |
 | `docker/` | The container image (distroless, non-root). |
-| `scripts/` | Repository checks, version sync, smoke tests. |
+| `scripts/` | Repository checks, version sync, smoke tests, routing questions (`evals/`). |
 | `dev/local-store` | A throwaway local store in Docker, for spikes and manual checks. |
 | `docs/` | Roadmap, ADRs, research, lessons, task files. |
 
@@ -22,6 +22,7 @@ pnpm install
 pnpm lint          # biome + runtime imports + SPDX + leftover names + denylist + workflows + version sync
 pnpm typecheck
 pnpm test
+pnpm eval:router   # do the tool descriptions still match the questions people ask
 pnpm build && pnpm smoke:stdio && pnpm check:package
 pnpm smoke:docker  # builds the image and tests it (skips without Docker locally; CI never skips)
 ```
@@ -44,6 +45,13 @@ pnpm smoke:docker  # builds the image and tests it (skips without Docker locally
     project, in code, fixtures, docs or commit messages. `scripts/check-denylist.ts` checks against a private list.
     Public modules may be named.
 12. **Unofficial.** Every public surface says the project is not affiliated with Adobe (ADR-0002).
+
+## Adding a tool
+
+1. An operation with `defineOperation`, then `defineStoreTool` in the pack's file under `packages/core/src/tools`.
+2. Its endpoint in the invented shop (`packages/core/test/harness/shop.ts`) and a call in `tools.test.ts`: the tests on
+   cost, hostile text and customer data then cover it.
+3. At least two questions in `scripts/evals/dataset.json`, written the way people ask.
 
 ## Conventions
 

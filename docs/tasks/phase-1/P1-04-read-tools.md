@@ -1,7 +1,7 @@
 ---
 id: P1-04
 title: Read tools of the default packs
-status: todo
+status: done
 priority: high
 depends: [P1-03]
 adr: [0004]
@@ -17,7 +17,7 @@ adr: [0004]
 
 ## Acceptance
 
-- [ ] Every tool has behaviour tests, a hostile-data test and routing eval cases
-- [ ] Every answer names the store view it was read in
-- [ ] Customer data hidden by default in orders
-- [ ] Diagnoses report each check as pass, attention, fail or unknown
+- [x] Every tool has behaviour tests, a hostile-data test and routing eval cases
+- [x] Every answer names the store view it was read in
+- [x] Customer data hidden by default in orders
+- [x] Diagnoses report each check as pass, attention, fail or unknown

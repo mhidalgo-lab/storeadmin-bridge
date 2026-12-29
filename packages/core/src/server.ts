@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { type CallToolResult, McpServer, type StandardSchemaWithJSON } from '@modelcontextprotocol/server';
+import {
+  type CallToolResult,
+  McpServer,
+  type RegisteredTool,
+  type StandardSchemaWithJSON,
+} from '@modelcontextprotocol/server';
 import { freezeContext, type ToolContext } from './context.ts';
 import { ERROR_META_KEY, ErrorCode, SabError, toToolErrorResult } from './errors.ts';
 import { envelopeRenderer, newEnvelopeId } from './output/envelope.ts';
@@ -26,6 +31,15 @@ export interface BuildServerOptions {
   /** A fresh context per call (ADR-0008): the budget and request id are per call. */
   readonly contextFor: () => ToolContext;
   readonly onToolCall?: (event: ToolCallEvent) => void;
+  /** Names offered at the start; absent: all of `tools`. */
+  readonly offered?: Iterable<string>;
+}
+
+/** A server for a long connection, whose tools can appear and disappear. */
+export interface ChangingServer {
+  readonly server: McpServer;
+  /** Offers exactly these tools from now on, and tells the client if that is a change. */
+  offer(names: Iterable<string>): void;
 }
 
 /**
@@ -79,14 +93,24 @@ function toCallToolResult(out: ToolOutput): CallToolResult {
 }
 
 /** Builds an MCP server for one connection (stdio) or one request (HTTP). Tools not in `tools` do not exist on it. */
-export function buildMcpServer({ tools, contextFor, onToolCall }: BuildServerOptions): McpServer {
+export function buildMcpServer(options: BuildServerOptions): McpServer {
+  return build(options, false).server;
+}
+
+export function buildChangingServer(options: BuildServerOptions): ChangingServer {
+  return build(options, true);
+}
+
+function build(options: BuildServerOptions, changes: boolean): ChangingServer {
+  const { tools, contextFor, onToolCall } = options;
   const server = new McpServer(
     { name: 'storeadmin-bridge', version: VERSION },
-    { capabilities: { tools: { listChanged: false } }, instructions: SERVER_INSTRUCTIONS },
+    { capabilities: { tools: { listChanged: changes } }, instructions: SERVER_INSTRUCTIONS },
   );
-  const grantedTools = tools.map((t) => t.name);
+  const on = new Set(options.offered ?? tools.map((t) => t.name));
+  const registered = new Map<string, RegisteredTool>();
   for (const def of tools) {
-    server.registerTool(
+    const handle = server.registerTool(
       def.name,
       {
         title: def.title,
@@ -95,7 +119,10 @@ export function buildMcpServer({ tools, contextFor, onToolCall }: BuildServerOpt
         annotations: annotationsFor(def),
       },
       async (input: unknown): Promise<CallToolResult> => {
-        const ctx = freezeContext({ ...contextFor(), grantedTools });
+        const ctx = freezeContext({
+          ...contextFor(),
+          grantedTools: tools.map((t) => t.name).filter((n) => on.has(n)),
+        });
         const logger = ctx.logger.child({ requestId: ctx.requestId, tool: def.name });
         const started = ctx.clock.now();
         const observe = (status: 'ok' | 'error', errorCode: string | null) => {
@@ -128,6 +155,23 @@ export function buildMcpServer({ tools, contextFor, onToolCall }: BuildServerOpt
         }
       },
     );
+    if (!on.has(def.name)) handle.disable();
+    registered.set(def.name, handle);
   }
-  return server;
+  return {
+    server,
+    offer(names) {
+      const wanted = new Set(names);
+      for (const [name, handle] of registered) {
+        if (wanted.has(name) === on.has(name)) continue;
+        if (wanted.has(name)) {
+          on.add(name);
+          handle.enable();
+        } else {
+          on.delete(name);
+          handle.disable();
+        }
+      }
+    },
+  };
 }

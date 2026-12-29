@@ -6,6 +6,7 @@
 // credential is used. Messages name settings, never their values.
 import { readFileSync } from 'node:fs';
 import {
+  BUILT_IN_PACKS,
   CONNECTION_NAME_RE,
   type Connection,
   type Credential,
@@ -115,6 +116,12 @@ function connectionFrom(d: Draft): Connection {
     throw new ConfigError(`${d.at('store_view')} must be the code of a store view, such as "default".`);
   if (d.packs?.some((p) => !PACK_NAME_RE.test(p)))
     throw new ConfigError(`${d.at('packs')} must be a list of pack names, such as "catalog".`);
+  const packs = BUILT_IN_PACKS.map((p) => p.id);
+  const unknown = d.packs?.filter((p) => !packs.includes(p)) ?? [];
+  if (unknown.length > 0)
+    throw new ConfigError(
+      `${d.at('packs')} has an unknown pack: ${unknown.join(', ')}. Packs: ${packs.join(', ')}.`,
+    );
   const credential = credentialFrom(d);
   if (credential === undefined && platform !== 'saas')
     throw new ConfigError(

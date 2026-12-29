@@ -29,7 +29,7 @@ export async function main(
   switch (argv[0] ?? 'stdio') {
     case 'stdio':
       try {
-        startStdio(loadConfig(env), env);
+        await startStdio(loadConfig(env), env);
         return 'serving';
       } catch (error) {
         if (!(error instanceof ConfigError)) throw error;

@@ -48,10 +48,19 @@ limited credentials. The version is shown to people and agents, and does not dec
 **When the profile cannot be read** (blocked by a firewall, old version), the state is "unknown". Built-in tools are
 offered anyway, and a missing path becomes a clear error in the call.
 
+**As built in phase 1**
+
+- The profile also says whether GraphQL is open, and it is kept between sessions in a file of the user's account (mode
+  0600), tied to the address and the credential. It holds no secret and no store data.
+- Without a version the product is still named from the modules. A source that fails keeps its last value while the
+  rest of the store looks the same.
+- `whoami` gives numbers of modules and endpoints, not names. Listing modules that have endpoints but no extension comes
+  with extensions, in phase 2.
+
 ## Consequences
 
 - An upgrade needs no action for tools that exist. Tools for new features still come from a release or an extension.
-- The first call on a connection costs up to three more requests, outside the tool's own budget.
+- The first call on a connection costs up to four more requests, in the background, outside the tool's own budget.
 - The profile depends on the credential. On a team server it is stored per connection, and holds no store data.
 - The module list tells an attacker what a store runs. Only its owner and the panel's admins see it in full; `whoami`
   names only modules that have an extension or could have one.

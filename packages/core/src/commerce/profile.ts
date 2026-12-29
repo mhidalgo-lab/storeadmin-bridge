@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: Apache-2.0
+// What a connected store is and which endpoints this credential may read (ADR-0013). Built from the store's own
+// answers. Each source may fail alone: what is not known never hides a tool.
+import { z } from 'zod';
+import type { ToolContext } from '../context.ts';
+import { ErrorCode, isSabError, SabError } from '../errors.ts';
+import type { Operation } from '../extensions/manifest.ts';
+import { readCapped } from '../http/read.ts';
+import { statusError } from './admin-login.ts';
+import type { Connection } from './connection.ts';
+import type { StoreSession } from './session.ts';
+
+export const PRODUCTS = ['Adobe Commerce', 'Magento Open Source', 'Mage-OS'] as const;
+const SOURCES = ['version', 'modules', 'endpoints', 'graphql'] as const;
+export type ProfileSource = (typeof SOURCES)[number];
+
+const LIST = z.array(z.string().max(300)).max(20_000);
+const profileSchema = z.strictObject({
+  v: z.literal(1),
+  /** When the store was last asked, epoch ms. */
+  checkedAt: z.number(),
+  /** When the endpoints were last read. */
+  endpointsAt: z.number().optional(),
+  product: z.enum(PRODUCTS).optional(),
+  /** Major and minor only: stores do not say more. */
+  version: z
+    .string()
+    .regex(/^\d{1,3}\.\d{1,3}$/)
+    .optional(),
+  modules: LIST.optional(),
+  /** GET paths this credential may use, with `{}` for each parameter. */
+  reads: LIST.optional(),
+  graphql: z.enum(['open', 'closed']).optional(),
+  /** Sources that failed at the last look, with our error code. */
+  problems: z.partialRecord(z.enum(SOURCES), z.string().max(60)),
+  /** The last difference seen. Counts only: names would tell what the store runs. */
+  changed: z
+    .strictObject({
+      at: z.number(),
+      fromVersion: z.string().max(10).optional(),
+      modulesAdded: z.number(),
+      modulesRemoved: z.number(),
+      endpointsAdded: z.number(),
+      endpointsRemoved: z.number(),
+    })
+    .optional(),
+});
+
+type Opt<T> = T | undefined;
+export interface StoreProfile {
+  v: 1;
+  checkedAt: number;
+  endpointsAt?: Opt<number>;
+  product?: Opt<(typeof PRODUCTS)[number]>;
+  version?: Opt<string>;
+  modules?: Opt<string[]>;
+  reads?: Opt<string[]>;
+  graphql?: Opt<'open' | 'closed'>;
+  problems: Partial<Record<ProfileSource, string>>;
+  changed?: Opt<{
+    at: number;
+    fromVersion?: Opt<string>;
+    modulesAdded: number;
+    modulesRemoved: number;
+    endpointsAdded: number;
+    endpointsRemoved: number;
+  }>;
+}
+
+/** Reads a kept profile; anything that is not one is ignored. */
+export function parseProfile(value: unknown): StoreProfile | undefined {
+  const r = profileSchema.safeParse(value);
+  return r.success ? (r.data as StoreProfile) : undefined;
+}
+
+/** `/V1/orders/{id}` and `/V1/orders/{orderId}` are the same endpoint. */
+const shape = (path: string): string => path.replace(/\{\w+\}/g, '{}');
+
+/** Whether the store has what an operation needs, as far as is known. */
+export function hasOperation(profile: StoreProfile | undefined, op: Operation): boolean {
+  if (!('rest' in op)) return profile?.graphql !== 'closed';
+  return profile?.reads === undefined || profile.reads.includes(shape(op.rest.slice(4)));
+}
+
+export function hasModule(profile: StoreProfile | undefined, module: string): boolean | undefined {
+  return profile?.modules?.includes(module);
+}
+
+function productOf(
+  name: string | undefined,
+  edition: string | undefined,
+  modules: Opt<string[]>,
+): StoreProfile['product'] {
+  if (name === 'Mage-OS') return 'Mage-OS';
+  if (edition !== undefined) return edition === 'Community' ? 'Magento Open Source' : 'Adobe Commerce';
+  if (modules === undefined) return undefined;
+  if (modules.includes('Magento_Enterprise') || modules.includes('Magento_AdminGws')) return 'Adobe Commerce';
+  return modules.some((m) => m.startsWith('MageOS_')) ? 'Mage-OS' : 'Magento Open Source';
+}
+
+type CallContext = Pick<ToolContext, 'budget' | 'clock' | 'random' | 'limits' | 'signal'>;
+
+async function textOf(res: Response, ctx: CallContext): Promise<string> {
+  const text = new TextDecoder().decode(await readCapped(res, ctx.limits.maxResponseBytes));
+  if (res.status !== 200) throw statusError(res.status);
+  return text;
+}
+const unreadable = () =>
+  new SabError(ErrorCode.UpstreamError, 'The store answered with something unexpected.');
+function json(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw unreadable();
+  }
+}
+
+async function readVersion(session: StoreSession, ctx: CallContext) {
+  const text = await textOf(await session.version(ctx), ctx);
+  const m = /^(Magento|Mage-OS)\/(\d{1,3}\.\d{1,3})(?: \((\w{1,20})\))?\s*$/.exec(text);
+  if (m === null) throw unreadable();
+  return { name: m[1], version: m[2], edition: m[3] };
+}
+
+async function readModules(session: StoreSession, ctx: CallContext): Promise<string[]> {
+  const body = json(await textOf(await session.get({ path: '/V1/modules' }, ctx), ctx));
+  if (!Array.isArray(body)) throw unreadable();
+  return body.filter((m): m is string => typeof m === 'string' && /^\w{1,100}$/.test(m)).sort();
+}
+
+async function readEndpoints(session: StoreSession, ctx: CallContext): Promise<string[]> {
+  const body = json(await textOf(await session.get('schema', ctx), ctx)) as { paths?: unknown } | null;
+  const paths = body?.paths;
+  if (paths === null || typeof paths !== 'object') throw unreadable();
+  const reads = Object.entries(paths as Record<string, unknown>)
+    .filter(([, methods]) => methods !== null && typeof methods === 'object' && 'get' in methods)
+    .map(([path]) => shape(path));
+  // A schema without a single readable endpoint says that it is wrong, not that the store is empty.
+  if (reads.length === 0) throw unreadable();
+  return [...new Set(reads)].sort();
+}
+
+async function readGraphql(session: StoreSession, ctx: CallContext): Promise<'open' | 'closed'> {
+  const res = await session.graphql({ query: 'query { __typename }', variables: {} }, ctx);
+  const { status } = res;
+  if (status === 401 || status === 403 || status === 404) {
+    res.body?.cancel().catch(() => undefined);
+    return 'closed';
+  }
+  const body = json(await textOf(res, ctx)) as { data?: unknown } | null;
+  if (body?.data === undefined || body.data === null) return 'closed';
+  return 'open';
+}
+
+const minus = (a: readonly string[], b: readonly string[]): number => {
+  const other = new Set(b);
+  return a.filter((x) => !other.has(x)).length;
+};
+const same = (a: Opt<readonly string[]>, b: Opt<readonly string[]>): boolean => a?.join() === b?.join();
+
+const DAY_MS = 86_400_000;
+const WEEK_MS = 7 * DAY_MS;
+
+/**
+ * Looks at the store. The list of endpoints is large, so it is read only when the version or the modules changed, when
+ * it is missing or a week old, or when `full` asks for it. A source that fails keeps its last value while the rest of
+ * the store looks the same.
+ */
+export async function readProfile(
+  session: StoreSession,
+  ctx: CallContext,
+  previous?: StoreProfile,
+  full = false,
+): Promise<StoreProfile> {
+  const now = ctx.clock.now();
+  const problems: StoreProfile['problems'] = {};
+  const ask = async <T>(source: ProfileSource, read: () => Promise<T>): Promise<T | undefined> => {
+    try {
+      return await read();
+    } catch (error) {
+      problems[source] = isSabError(error) ? error.code : ErrorCode.UpstreamUnavailable;
+      return undefined;
+    }
+  };
+  const [version, modules, graphql] = await Promise.all([
+    ask('version', () => readVersion(session, ctx)),
+    ask('modules', () => readModules(session, ctx)),
+    ask('graphql', () => readGraphql(session, ctx)),
+  ]);
+  const looksSame =
+    (version === undefined || version.version === previous?.version) &&
+    (modules === undefined || same(modules, previous?.modules));
+  const old = now - (previous?.endpointsAt ?? 0) > WEEK_MS;
+  let reads = looksSame ? previous?.reads : undefined;
+  let endpointsAt = looksSame ? previous?.endpointsAt : undefined;
+  // With a refused credential every other answer would be the same refusal.
+  if (problems.modules === ErrorCode.UpstreamAuth || problems.modules === ErrorCode.SignInRequired)
+    problems.endpoints = problems.modules;
+  else if (full || old || reads === undefined) {
+    const fresh = await ask('endpoints', () => readEndpoints(session, ctx));
+    if (fresh !== undefined) {
+      reads = fresh;
+      endpointsAt = now;
+    }
+  }
+  const next: StoreProfile = {
+    v: 1,
+    checkedAt: now,
+    endpointsAt,
+    product: productOf(version?.name, version?.edition, modules) ?? previous?.product,
+    version: version?.version ?? previous?.version,
+    modules: modules ?? previous?.modules,
+    reads,
+    graphql: graphql ?? previous?.graphql,
+    problems,
+    changed: previous?.changed,
+  };
+  if (previous !== undefined) {
+    const count = (a: Opt<string[]>, b: Opt<string[]>) =>
+      a === undefined || b === undefined ? 0 : minus(a, b);
+    const difference = {
+      modulesAdded: count(next.modules, previous.modules),
+      modulesRemoved: count(previous.modules, next.modules),
+      endpointsAdded: count(next.reads, previous.reads),
+      endpointsRemoved: count(previous.reads, next.reads),
+    };
+    const upgraded = previous.version !== undefined && next.version !== previous.version;
+    if (upgraded || Object.values(difference).some((n) => n > 0))
+      next.changed = { at: now, ...(upgraded ? { fromVersion: previous.version } : {}), ...difference };
+  }
+  return next;
+}
+
+/** Keeps profiles between runs. It holds what the store runs, so only the user of the server may read it. */
+export interface ProfileCache {
+  read(connection: Connection): Promise<unknown>;
+  write(connection: Connection, profile: StoreProfile): Promise<void>;
+}
+
+export interface ProfilesOptions {
+  readonly sessions: () => readonly StoreSession[];
+  /** A context of its own for each look: it never spends the budget of a tool call. */
+  readonly contextFor: () => CallContext;
+  readonly cache?: ProfileCache;
+  /** The profile of a connection is new or different. */
+  readonly onChange?: (name: string) => void;
+}
+
+/** After a failure, or an endpoint that turned out to be missing. */
+const AGAIN_MS = 600_000;
+/** Between two looks that a person asks for. */
+const ASKED_MS = 30_000;
+
+/** The profiles of the connections of one host. */
+export class Profiles {
+  readonly #o: ProfilesOptions;
+  readonly #known = new Map<string, StoreProfile>();
+  readonly #running = new Map<string, Promise<StoreProfile | undefined>>();
+  readonly #lastFull = new Map<string, number>();
+
+  constructor(options: ProfilesOptions) {
+    this.#o = options;
+  }
+
+  get(name: string): StoreProfile | undefined {
+    return this.#known.get(name);
+  }
+
+  /** Takes the profiles kept from the last run. Never fails. */
+  async load(): Promise<void> {
+    await Promise.all(
+      this.#o.sessions().map(async ({ connection }) => {
+        const kept = parseProfile(await this.#o.cache?.read(connection).catch(() => undefined));
+        if (kept !== undefined) this.#known.set(connection.name, kept);
+      }),
+    );
+  }
+
+  /** On each use of a connection: looks in the background when nothing is known, or when it is a day old. */
+  touch(name: string): void {
+    const p = this.#known.get(name);
+    const age = p === undefined ? Number.POSITIVE_INFINITY : this.#o.contextFor().clock.now() - p.checkedAt;
+    const complete = p?.modules !== undefined || p?.reads !== undefined;
+    if (age > (complete ? DAY_MS : AGAIN_MS)) void this.#look(name, false);
+  }
+
+  /** The store does not have an endpoint its profile lists: it was changed since. */
+  routeMissing(name: string): void {
+    if (this.#known.get(name)?.reads !== undefined) void this.#askAgain(name, AGAIN_MS);
+  }
+
+  /** Looks now, because a person asked. Right after another look it answers with that one. */
+  async refresh(name: string): Promise<StoreProfile | undefined> {
+    return (await this.#askAgain(name, ASKED_MS)) ?? this.#known.get(name);
+  }
+
+  #askAgain(name: string, atLeast: number): Promise<StoreProfile | undefined> {
+    const now = this.#o.contextFor().clock.now();
+    if (now - (this.#lastFull.get(name) ?? Number.NEGATIVE_INFINITY) < atLeast)
+      return this.#running.get(name) ?? Promise.resolve(undefined);
+    this.#lastFull.set(name, now);
+    return this.#look(name, true);
+  }
+
+  #look(name: string, full: boolean): Promise<StoreProfile | undefined> {
+    const running = this.#running.get(name);
+    if (running !== undefined) return running;
+    const look = this.#lookNow(name, full)
+      .catch(() => undefined)
+      .finally(() => this.#running.delete(name));
+    this.#running.set(name, look);
+    return look;
+  }
+
+  async #lookNow(name: string, full: boolean): Promise<StoreProfile | undefined> {
+    const session = this.#o.sessions().find((s) => s.connection.name === name);
+    if (session === undefined || session.connection.platform === 'saas') return undefined;
+    const before = this.#known.get(name);
+    const next = await readProfile(session, this.#o.contextFor(), before, full);
+    this.#known.set(name, next);
+    await this.#o.cache?.write(session.connection, next).catch(() => undefined);
+    if (before === undefined || !same(before.reads, next.reads) || before.graphql !== next.graphql)
+      this.#o.onChange?.(name);
+    return next;
+  }
+}

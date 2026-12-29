@@ -16,6 +16,19 @@ export class RegistryError extends Error {
   }
 }
 
+/** A group of tools that a project switches on or off (ADR-0003). Built in here, or one per extension. */
+export interface Pack {
+  /** kebab-case and unique: an extension cannot take the id of a built-in pack. */
+  readonly id: string;
+  readonly title: string;
+  /** On when a connection does not say which packs it wants. */
+  readonly byDefault: boolean;
+  readonly tools: readonly ToolDefinition[];
+}
+
+/** Always on. */
+export const CORE_PACK = 'core';
+
 export interface SelectOptions {
   /** Tool names granted to the caller; undefined: every tool of the packs. */
   readonly allowed?: Iterable<string>;
@@ -61,6 +74,33 @@ export function inputJsonSchema(def: Pick<ToolDefinition, 'inputSchema'>): Recor
  */
 export class ToolRegistry {
   readonly #tools = new Map<string, ToolDefinition>();
+  readonly #packs = new Map<string, Pack>();
+
+  registerPack(pack: Pack): this {
+    const fail = (what: string): never => {
+      throw new RegistryError(`Pack "${pack.id}" ${what}.`);
+    };
+    if (!PACK_RE.test(pack.id) || pack.id.length > 40)
+      fail('needs an id in kebab-case, at most 40 characters');
+    if (this.#packs.has(pack.id)) fail('is registered twice');
+    if (pack.title.trim() === '' || pack.title.length > 60) fail('needs a title of at most 60 characters');
+    if (pack.tools.length === 0) fail('has no tools');
+    const stray = pack.tools.find((t) => t.pack !== pack.id);
+    if (stray !== undefined) fail(`holds "${stray.name}", which says it belongs to another pack`);
+    for (const tool of pack.tools) this.register(tool);
+    this.#packs.set(pack.id, pack);
+    return this;
+  }
+
+  packs(): Pack[] {
+    return [...this.#packs.values()];
+  }
+
+  /** Whether a pack is on for a connection that asks for `wanted` packs (absent: the default ones). */
+  packOn(id: string, wanted: readonly string[] | undefined): boolean {
+    if (id === CORE_PACK) return true;
+    return wanted === undefined ? this.#packs.get(id)?.byDefault === true : wanted.includes(id);
+  }
 
   register(def: ToolDefinition): this {
     const fail = (what: string): never => {
