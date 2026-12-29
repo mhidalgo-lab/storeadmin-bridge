@@ -414,7 +414,8 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
     const op = Object.hasOwn(m.operations, l.operation) ? m.operations[l.operation] : undefined;
     used.add(l.operation);
     if (op === undefined) errors.push(`lookups.${field}: there is no operation "${l.operation}"`);
-    else if ([...toolArguments(op).values()].some((a) => a.required))
+    // An operation that is wrong in itself is reported above, and its arguments cannot be derived.
+    else if (operationProblems(op).length === 0 && [...toolArguments(op).values()].some((a) => a.required))
       errors.push(`lookups.${field}: its operation may not need arguments`);
     if (!Object.values(m.tools).some((t) => t.fields.includes(field)))
       errors.push(`lookups.${field}: no tool shows this field`);
