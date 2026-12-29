@@ -1,7 +1,8 @@
 # Cases for `storeadmin-bridge extension test cronjob-manager`. All data is invented.
 cases:
-  - name: finds runs that failed
+  - name: finds runs that failed, with the text of the error where customer data is allowed
     tool: search_schedules
+    customer_data: true
     args: { status: [error], job_code_contains: demo }
     answers:
       schedules:
@@ -16,6 +17,14 @@ cases:
             finished_at: '2026-01-10 03:05:09'
         total_count: 1
     expect: { rows: 1, shows: [demo_catalog_export, The export folder is full.] }
+
+  - name: hides the text of an error elsewhere
+    tool: search_schedules
+    answers:
+      schedules:
+        items: [{ schedule_id: 7, job_code: demo_mail, status: error, messages: No mailbox ada@example.com }]
+        total_count: 1
+    expect: { rows: 1, shows: [demo_mail, Customer data is hidden], hides: [ada@example.com] }
 
   - name: a planned run has no times yet
     tool: search_schedules

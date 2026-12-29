@@ -189,7 +189,7 @@ function paramsOf(path: string, get: Obj): { params: Param[]; skipped: number } 
   // Arguments are named in snake_case where that leaves them apart, and never like those of the server.
   const taken = new Set(['connection', 'store_view', 'limit', 'cursor']);
   const params = found.map((p): Param => {
-    const short = snake(p.name).slice(0, 34);
+    const short = snake(p.name).slice(0, 34).replace(/_$/, '');
     const wanted = taken.has(short) ? `${short}_value` : short;
     const argument = /^[a-z]/.test(wanted) && !taken.has(wanted) ? wanted : p.name;
     taken.add(argument);

@@ -65,6 +65,7 @@ export function rowsOf(value: unknown, keyed: boolean): unknown[] | undefined {
   if (value === null || value === undefined) return [];
   if (!keyed) return Array.isArray(value) ? value : undefined;
   // Some answers are a list of such objects, one for each group: the rows of all of them.
-  const groups = Array.isArray(value) ? value : [value];
+  // PHP writes an empty one as `[]`.
+  const groups = (Array.isArray(value) ? value : [value]).filter((g) => !Array.isArray(g) || g.length > 0);
   return groups.every(isObject) ? groups.flatMap((g) => Object.values(g)) : undefined;
 }

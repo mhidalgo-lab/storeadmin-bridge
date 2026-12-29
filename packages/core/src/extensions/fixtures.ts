@@ -8,6 +8,7 @@ import { ERROR_META_KEY, ErrorCode, toToolErrorResult } from '../errors.ts';
 import { silentLogger } from '../logger.ts';
 import type { FetchLike } from '../outbound.ts';
 import { envelopeRenderer, newEnvelopeId } from '../output/envelope.ts';
+import { forTerminal } from '../output/hidden.ts';
 import { Secret } from '../secret.ts';
 import { parseInput } from '../server.ts';
 import type { ToolDefinition, ToolOutput } from '../tool.ts';
@@ -238,7 +239,11 @@ const hasValue = (v: unknown): boolean =>
 
 /** Runs the cases of a tests file against an extension. Never throws. */
 export async function runFixtures(extension: Extension, text: string): Promise<FixtureReport> {
-  const refuse = (errors: string[]): FixtureReport => ({ errors, cases: [], warnings: [] });
+  const refuse = (errors: string[]): FixtureReport => ({
+    errors: errors.map(forTerminal),
+    cases: [],
+    warnings: [],
+  });
   const read = readYaml(text);
   if ('problem' in read) return refuse([`tests: ${read.problem}`]);
   const parsed = fileSchema.safeParse(read.data);
@@ -287,5 +292,6 @@ export async function runFixtures(extension: Extension, text: string): Promise<F
   }
   for (const name of Object.keys(manifest.operations))
     if (!called.has(name)) warnings.push(`operations.${name}: no case calls it`);
-  return { errors: [], cases, warnings };
+  const safe = cases.map((c) => ({ name: forTerminal(c.name), failures: c.failures.map(forTerminal) }));
+  return { errors: [], cases: safe, warnings };
 }

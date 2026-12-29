@@ -308,14 +308,16 @@ describe("shows another store's data", () => {
     expect(r.text).toContain('did not keep to the store view');
   });
 
-  it('drops rows of other views when a record turns out to be a list', async () => {
+  it('shows none, nor how many there are, when a record turns out to be a list', async () => {
     const text = manifest(
       { rest: 'GET /V1/acme/thing' },
       { fields: ['id', 'view'], storeScope: { check: 'view' } },
     );
     const rows = [{ id: 1, view: 1 }, { id: 2, view: 2 }, { id: 3 }];
     const t = await connectExtension({ manifest: text, answer: acme(200, rows) });
-    expect((await t.call('x_t', { store_view: 'fr' })).structured['items']).toEqual([{ id: 2, view: 2 }]);
+    const r = await t.call('x_t', { store_view: 'fr' });
+    expect(r.text).toMatch(/^SAB_UPSTREAM_ERROR: The store answered with a list instead of one record/);
+    expect(r.text).not.toContain('3');
   });
 });
 

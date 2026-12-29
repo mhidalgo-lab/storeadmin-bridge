@@ -50,10 +50,14 @@ stock:
 The first two take `argument`, to give it another name, and `description`.
 
 An answer that is a plain list is read as rows without saying so. One that is a bare number, text or `true` is a record
-with the field `value`.
+with the field `value`, and so is each row of a list of them.
 
 `answer` has `format` (`json`, or `json-string` for JSON inside a string), `rows` (where the list is), `keyed` (the rows
-are an object keyed by name, or a list of such objects; without `rows` it is the whole answer), `total` and `error` (a field present only when a 200 answer is really a failure).
+are an object keyed by name, or a list of such objects; without `rows` it is the whole answer), `total` and
+`error` (a field present only when a 200 answer is really a failure). The value of `error` is shown whatever the connection
+allows, so its name must say that it is one: `error`, `error_message`, `fault`.
+
+A GraphQL query may not rename fields (`title: email`): the person who reviews it must see the real names.
 
 ## Tool arguments
 
@@ -70,7 +74,7 @@ Never written in the manifest. They come from the operation:
 
 Every tool also takes `connection` and `store_view`, so no argument may have one of these names.
 
-An argument about customer data (a field in `personalData`, or a name such as `email` or `phone`) is refused where the
+An argument about customer data (in `personalData`, or with a name such as `email`, `phone` or `customer_name`) is refused where the
 connection does not allow customer data.
 
 ## Tools
@@ -82,7 +86,7 @@ connection does not allow customer data.
 | `description` | 30 to 600 characters: what it is for, which neighbouring tool it is not, whether it is paged |
 | `operation` | The operation it calls |
 | `fields` | The only fields ever shown; a dot goes into a nested object |
-| `personalData` | Those hidden unless the project allows customer data. Mark free text too |
+| `personalData` | Those hidden unless the project allows customer data. Mark free text too, and search fields or parameters about a person even if they are not shown |
 | `storeScope` | See below |
 
 Names start with `search_` or `find_` for a filtered list, `list_` for a plain one and `get_` for one record.
@@ -104,7 +108,7 @@ What happens for a person limited to some store views:
 | Value | Meaning |
 |---|---|
 | `{ filter: store_id }` | A search is always filtered by that field. It must be searchable with `in` |
-| `{ check: store_id }` | One record is refused when its field holds another store view |
+| `{ check: store_id }` | One record is refused when its field holds another store view. 0, all store views, is refused too when one is asked for |
 | `{ param: store }` | The parameter with `use: store_view` is limited to their store views |
 | `hidden` | The tool is not offered to them. Use it when the answer does not say which store it belongs to |
 | `global` | Offered to everybody: the data belongs to no store. Gives a warning |
@@ -118,7 +122,8 @@ lookups:
 
 Every tool that shows `status_id` then also shows `status_id_label`. The operation must work without arguments, and
 should return a short list: its first 100 rows are read and kept for ten minutes. If it cannot be read, the tool answers
-without labels and says so. A label may not be a secret or identify a person.
+without labels and says so. A label may not be a secret or
+about a person: it is shown even where customer data is off. `name` is allowed with a warning.
 
 ## Tests file
 

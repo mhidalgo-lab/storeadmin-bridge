@@ -45,6 +45,10 @@ real manifests changed.
 - `keyed: true` without `rows`: the answer is such an object, or a list of them (one for each group), and all are read.
 - Refused: arguments called `connection` or `store_view`; control characters in texts, and line breaks except in
   descriptions; fields that would be shown under one name; labels that look like a secret or a person.
+- Refused after the security audit, because a reviewer could miss them: GraphQL aliases, `answer.error` on a field that is not
+  named like a failure, and control characters in a query.
+- `personalData` may also name search fields and parameters that are not shown.
+- `extension check` prints everything the model reads and every label, with control characters written out.
 
 ADR-0013 said that `whoami` would list modules that have endpoints and no extension. The profile has no link between a path
 and its module, so `extension init` lists them instead, from the full schema.

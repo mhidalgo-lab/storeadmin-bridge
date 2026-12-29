@@ -7,7 +7,7 @@ import type { Filter } from '../commerce/request.ts';
 import { ErrorCode, SabError } from '../errors.ts';
 import { DEFAULT_OUTPUT_CAPS } from '../output/format.ts';
 import { type Block, shapeResult } from '../output/result.ts';
-import { htmlToText } from '../output/text.ts';
+import { htmlToText, MAX_HTML_INPUT_CHARS } from '../output/text.ts';
 import type { ExtensionInfo, Pack } from '../registry.ts';
 import { defineStoreTool, type StoreCall } from '../store-tool.ts';
 import type { ToolDefinition, ToolOutput } from '../tool.ts';
@@ -123,7 +123,9 @@ class Shown {
   }
 
   #text(field: string, raw: string): string {
-    const text = HTML_RE.test(raw) ? htmlToText(raw) : raw;
+    const html = HTML_RE.test(raw);
+    const text = html ? htmlToText(raw) : raw;
+    if (html && raw.length > MAX_HTML_INPUT_CHARS) this.#cut.add(field);
     const max = Math.max(LONG_TEXT, Math.min(this.#perText, this.#left));
     this.#left -= Math.min(text.length, max);
     if (text.length <= max) return text;
@@ -154,6 +156,7 @@ async function readLabels(
   call: StoreCall,
   { manifest, digest }: Extension,
   fields: readonly string[],
+  view: number | undefined,
 ): Promise<Labels> {
   const of = new Map<string, ReadonlyMap<string, string>>();
   const notes: string[] = [];
@@ -168,7 +171,11 @@ async function readLabels(
         return;
       }
       const got = await attempt(
-        call.run(operationOf(manifest, l.operation), { fields: [l.key, l.label], limit: MAX_ROWS }),
+        call.run(operationOf(manifest, l.operation), {
+          fields: [l.key, l.label],
+          limit: MAX_ROWS,
+          ...(view === undefined ? {} : { storeViewId: view }),
+        }),
       );
       if ('failed' in got || got.value.kind !== 'list') {
         notes.push(
@@ -197,7 +204,10 @@ const operationOf = (m: Manifest, name: string): Operation => {
   return { ...op, id: `${m.id}.${name}` };
 };
 
-/** Whether a value names this store view. Some modules keep a list of them. */
+const takesView = (op: Operation): boolean =>
+  Object.values(op.params ?? {}).some((p) => 'use' in p && p.use === 'store_view');
+
+/** Whether a value names this store view. Some modules keep a list of them. 0, all of them, does not count. */
 const inView = (value: unknown, view: number): boolean =>
   (Array.isArray(value) ? value : [value]).some((v) => isPlain(v) && String(v) === String(view));
 
@@ -226,9 +236,8 @@ function toolOf(extension: Extension, name: string, tool: ManifestTool): ToolDef
         : 'check' in scope
           ? scope.check
           : undefined;
-  const takesView = Object.values(op.params ?? {}).some((p) => 'use' in p && p.use === 'store_view');
   // Then the call needs the id of the store view, and without one it covers all of them.
-  const byId = viewField !== undefined || takesView;
+  const byId = viewField !== undefined || takesView(op);
   const marked = tool.personalData ?? [];
   const isPersonal = (field: string) => marked.some((p) => field === p || field.startsWith(`${p}.`));
   // What may not be shown may not be asked about either: a search by it would answer yes or no.
@@ -242,6 +251,8 @@ function toolOf(extension: Extension, name: string, tool: ManifestTool): ToolDef
     }),
   );
   const lookups = tool.fields.filter((f) => Object.hasOwn(manifest.lookups ?? {}, f));
+  const needsViewId =
+    byId || lookups.some((f) => takesView(operationOf(manifest, manifest.lookups?.[f]?.operation ?? '')));
   const input: Record<string, z.ZodType> = {};
   for (const [arg, a] of plan)
     input[arg] =
@@ -254,7 +265,7 @@ function toolOf(extension: Extension, name: string, tool: ManifestTool): ToolDef
     pack: manifest.id,
     storeScope: typeof scope !== 'object' ? scope : 'check' in scope ? 'check' : 'filter',
     views: byId ? 'filter' : 'read',
-    cost: 1 + lookups.length + (byId ? 1 : 0),
+    cost: 1 + lookups.length + (needsViewId ? 1 : 0),
     needs: [op],
     input: input as z.ZodRawShape,
     async handler(given, call): Promise<ToolOutput> {
@@ -272,11 +283,12 @@ function toolOf(extension: Extension, name: string, tool: ManifestTool): ToolDef
         throw new SabError(ErrorCode.NotSupported, 'This tool only shows customer data, which is off here.', {
           hint: 'The owner of the connection can allow it: see docs/reference/configuration.md.',
         });
-      const view = byId ? await storeViewId(call) : undefined;
+      const view = needsViewId ? await storeViewId(call) : undefined;
       const labels = await readLabels(
         call,
         extension,
         lookups.filter((f) => fields.includes(f)),
+        view,
       );
 
       const params: Record<string, string | number> = {};
@@ -341,8 +353,17 @@ function toolOf(extension: Extension, name: string, tool: ManifestTool): ToolDef
 
       const got = await call.run(op, { ...request, limit: MAX_ROWS });
       if (got.kind === 'list') {
+        // Leaving out rows here would hide how many there are, or tell about those of another store view.
+        if (typeof scope === 'object' && 'check' in scope)
+          throw new SabError(
+            ErrorCode.UpstreamError,
+            'The store answered with a list instead of one record.',
+            {
+              hint: 'storeScope.check of this extension is only for a single record.',
+            },
+          );
         const shown = new Shown(ROW_TEXT);
-        const rows = got.rows.filter(here).map((r) => read(r, shown));
+        const rows = got.rows.map((r) => read(r, shown));
         return shapeResult(call.ctx, {
           summary: (n) =>
             rows.length === 0 ? `No rows found ${call.where}.` : `${n(rows)} rows shown, ${call.where}.`,

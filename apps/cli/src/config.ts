@@ -222,11 +222,17 @@ function fromEnv(env: Env): Connection[] {
 const BUNDLED_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const PIN_RE = /^sha256:[0-9a-f]{64}$/;
 
+/** A `#` can be part of a path: only one before `sha256:` pins. */
+export function splitPin(written: string): { readonly name: string; readonly digest?: string } {
+  const [, name, digest] = /^(.*)#\s*(sha256:.*)$/i.exec(written) ?? [];
+  return name === undefined || digest === undefined
+    ? { name: written.trim() }
+    : { name: name.trim(), digest: digest.trim() };
+}
+
 /** `mage-os-rma`, or the path of a manifest; `#sha256:...` after it pins the version. */
 function extensionRef(where: string, written: string, base: string | undefined): ExtensionRef {
-  const at = written.lastIndexOf('#');
-  const name = (at === -1 ? written : written.slice(0, at)).trim();
-  const digest = at === -1 ? undefined : written.slice(at + 1).trim();
+  const { name, digest } = splitPin(written);
   if (digest !== undefined && !PIN_RE.test(digest))
     throw new ConfigError(
       `${where}: what comes after "#" must be a digest, "sha256:" and 64 hex digits. "storeadmin-bridge extension check" prints it.`,
@@ -383,7 +389,10 @@ export function loadConfig(env: Env): Config {
   } else {
     const connections = fromEnv(env);
     const extensions = present(env['SAB_EXTENSIONS'])
-      ? env['SAB_EXTENSIONS'].split(',').map((e) => extensionRef('SAB_EXTENSIONS', e.trim(), undefined))
+      ? env['SAB_EXTENSIONS']
+          .split(',')
+          .filter((e) => e.trim() !== '')
+          .map((e) => extensionRef('SAB_EXTENSIONS', e.trim(), undefined))
       : [];
     stores = { connections, extensions, defaultConnection: connections[0]?.name };
   }

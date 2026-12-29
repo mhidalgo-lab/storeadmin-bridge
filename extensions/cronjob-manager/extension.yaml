@@ -28,6 +28,7 @@ tools:
       missed or error. Use list_jobs for when a job should run. Paged.
     operation: schedules
     fields: [schedule_id, job_code, status, messages, created_at, scheduled_at, executed_at, finished_at]
+    personalData: [messages]   # the text of an error can hold anything
     storeScope: hidden
   list_jobs:
     title: List cron jobs

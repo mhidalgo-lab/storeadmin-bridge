@@ -166,6 +166,7 @@ const usual = (op: ManifestOperation): boolean =>
   op.answer === undefined ||
   (op.answer.format === 'json' &&
     op.answer.rows === undefined &&
+    op.answer.total === undefined &&
     !op.answer.keyed &&
     op.answer.error === undefined);
 

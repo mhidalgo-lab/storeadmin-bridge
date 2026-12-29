@@ -13,7 +13,7 @@ start, so a typing mistake is never ignored.
 | `SAB_ADMIN_USERNAME`, `SAB_ADMIN_PASSWORD` | An admin user. The password may be left out: `login` then asks for it |
 | `SAB_STORE_VIEW` | Code of the store view to use when a question names none |
 | `SAB_PACKS` | Packs to turn on, separated by commas. Default: all of the ones below |
-| `SAB_EXTENSIONS` | Extensions to turn on, separated by commas: ids of those that come with the package, or full paths of files. See [Extensions](#extensions) |
+| `SAB_EXTENSIONS` | Extensions to turn on, separated by commas: ids of those that come with the package, or full paths of files. A path with a comma needs `SAB_CONFIG`. See [Extensions](#extensions) |
 | `SAB_CUSTOMER_DATA` | `true` shows personal data of customers. Default `false` |
 | `SAB_PLATFORM` | `self-managed` (default) or `saas`, which is not supported yet |
 

@@ -7,7 +7,7 @@ const PACK_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
 /** Input property names that look like secrets: secrets are never tool arguments. */
 export const SECRET_FIELD_RE: RegExp =
-  /token|api[_-]?key|apikey|password|passwd|secret|authorization|cookie|session|credential|private[_-]?key|signature|\botp\b/i;
+  /token|api[_-]?key|apikey|password|passwd|secret|authorization|cookie|session|credential|(?:private|consumer|access|encryption|license)[_-]?key|protect[_-]?code|^confirmation$|signature|\botp\b/i;
 
 export class RegistryError extends Error {
   constructor(message: string) {

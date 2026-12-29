@@ -146,8 +146,8 @@ function restFailure(op: Operation, got: Received, inView: boolean): SabError {
       return new SabError(ErrorCode.NotSupported, 'This store does not have the endpoint this tool needs.', {
         hint: 'Its module is not installed or not enabled there, or the version of the store has no such endpoint.',
       });
-    // A path with a value in it names a record, and that one may not exist.
-    if (isPaged(op) && !('rest' in op && op.rest.includes('{')))
+    // A path with a value of the caller in it names a record, and that one may not exist.
+    if (isPaged(op) && !Object.values(op.params ?? {}).some((p) => !('use' in p) && p.in === undefined))
       return new SabError(
         ErrorCode.UpstreamRejected,
         'The store could not build this page: a record in it is broken. This does not mean that there are no results.',
@@ -251,6 +251,8 @@ function readAnswer(
 
   const where = answer?.rows ?? ('rest' in op && op.search !== undefined ? 'items' : undefined);
   if (where === undefined && !Array.isArray(body) && answer?.keyed !== true) {
+    // Pages were asked for, so it is a list, but not where the operation says.
+    if (isPaged(op)) throw unexpected();
     if (body === null || body === undefined) throw unexpected();
     // Some endpoints answer with a bare number, text or true: that is the field `value`.
     return { kind: 'record', record: pickFields(typeof body === 'object' ? body : { value: body }, fields) };
@@ -260,7 +262,7 @@ function readAnswer(
   if (found === undefined) throw unexpected();
   // An endpoint without pages may return any number: the cap of the call holds for it too.
   const paged = isPaged(op);
-  const all = found.map((r) => pickFields(r, fields));
+  const all = found.map((r) => pickFields(r !== null && typeof r !== 'object' ? { value: r } : r, fields));
   const start = paged ? 0 : (paging.page - 1) * paging.limit;
   const rows = all.slice(start, start + paging.limit);
   const counted = at(body, answer?.total ?? 'total_count');

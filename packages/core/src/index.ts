@@ -28,6 +28,7 @@ export * from './logger.ts';
 export { type FetchLike, noRedirects, outboundFetch } from './outbound.ts';
 export { envelope, newEnvelopeId, UNTRUSTED_NOTICE } from './output/envelope.ts';
 export { formatRows, type OutputFormat } from './output/format.ts';
+export { forTerminal } from './output/hidden.ts';
 export { cleanStructured, RESULT_META_KEY, shapeResult } from './output/result.ts';
 export { cleanText, htmlToText } from './output/text.ts';
 export { bindingHash, decodeCursor, encodeCursor } from './paging.ts';

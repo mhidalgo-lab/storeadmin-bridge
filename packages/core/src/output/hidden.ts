@@ -71,3 +71,13 @@ export const markHidden = (text: string): string =>
     UNSHOWABLE_RE,
     (c) => `<U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}>`,
   );
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point.
+const TERMINAL_RE = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u2028\u2029]/g;
+
+/** `text` for the terminal of a person who reviews it: control characters are written out too, all but line feeds. */
+export const forTerminal = (text: string): string =>
+  markHidden(text).replace(
+    TERMINAL_RE,
+    (c) => `<U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}>`,
+  );

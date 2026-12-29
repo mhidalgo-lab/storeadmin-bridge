@@ -144,7 +144,11 @@ export async function storeViewId(call: StoreCall): Promise<number | undefined> 
     throw new SabError(ErrorCode.InputInvalid, 'There is no store view with this code.', {
       hint: 'list_stores shows the codes.',
     });
-  return num(found['id']);
+  const id = found['id'];
+  // Without it a search would cover all store views.
+  if (!/^\d+$/.test(String(id)))
+    throw new SabError(ErrorCode.UpstreamError, 'The store does not say which id this store view has.');
+  return num(id);
 }
 
 export type Verdict = 'pass' | 'attention' | 'fail' | 'unknown';

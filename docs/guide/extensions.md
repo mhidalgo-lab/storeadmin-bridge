@@ -7,14 +7,16 @@ The module must have a REST or GraphQL API. Many have none: then somebody has to
 
 ## 1. Draft it from the store
 
-With the settings of the store in the environment, as for `doctor`:
+The commands below need the program installed (`npm install -g storeadmin-bridge`), or `npx -y storeadmin-bridge` in place of
+`storeadmin-bridge`. With the settings of the store in the environment, as for `doctor`:
 
 ```sh
 storeadmin-bridge extension init --from-store                    # which modules have endpoints
 storeadmin-bridge extension init --from-store --module Acme_Warranty --out acme-warranty.yaml
 ```
 
-With `SAB_CONFIG`, name the connection after `--from-store`. The draft has every endpoint the credential may read. If the
+With `SAB_CONFIG`, name the connection after `--from-store`. The draft has the endpoints the credential may read, 20 at most;
+its comments name those left out. If the
 store cannot list its endpoints, start from an [example](../../extensions/mage-os-rma/extension.yaml) and the module's
 `etc/webapi.xml`: use only its routes with `method="GET"`.
 

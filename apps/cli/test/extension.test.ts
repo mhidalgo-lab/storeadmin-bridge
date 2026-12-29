@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -89,6 +89,12 @@ describe('configuration', () => {
     expect(await problem({ ...ENV, SAB_EXTENSIONS: `${own}#sha256:12` })).toMatch(/64 hex digits/);
   });
 
+  it('takes a # in a path, and a comma at the end', async () => {
+    mkdirSync(join(dir, 'C#'));
+    const file = write(join('C#', 'own.yaml'), readFileSync(own, 'utf8'));
+    expect((await load({ ...ENV, SAB_EXTENSIONS: `${file},` })).loaded).toHaveLength(1);
+  });
+
   it.each([
     ['an unknown id', 'nope', /does not come with this package/],
     ['a relative path', 'own.yaml', /full path/],
@@ -118,8 +124,34 @@ describe('commands', () => {
       /Adds 2/,
     ])
       expect(r.text).toMatch(part);
+    // What it was pinned to, as the configuration writes it.
+    const digest = /sha256:[0-9a-f]{64}/.exec(r.text)?.[0];
+    expect((await command('check', `${own}#${digest}`)).code).toBe(0);
+    expect((await command('check', `${own}#sha256:${'0'.repeat(64)}`)).text).toMatch(
+      /not the pinned version/,
+    );
     expect((await command('check', write('bad.yaml', 'id: x'))).code).toBe(1);
     expect((await command('nope')).code).toBe(2);
+  });
+
+  it('check shows everything the model reads, and where labels and failures come from', async () => {
+    const blog = (await command('check', 'magefan-blog')).text;
+    expect(blog).toMatch(/find_by: sent as type\. One of search, category.* What the value is\./);
+    expect(blog).toMatch(/filled in by the server: store_id \(store_view\)/);
+    expect(blog).toMatch(/failure in error, shown/);
+    const rma = (await command('check', 'mage-os-rma')).text;
+    expect(rma).toMatch(/status_id_label: label of statuses, where entity_id is status_id/);
+    expect(rma).toMatch(/shows: .*status_id_label/);
+  });
+
+  it('check fails when the store does not answer, even if nothing could be tried', async () => {
+    const lines: string[] = [];
+    const io = { out: (t: string) => lines.push(t), err: (t: string) => lines.push(t) };
+    const down = async () => new Response('{"message":"no"}', { status: 401 });
+    expect(await extension(['check', own, 'default'], { env: ENV, io, fetch: down })).toBe(1);
+    expect(lines.join('\n')).toMatch(/problem .*SAB_UPSTREAM_AUTH/);
+    expect(await extension(['check', own, 'default'], { env: {}, io })).toBe(2);
+    expect(lines.at(-1)).toMatch(/No store is configured/);
   });
 
   it('check tries it on a store, and tells a missing permission from a missing module', async () => {
@@ -139,6 +171,7 @@ describe('commands', () => {
     const io = { out: (t: string) => lines.push(t), err: (t: string) => lines.push(t) };
     await doctor(undefined, { env: { ...ENV, SAB_EXTENSIONS: 'cronjob-manager' }, io, fetch: store });
     expect(lines.join('\n')).toMatch(/cronjob-manager: GET \/V1\/cronmanager\/schedules/);
+    expect(lines.join('\n')).not.toMatch(/"cronjob-manager" can read it/);
     expect(lines.join('\n')).toMatch(/has Magefan_Blog: the extension "magefan-blog" can read it/);
   });
 });

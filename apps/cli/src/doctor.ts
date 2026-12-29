@@ -75,16 +75,17 @@ export async function doctor(name: string | undefined, { env, io, fetch }: Docto
     ...(fetch ? { fetch } : {}),
   });
   let problems = 0;
-  for (const connection of wanted) {
+  // With the extensions that the environment turns on for all of them.
+  const switched = extensions.switched.connections.filter((c) => wanted.some((w) => w.name === c.name));
+  for (const connection of switched) {
     io.out(`${connection.name}: ${connection.url}, ${signInOf(connection)}`);
     const say: Say = (mark, text) => {
       if (mark === 'problem') problems++;
       io.out(`  ${mark.padEnd(8)}${text}`);
     };
     if (!(await examine(host, connection, say))) continue;
-    const on = extensions.switched.connections.find((c) => c.name === connection.name)?.extensions;
     for (const e of extensions.loaded)
-      if (on?.includes(e.manifest.id)) await probeExtension(host, connection, e, say);
+      if (connection.extensions?.includes(e.manifest.id)) await probeExtension(host, connection, e, say);
   }
   io.out(problems === 0 ? 'Everything works.' : `${problems} problem(s) found.`);
   return problems === 0 ? 0 : 1;
