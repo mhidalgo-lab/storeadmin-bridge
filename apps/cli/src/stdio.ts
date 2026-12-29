@@ -28,7 +28,7 @@ import { LoginFile, stateDir } from './logins.ts';
 import { ProfileFile } from './profile-file.ts';
 
 /** A look at a store may read its list of endpoints, which is much larger than the answer of a tool. */
-const LOOK = { maxResponseBytes: 16 * 1024 * 1024, requestTimeoutMs: 30_000, callBudget: 15 };
+export const LOOK = { maxResponseBytes: 16 * 1024 * 1024, requestTimeoutMs: 30_000, callBudget: 15 };
 
 export interface Host {
   readonly toolset: Toolset;

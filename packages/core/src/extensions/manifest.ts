@@ -219,6 +219,9 @@ const IDENTITY_RE =
   /(?:^|[_.])(?:email|firstname|lastname|nickname|phone|telephone|street|postcode|dob|taxvat)$/i;
 export const isIdentity = (name: string): boolean =>
   IDENTITY_RE.test(name.replace(/([a-z0-9])([A-Z])/g, '$1_$2'));
+/** A guess from the name of a field, or of the object it is in. A person decides. */
+export const looksPersonal = (field: string): boolean =>
+  field.split('.').some((part) => PERSONAL_RE.test(part) || isIdentity(part));
 /** Arguments that every tool has. */
 const SERVER_ARGUMENTS = ['connection', 'store_view'];
 /** The name a field has in an answer: `customer.name` is shown as `customer_name`. */
