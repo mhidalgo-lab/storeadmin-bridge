@@ -10,6 +10,7 @@ Rules for anyone changing this repository, human or coding agent. They hold unle
 | `apps/cli` | `storeadmin-bridge`, the published npm package. Bundles core. Node only code goes here. |
 | `docker/` | The container image (distroless, non-root). |
 | `scripts/` | Repository checks, version sync, smoke tests. |
+| `dev/local-store` | A throwaway local store in Docker, for spikes and manual checks. |
 | `docs/` | Roadmap, ADRs, research, lessons, task files. |
 
 What exists and what comes next: `docs/ROADMAP.md`. Parts of the code were imported from another bridge (ADR-0001).

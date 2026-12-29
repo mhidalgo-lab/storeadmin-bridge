@@ -78,7 +78,8 @@ Documented, from Adobe's developer documentation:
 
 *To-verify* in P0-04 and P0-05:
 
-- Whether an OAuth 1.0a integration (not only an admin token) gets the full schema, and in production mode.
+- Whether the schema can also be read in production mode. (An OAuth 1.0a integration gets the full one in developer mode,
+  see below.)
 - Schema size and response time on a store with many modules.
 - How the schema can be read on SaaS.
 - GraphQL as an integration: assumed storefront-only, with admin data coming from REST.
@@ -86,3 +87,16 @@ Documented, from Adobe's developer documentation:
 - 401, 403 and 404 shapes; behaviour behind a CDN or firewall; `fields` on nested and extension attributes.
 - Whether anything limits an integration to one website. Assumed not, so our server must enforce store scope.
 - Which system facts (indexers, cron, cache) core REST exposes. Assumed none.
+
+### Measured on the local store
+
+`dev/local-store`, 2026-12-29: Mage-OS 4.2.0 in developer mode, almost no data, no CDN.
+
+- An OAuth 1.0a request signed with Web Crypto (HMAC-SHA256) is accepted, bracketed search parameters included.
+- The same integration's token sent as a plain bearer token gets 401 with the default settings.
+- Full schema for an integration with every permission: 390 paths, 704 KB, 0.1 to 0.8 s. Without credentials: 60 paths,
+  120 KB. So the schema shows only what the caller may use.
+- Paths in the schema: cron manager 9, Magefan blog 23, Mage-OS returns 19. All three also declare writes, which an
+  extension must leave out while the server is read-only.
+- Magefan's lists take type, term, store, page and limit as path segments, not `searchCriteria`. The manifest format has
+  to allow that (P0-06).
