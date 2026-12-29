@@ -1,6 +1,6 @@
 # ADR-0014: Extension manifest, version 1
 
-- Status: proposed
+- Status: accepted (2026-12-29)
 - Date: 2026-12-29
 
 ## Context
