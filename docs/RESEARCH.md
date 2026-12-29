@@ -58,7 +58,7 @@ Documented, from Adobe's developer documentation:
 - **OAuth 1.0a** integrations sign with HMAC-SHA256; tokens do not expire unless revoked.
   [Source](https://developer.adobe.com/commerce/webapi/get-started/authentication/gs-authentication-oauth)
 - **Integration tokens as plain bearer tokens are off by default** (`oauth/consumer/enable_integration_as_bearer`), and
-  Adobe does not recommend turning it on. **Admin tokens** last 4 hours by default and need two-factor authentication.
+  Adobe does not recommend turning it on. **Admin tokens** are documented to last 4 hours by default (we measured 1 hour, see below) and need two-factor authentication.
   [Source](https://developer.adobe.com/commerce/webapi/get-started/authentication/gs-authentication-token)
 - **With two-factor on, `POST /V1/integration/admin/token` never returns a token**: it points to the provider endpoints,
   such as `/V1/tfa/provider/google/authenticate` with a one-time code.
@@ -80,9 +80,8 @@ Documented, from Adobe's developer documentation:
 
 - Schema size and response time on a store with many modules.
 - How the schema can be read on SaaS.
-- GraphQL as an integration: assumed storefront-only, with admin data coming from REST.
-- Behaviour of admin tokens: lifetime, refusal with two-factor on, several tokens for one user.
-- 401, 403 and 404 shapes; behaviour behind a CDN or firewall; `fields` on nested and extension attributes.
+- Behaviour behind a CDN or firewall, and response times with real amounts of data.
+- OAuth 1.0a signing on Workers (workerd). It works on Node with the same Web Crypto calls.
 - Whether anything limits an integration to one website. Assumed not, so our server must enforce store scope.
 - Which system facts (indexers, cron, cache) core REST exposes. Assumed none.
 
@@ -106,6 +105,40 @@ Documented, from Adobe's developer documentation:
   exist gives 404 with the module's own message. A missing permission gives **401**, not 403, with "The consumer isn't
   authorized to access %resources.", so a 401 does not always mean a bad credential.
 - Empty fields are left out of an answer instead of being sent as null.
+
+### Admin logins
+
+`spikes/admin-login`, 2026-12-29. Mage-OS 4.2.0 and Adobe Commerce 2.4.9 gave the same results.
+
+| Case | Answer |
+|---|---|
+| Two-factor off, right password | 200 and a token |
+| Two-factor on, password only | 400, with `active_providers` in the parameters: this is how to know a code is needed |
+| Two-factor on, not set up by the user | 400, a different message for each endpoint |
+| Password and Google code | 200 and a token |
+| Same code again, or the one before it | 200: codes can be reused for a short time. A code 90 s old is refused |
+| Wrong code | 401 "Invalid code." |
+| Wrong password | 401 |
+| Right password after 7 wrong ones | 401, same message as a wrong password. A token from before still works |
+| Two-factor module off, provider endpoint | 404, no such route |
+
+- The token is a JWT, valid 60 minutes by default (`webapi/jwtauth/admin_expiration`). It holds its own expiry.
+- An expired token, an invented one and a missing permission all give the same 401.
+- A second sign-in does not end the first. Changing the lifetime does not change tokens already given.
+- An administrator sees the same schema as an integration with every permission.
+- Mage-OS adds passkeys as a second factor. They cannot be typed, so such a user needs Google Authenticator or an
+  integration.
+
+### REST and GraphQL details
+
+- `fields` works on lists, nested objects and extension attributes, and cut one order from 3,019 to 76 bytes. Unknown
+  names are ignored without an error.
+- No page size limit by default: 100,000 is accepted, and 0 returns everything. The server must set its own.
+- Searching by an unknown field gives a 400 that contains the SQL query. Only declared fields may be sent, and such
+  messages must stay inside the envelope or be dropped.
+- A page past the end gives `items: null`, not an empty list. A search without any criteria is a 400.
+- GraphQL treats an integration or an administrator like a guest: store data yes, customer data no (HTTP 403 with an
+  `errors` list). Admin data has to come from REST.
 
 ### Drafting an extension from the schema
 

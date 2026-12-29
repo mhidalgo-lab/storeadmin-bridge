@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 /** `node <script> commerce` uses the Adobe Commerce store; the default is Mage-OS. */
 export const edition: 'mageos' | 'commerce' = process.argv.includes('commerce') ? 'commerce' : 'mageos';
-const file = edition === 'commerce' ? '.env.commerce' : '.env';
+export const file = edition === 'commerce' ? '.env.commerce' : '.env';
 
 const env = Object.fromEntries(
   [file, `${file}.credentials`].flatMap((f) =>
@@ -14,12 +14,12 @@ const env = Object.fromEntries(
       .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]),
   ),
 ) as Record<string, string>;
-const need = (name: string): string => {
+export const need = (name: string): string => {
   const v = env[name];
   if (!v) throw new Error(`${name} is missing: run ./setup.sh`);
   return v;
 };
-const base = `http://localhost:${need('STORE_PORT')}`;
+export const base = `http://localhost:${need('STORE_PORT')}`;
 
 /** RFC 3986 encoding, as OAuth 1.0a requires. */
 const enc = (s: string): string =>
