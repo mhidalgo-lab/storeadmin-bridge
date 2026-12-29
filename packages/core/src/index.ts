@@ -12,6 +12,7 @@ export * from './commerce/session.ts';
 export * from './commerce/stores.ts';
 export * from './context.ts';
 export * from './errors.ts';
+export * from './extensions/fixtures.ts';
 export * from './extensions/manifest.ts';
 export { extensionInfo, extensionPack, servedDescription } from './extensions/runtime.ts';
 export * from './extensions/text.ts';

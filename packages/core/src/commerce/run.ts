@@ -140,7 +140,8 @@ function restFailure(op: Operation, got: Received, inView: boolean): SabError {
       return new SabError(ErrorCode.NotSupported, 'This store does not have the endpoint this tool needs.', {
         hint: 'Its module is not installed or not enabled there, or the version of the store has no such endpoint.',
       });
-    if (isPaged(op))
+    // A path with a value in it names a record, and that one may not exist.
+    if (isPaged(op) && !('rest' in op && op.rest.includes('{')))
       return new SabError(
         ErrorCode.UpstreamRejected,
         'The store could not build this page: a record in it is broken. This does not mean that there are no results.',
@@ -241,7 +242,7 @@ function readAnswer(
     });
 
   const where = answer?.rows ?? ('rest' in op && op.search !== undefined ? 'items' : undefined);
-  if (where === undefined && !Array.isArray(body)) {
+  if (where === undefined && !Array.isArray(body) && answer?.keyed !== true) {
     if (body === null || body === undefined) throw unexpected();
     // Some endpoints answer with a bare number, text or true: that is the field `value`.
     return { kind: 'record', record: pickFields(typeof body === 'object' ? body : { value: body }, fields) };

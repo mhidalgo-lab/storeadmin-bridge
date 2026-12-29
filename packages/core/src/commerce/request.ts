@@ -163,7 +163,10 @@ function searchQuery(
 /** Whether the answer has the usual shape, so the store itself can cut it to the wanted fields. */
 const usual = (op: ManifestOperation): boolean =>
   op.answer === undefined ||
-  (op.answer.format === 'json' && op.answer.rows === undefined && op.answer.error === undefined);
+  (op.answer.format === 'json' &&
+    op.answer.rows === undefined &&
+    !op.answer.keyed &&
+    op.answer.error === undefined);
 
 export function restRequest(
   op: RestOperation & Operation,

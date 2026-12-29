@@ -65,7 +65,7 @@ export function readYaml(text: string): { readonly data: unknown } | { readonly 
       return problem === undefined ? undefined : visit.BREAK;
     });
     if (problem !== undefined) return { problem };
-    if (!isMap(doc.contents)) return { problem: 'is not a manifest: it has no keys' };
+    if (!isMap(doc.contents)) return { problem: 'is not a map: it has no keys' };
     return { data: doc.toJS({ maxAliasCount: 0 }) };
   } catch {
     // Such as nesting deeper than the stack.

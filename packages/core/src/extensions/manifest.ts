@@ -239,7 +239,8 @@ export const isPaged = (op: ManifestOperation): boolean =>
   Object.values(op.params ?? {}).some((p) => 'use' in p && p.use === 'page');
 
 /** Whether the answer is a list for certain. The server cuts one that the store does not page into pages itself. */
-export const isList = (op: ManifestOperation): boolean => isPaged(op) || op.answer?.rows !== undefined;
+export const isList = (op: ManifestOperation): boolean =>
+  isPaged(op) || op.answer?.rows !== undefined || op.answer?.keyed === true;
 
 /** Where the value of an argument goes. */
 export type ArgumentTarget =
@@ -379,7 +380,6 @@ export function operationProblems(op: ManifestOperation): string[] {
   const uses = params.flatMap(([, p]) => ('use' in p ? [p.use] : []));
   if (new Set(uses).size !== uses.length) fail('each use can appear once');
   if (uses.includes('page') !== uses.includes('limit')) fail('page and limit go together');
-  if (op.answer?.keyed && op.answer.rows === undefined) fail('keyed needs rows');
   try {
     for (const arg of toolArguments(op).keys())
       if (SECRET_FIELD_RE.test(arg)) fail(`argument "${arg}" looks like a secret`);
@@ -455,7 +455,7 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
         const conditions = 'rest' in op ? op.search?.[scope.filter] : undefined;
         if (!conditions?.includes('in')) fail(`storeScope.filter needs "${scope.filter}" searchable with in`);
       } else if ('check' in scope) {
-        if (op.answer?.rows !== undefined || isPaged(op)) fail('storeScope.check is for a single record');
+        if (isList(op)) fail('storeScope.check is for a single record');
         if (!t.fields.includes(scope.check)) fail('storeScope.check must be one of the fields');
       } else {
         const p = op.params?.[scope.param];
