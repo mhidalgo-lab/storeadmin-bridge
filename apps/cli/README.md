@@ -1,6 +1,21 @@
 # storeadmin-bridge
 
-Unofficial MCP server for Adobe Commerce and Magento Open Source stores. Not affiliated with Adobe.
+An MCP server that lets AI assistants read an Adobe Commerce or Magento Open Source store over its REST and GraphQL APIs:
+products, categories, attributes, orders and their documents, and stock. It also explains why a product cannot be bought or
+an order does not move. Read-only.
 
-In development: this version can be connected to a store, but has no tools that read it yet. See the
-[roadmap](https://github.com/mhidalgo-lab/storeadmin-bridge/blob/main/docs/ROADMAP.md).
+> **Unofficial.** Not affiliated with, endorsed by or supported by Adobe. Adobe, Adobe Commerce and Magento are trademarks
+> of Adobe Inc.
+
+```sh
+npx -y storeadmin-bridge config claude-code
+```
+
+prints what to add to your MCP client, with placeholders. Other clients: `claude-desktop`, `cursor`, `vscode`, `codex`,
+`gemini-cli`. Connect with an integration or an admin user; `npx -y storeadmin-bridge doctor` checks the connection and
+every permission and says what to fix.
+
+The server finds out which Magento version a store runs and which tools it can offer there, and looks again after an upgrade.
+
+Start here: [getting started](https://github.com/mhidalgo-lab/storeadmin-bridge/blob/main/docs/guide/getting-started.md).
+Tools, configuration and source: https://github.com/mhidalgo-lab/storeadmin-bridge
