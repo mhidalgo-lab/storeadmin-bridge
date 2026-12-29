@@ -22,7 +22,7 @@
 |---|---|---|
 | Integration, OAuth 1.0a | Shared team connections (recommended) | Does not expire; permissions chosen per integration |
 | Integration, bearer token | Stores that allow it | Off by default in the platform |
-| Admin user | Local and staging stores; a person's own access | Has that user's role; the token lasts 4 hours by default |
+| Admin user | Local and staging stores; a person's own access | Has that user's role; the token lasts 1 hour by default (measured; Adobe's documentation says 4) |
 
 Admin user logins:
 
@@ -32,7 +32,11 @@ Admin user logins:
   and types the one-time code. Google Authenticator first; other providers by demand. The server keeps the token, not
   the code. When it expires, tools answer "sign in again" with the command or link.
 - We do not store the two-factor secret to generate codes, because that would cancel the second factor.
-- One sign-in at a time per user, and a refused login is never retried, so the account is not locked.
+- One sign-in at a time per user, and a refused login is never retried, so the account is not locked. After a few wrong
+  passwords the store refuses the right one too, with the same message.
+- An expired token and a missing permission give the same 401. The server reads the expiry from the token itself and
+  asks for a new sign-in before using it late. For any other 401 it calls `GET /V1/modules`, which every admin
+  permission allows: refused there means the login is no longer valid, else a permission is missing.
 - On a team server, admin users belong in personal workspaces: each member uses their own. For a shared connection the
   panel recommends an integration.
 - User names, passwords and codes are never tool arguments.
