@@ -1,6 +1,6 @@
 name: Feature request
 description: Suggest a tool, support for a Magento module, or an improvement
-labels: [enhancement, triage]
+labels: [enhancement]
 body:
   - type: textarea
     id: problem
