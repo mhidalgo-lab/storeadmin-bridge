@@ -211,3 +211,15 @@ device tokens already had. Instead of a parallel set, every consent makes an ord
 points at it, so ending the device ends the whole family and every existing rule applies without new code. The row's own
 hash is the hash of random bytes nobody keeps, so the same row can never be presented as a bearer token even though it
 sits in the table the MCP endpoint reads.
+
+**L-230 A review command is part of the attack surface.** `extension check` was how a person decided whether to trust a
+manifest, and it printed the manifest's own text to a terminal and left out parts the model would read. A tool that people
+use to judge untrusted input must write out control characters and show everything that has an effect; test it with a hostile
+input, like the thing it reviews.
+
+**L-231 Every path that shows a value needs the same privacy rule.** Fields marked as customer data were hidden, but the same
+value could leave as a label, as a failure message or as a yes or no to a search. When a rule hides something, list every
+other way out of the answer, not only the main one.
+
+**L-232 A live check that passes when repeated is still a finding.** The Commerce check failed once in several runs. The cause
+was a missing notification when only the list of modules changed, not the test. Find why it failed before running it again.

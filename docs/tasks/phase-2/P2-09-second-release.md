@@ -9,7 +9,7 @@ adr: []
 
 ## Acceptance
 
-- [ ] Code review and security audit; findings fixed
-- [ ] Live check on both local stores, with three real modules
-- [ ] Status of Adobe's own MCP server checked again
+- [x] Code review and security audit; findings fixed
+- [x] Live check on both local stores, with three real modules
+- [x] Status of Adobe's own MCP server checked again
 - [ ] 0.2.0 released (the owner merges the version pull request)
