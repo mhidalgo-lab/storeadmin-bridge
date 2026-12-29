@@ -2,6 +2,7 @@
 // The extension manifest, version 1 (ADR-0003, ADR-0014). `parseManifest` takes the parsed YAML or JSON of a manifest
 // and refuses anything it does not fully understand. A manifest is data: nothing in it is ever executed.
 import { z } from 'zod';
+import { neutralise } from '../output/envelope.ts';
 import { markHidden } from '../output/hidden.ts';
 import { SECRET_FIELD_RE } from '../registry.ts';
 
@@ -259,6 +260,8 @@ export interface PlannedArgument extends ToolArgument {
 export function argumentPlan(op: ManifestOperation): Map<string, PlannedArgument> {
   const out = new Map<string, PlannedArgument>();
   const add = (name: string, arg: PlannedArgument) => {
+    // Every object already has these: the value of an argument left out would be found all the same.
+    if (name in Object.prototype) throw new Error(`an argument cannot be called "${name}"`);
     if (out.has(name)) throw new Error(`two arguments are called "${name}"`);
     out.set(name, arg);
   };
@@ -412,10 +415,11 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
     for (const problem of operationProblems(op)) errors.push(`operations.${name}: ${problem}`);
 
   for (const [field, l] of Object.entries(m.lookups ?? {})) {
-    const op = m.operations[l.operation];
+    const op = Object.hasOwn(m.operations, l.operation) ? m.operations[l.operation] : undefined;
     used.add(l.operation);
     if (op === undefined) errors.push(`lookups.${field}: there is no operation "${l.operation}"`);
-    else if ([...toolArguments(op).values()].some((a) => a.required))
+    // An operation that is wrong in itself is reported above, and its arguments cannot be derived.
+    else if (operationProblems(op).length === 0 && [...toolArguments(op).values()].some((a) => a.required))
       errors.push(`lookups.${field}: its operation may not need arguments`);
     if (!Object.values(m.tools).some((t) => t.fields.includes(field)))
       errors.push(`lookups.${field}: no tool shows this field`);
@@ -424,6 +428,15 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
       if (isIdentity(f))
         errors.push(`lookups.${field}: "${f}" looks like personal data, which cannot be a label`);
     }
+  }
+
+  // A label is shown whatever the connection allows, so it cannot be what a tool hides for the same rows.
+  for (const [field, l] of Object.entries(m.lookups ?? {})) {
+    const hidden = Object.values(m.tools).flatMap((t) =>
+      t.operation === l.operation ? (t.personalData ?? []) : [],
+    );
+    if (hidden.some((p) => l.label === p || l.label.startsWith(`${p}.`)))
+      errors.push(`lookups.${field}: "${l.label}" is personal data, which cannot be a label`);
   }
 
   for (const [name, t] of Object.entries(m.tools)) {
@@ -444,7 +457,8 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
     if (stray.length > 0) fail(`personalData lists ${stray.join(', ')}, which fields does not`);
     const unmarked = t.fields.filter((f) => PERSONAL_RE.test(f) && !t.personalData?.includes(f));
     if (unmarked.length > 0) warnings.push(`tools.${name}: ${unmarked.join(', ')} may be personal data`);
-    const op = m.operations[t.operation];
+    if (t.fields.some((f) => shownName(f) === '__proto__')) fail('a field would be shown as __proto__');
+    const op = Object.hasOwn(m.operations, t.operation) ? m.operations[t.operation] : undefined;
     if (op === undefined) {
       fail(`there is no operation "${t.operation}"`);
       continue;
@@ -455,7 +469,8 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
     if (scope === 'global') warnings.push(`tools.${name}: shown to people limited to some stores`);
     if (typeof scope === 'object') {
       if ('filter' in scope) {
-        const conditions = 'rest' in op ? op.search?.[scope.filter] : undefined;
+        const search = 'rest' in op ? (op.search ?? {}) : {};
+        const conditions = Object.hasOwn(search, scope.filter) ? search[scope.filter] : undefined;
         if (!conditions?.includes('in')) fail(`storeScope.filter needs "${scope.filter}" searchable with in`);
       } else if ('check' in scope) {
         if (isList(op)) fail('storeScope.check is for a single record');
@@ -482,7 +497,7 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
     if (markHidden(text) !== text || CONTROL_RE.test(text))
       errors.push(`${where}: contains characters a person cannot see`);
     if (text.includes('\n') && !where.endsWith('.description')) errors.push(`${where}: must be one line`);
-    if (/untrusted[\s_-]*data/i.test(text)) errors.push(`${where}: may not mention the data envelope`);
+    if (neutralise(text) !== text) errors.push(`${where}: may not mention the data envelope`);
   }
   if (!/unofficial/i.test(m.title)) warnings.push('title: say that the extension is unofficial (ADR-0002)');
   return { errors, warnings };
