@@ -40,6 +40,12 @@ const NO_ROUTE_RE = /^Request does not match any route/;
 /** Some stores put the failed database query in the message. */
 const DATABASE_RE = /SQLSTATE|\bquery was:|\bSELECT\b[\s\S]*\bFROM\b/i;
 
+/** `String` of an object of the store can throw: only text is read as text. */
+const textAt = (body: unknown, path: string): string => {
+  const v = at(body, path);
+  return typeof v === 'string' ? v : '';
+};
+
 /** A message of the store, made safe to show inside the envelope. */
 export function storeMessage(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.trim() === '') return undefined;
@@ -136,7 +142,7 @@ const noSuchView = () =>
 function restFailure(op: Operation, got: Received, inView: boolean): SabError {
   const { status, body } = got;
   if (status === 404 && got.json) {
-    if (NO_ROUTE_RE.test(String(at(body, 'message') ?? '')))
+    if (NO_ROUTE_RE.test(textAt(body, 'message')))
       return new SabError(ErrorCode.NotSupported, 'This store does not have the endpoint this tool needs.', {
         hint: 'Its module is not installed or not enabled there, or the version of the store has no such endpoint.',
       });
@@ -153,7 +159,7 @@ function restFailure(op: Operation, got: Received, inView: boolean): SabError {
       hint: 'Check the id or number, and the store view.',
     });
   }
-  const said = String(at(body, 'message') ?? '');
+  const said = textAt(body, 'message');
   if (status === 400 && inView && NO_VIEW_REST_RE.test(said)) return noSuchView();
   if (status === 400 && BAD_TOKEN_RE.test(said))
     return new SabError(ErrorCode.UpstreamAuth, 'The access token of this integration is not complete.', {
@@ -206,7 +212,7 @@ export async function runOperation(
     const got = await withRetries(ctx, session, op, () => session.graphql(request, ctx), options);
     const errors = at(got.body, 'errors');
     if (got.status !== 200) throw graphqlClosed(got);
-    if (NO_VIEW_GRAPHQL_RE.test(String(at(errors, '0.message') ?? ''))) throw noSuchView();
+    if (NO_VIEW_GRAPHQL_RE.test(textAt(errors, '0.message'))) throw noSuchView();
     if (Array.isArray(errors) && errors.length > 0)
       throw new SabError(ErrorCode.UpstreamRejected, 'The store refused the GraphQL query.', {
         hint: 'Check the values of the arguments. The module this needs may be missing or have another version.',
@@ -254,7 +260,12 @@ function readAnswer(
   const all = found.map((r) => pickFields(r, fields));
   const start = paged ? 0 : (paging.page - 1) * paging.limit;
   const rows = all.slice(start, start + paging.limit);
-  const reported = Number(at(body, answer?.total ?? 'total_count') ?? Number.NaN);
+  const counted = at(body, answer?.total ?? 'total_count');
+  // An empty text is not zero: the rows would be dropped.
+  const reported =
+    typeof counted === 'number' || (typeof counted === 'string' && counted !== '')
+      ? Number(counted)
+      : Number.NaN;
   const total = paged ? (Number.isSafeInteger(reported) && reported >= 0 ? reported : undefined) : all.length;
   return {
     kind: 'list',
