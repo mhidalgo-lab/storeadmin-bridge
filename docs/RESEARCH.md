@@ -215,3 +215,15 @@ Local Adobe Commerce 2.4.9 with B2B 1.5.3, `spikes/store-profile`, 2026-12-29.
 - Both have returns, with different paths and fields: `/V1/returns` on Commerce, `/V1/rma` from the Mage-OS module.
   Only the paths tell which one a store has.
 - The edition says `B2B` when that extension is installed.
+
+## Permissions and wrong settings (2026-12-29)
+
+- Twelve permissions are enough for every built-in tool, and `GET /V1/modules` works with any of them: checked with an
+  integration that had exactly those, and one that had two. The names in the admin come from the modules' `acl.xml`.
+- A list of modules answers for any permission, but the schema only lists what the credential may read: 94 endpoints with
+  the twelve, 43 with two, 216 with all.
+- An access token of the wrong length is a 400, not a 401: "The token length is invalid". A store view that does not
+  exist is a 400 "Specified request cannot be processed" over REST and "Requested store is not found" over GraphQL. Mage-OS
+  4.2 and Adobe Commerce 2.4.9 say the same.
+- A SKU with a slash works in the address when it is encoded, on both. The server searches for it instead, so that a value
+  can never change the path.

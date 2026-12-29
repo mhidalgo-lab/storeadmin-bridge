@@ -5,6 +5,7 @@ with Adobe.
 
 **Status: phase 1.** Nothing is released yet.
 
+- [Getting started](docs/guide/getting-started.md): the integration, its permissions, and your MCP client
 - [Roadmap](docs/ROADMAP.md): phases and tasks
 - [Research](docs/RESEARCH.md): similar projects and API facts
 - [ADR-0003](docs/adr/0003-extensions.md): extensions, and turning them on per project

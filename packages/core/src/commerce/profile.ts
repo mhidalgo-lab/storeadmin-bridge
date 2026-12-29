@@ -7,7 +7,9 @@ import { ErrorCode, isSabError, SabError } from '../errors.ts';
 import type { Operation } from '../extensions/manifest.ts';
 import { readCapped } from '../http/read.ts';
 import { statusError } from './admin-login.ts';
+import { at } from './answer.ts';
 import type { Connection } from './connection.ts';
+import { NO_VIEW_GRAPHQL_RE } from './run.ts';
 import type { StoreSession } from './session.ts';
 
 export const PRODUCTS = ['Adobe Commerce', 'Magento Open Source', 'Mage-OS'] as const;
@@ -148,6 +150,8 @@ async function readGraphql(session: StoreSession, ctx: CallContext): Promise<'op
     return 'closed';
   }
   const body = json(await textOf(res, ctx)) as { data?: unknown } | null;
+  // A wrong store view in the configuration says nothing about GraphQL.
+  if (NO_VIEW_GRAPHQL_RE.test(String(at(body, 'errors.0.message') ?? ''))) throw unreadable();
   if (body?.data === undefined || body.data === null) return 'closed';
   return 'open';
 }

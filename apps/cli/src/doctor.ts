@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: Apache-2.0
+// `storeadmin-bridge doctor [connection]`: tries each store the way the tools would and says what to fix. It only reads,
+// and shows no data of the store.
+import {
+  ACCESS,
+  type Access,
+  type Connection,
+  createLogger,
+  ErrorCode,
+  type FetchLike,
+  isSabError,
+  runOperation,
+  type StoreProfile,
+  signInOf,
+} from '@storeadmin-bridge/core';
+import { type Config, ConfigError, type Env, loadConfig } from './config.ts';
+import type { Io } from './main.ts';
+import { createHost, type Host } from './stdio.ts';
+
+type Mark = 'ok' | 'note' | 'problem';
+
+/** What `doctor` adds to the text of an error, where people usually get stuck. */
+const EXTRA: Partial<Record<string, string>> = {
+  [ErrorCode.UpstreamError]:
+    'Usually a web page came instead of an answer: a firewall or a maintenance page, or the address is not the storefront.',
+};
+
+/** Errors that would be the same for every other question. */
+const HOPELESS: ReadonlySet<string> = new Set([
+  ErrorCode.ConfigMissing,
+  ErrorCode.SignInRequired,
+  ErrorCode.UpstreamAuth,
+  // The store view of the configuration.
+  ErrorCode.InputInvalid,
+]);
+
+export interface DoctorDeps {
+  readonly env: Env;
+  readonly io: Io;
+  readonly fetch?: FetchLike;
+}
+
+export async function doctor(name: string | undefined, { env, io, fetch }: DoctorDeps): Promise<number> {
+  let config: Config;
+  try {
+    config = loadConfig(env);
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    io.err(error.message);
+    return 2;
+  }
+  const wanted = config.connections.filter((c) => name === undefined || c.name === name);
+  if (wanted.length === 0) {
+    const names = config.connections.map((c) => c.name).join(', ');
+    io.err(
+      names === ''
+        ? 'No store is configured: see docs/guide/getting-started.md.'
+        : `There is no such connection. Connections: ${names}.`,
+    );
+    return 2;
+  }
+  const host = createHost(config, env, createLogger({ level: 'error' }), { ...(fetch ? { fetch } : {}) });
+  let problems = 0;
+  for (const connection of wanted) {
+    io.out(`${connection.name}: ${connection.url}, ${signInOf(connection)}`);
+    await examine(host, connection, (mark, text) => {
+      if (mark === 'problem') problems++;
+      io.out(`  ${mark.padEnd(8)}${text}`);
+    });
+  }
+  io.out(problems === 0 ? 'Everything works.' : `${problems} problem(s) found.`);
+  return problems === 0 ? 0 : 1;
+}
+
+const explain = (error: unknown): string => {
+  if (!isSabError(error)) throw error;
+  return [`${error.message} (${error.code})`, error.hint, EXTRA[error.code]].filter(Boolean).join(' ');
+};
+
+async function examine(host: Host, connection: Connection, say: (mark: Mark, text: string) => void) {
+  const session = host.contextFor().stores.session(connection.name);
+  const run = (a: Access) => {
+    // A budget of its own for each question. In the store view of the connection, as the tools ask.
+    const view = connection.storeView === undefined ? {} : { storeView: connection.storeView };
+    return runOperation(host.contextFor(), session, a.op, { ...view, ...a.input });
+  };
+
+  const profile = await host.profiles.refresh(connection.name);
+  if (profile !== undefined) about(profile, say);
+
+  for (const access of ACCESS) {
+    if (access.pack !== 'core' && !host.toolset.packOn(access.pack, connection)) continue;
+    const without = `Affects ${access.tools.join(', ')}.`;
+    try {
+      await run(access);
+      say('ok', access.permission);
+    } catch (error) {
+      if (!isSabError(error)) throw error;
+      if (error.code === ErrorCode.NotFound) say('ok', access.permission);
+      else if (HOPELESS.has(error.code)) return say('problem', explain(error));
+      else if (error.code === ErrorCode.UpstreamForbidden && error.details?.['status'] === undefined)
+        say(access.optional ? 'note' : 'problem', `${access.permission}: no permission. ${without}`);
+      else if (access.optional && error.code === ErrorCode.NotSupported)
+        say('note', `${access.permission}: this store does not have it. ${without}`);
+      else say(access.optional ? 'note' : 'problem', `${access.permission}: ${explain(error)} ${without}`);
+    }
+  }
+  const off = host.toolset.unavailable(connection);
+  if (off.length > 0) say('note', `Tools not offered for this store: ${off.join(', ')}.`);
+}
+
+function about(p: StoreProfile, say: (mark: Mark, text: string) => void): void {
+  if (p.modules !== undefined)
+    say(
+      'ok',
+      `${p.product ?? 'Store'}${p.version === undefined ? '' : ` ${p.version}`}, ${p.modules.length} modules`,
+    );
+  if (p.problems.version !== undefined)
+    say('note', 'The page with the version does not answer. Nothing needs it: the version is only shown.');
+  if (p.reads !== undefined) say('ok', `${p.reads.length} endpoints this credential may read`);
+  else if (p.modules !== undefined)
+    say(
+      'note',
+      'The store does not list its endpoints, often because of one module that describes them wrongly. Tools still work, but one that the store cannot run is only noticed when it is used.',
+    );
+  if (p.graphql === 'open') say('ok', 'GraphQL answers');
+  else
+    say(
+      'note',
+      `GraphQL ${p.graphql === 'closed' ? 'is not open to this server' : 'does not answer'}: diagnose_product cannot say what a shopper sees.`,
+    );
+}

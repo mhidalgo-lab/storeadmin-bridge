@@ -31,6 +31,10 @@ export class Toolset {
     return this.#o.profiles;
   }
 
+  packOn(pack: string, connection: Connection): boolean {
+    return this.#o.registry.packOn(pack, connection.packs);
+  }
+
   /** Every tool that could be offered while this host runs: those of packs that are on somewhere. */
   possible(): ToolDefinition[] {
     const { connections } = this.#o.stores;

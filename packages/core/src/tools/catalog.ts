@@ -51,12 +51,12 @@ export async function readProduct(call: StoreCall, sku: string, fields: readonly
   return found;
 }
 
-const categories = defineOperation('catalog.categories', {
+export const categories: Operation = defineOperation('catalog.categories', {
   rest: 'GET /V1/categories/list',
   search: { name: ['like'], parent_id: ['eq'], is_active: ['eq'], level: ['eq'] },
   sort: ['position'],
 });
-const attribute = defineOperation('catalog.attribute', {
+export const attribute: Operation = defineOperation('catalog.attribute', {
   rest: 'GET /V1/products/attributes/{code}',
   params: { code: { type: 'string' } },
 });

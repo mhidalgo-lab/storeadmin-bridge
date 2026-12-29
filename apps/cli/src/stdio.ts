@@ -10,6 +10,7 @@ import {
   createBudget,
   createLogger,
   createStores,
+  type FetchLike,
   LimiterPool,
   type Logger,
   newRequestId,
@@ -33,17 +34,18 @@ export interface Host {
   readonly contextFor: () => ToolContext;
 }
 
+export interface HostOptions {
+  /** The tools that are offered may have changed. */
+  readonly onChange?: () => void;
+  readonly fetch?: FetchLike;
+}
+
 /** Everything that lives as long as the process. */
-export function createHost(
-  config: Config,
-  env: Env,
-  logger: Logger,
-  onChange: () => void = () => undefined,
-): Host {
+export function createHost(config: Config, env: Env, logger: Logger, options: HostOptions = {}): Host {
   const { limits } = config;
   const dir = stateDir(env);
   const stores = createStores(config.connections, config.defaultConnection, {
-    fetch: outboundFetch,
+    fetch: options.fetch ?? outboundFetch,
     limiters: new LimiterPool(config.concurrency),
     savedLogins: new LoginFile(dir),
     loginHint: (c) =>
@@ -60,7 +62,7 @@ export function createHost(
     cache: new ProfileFile(dir),
     onChange: (name) => {
       logger.info('store profile changed', { connection: name });
-      onChange();
+      options.onChange?.();
     },
   });
   const toolset = new Toolset({ registry: builtInRegistry(), stores, profiles, maxCost: limits.callBudget });
@@ -85,9 +87,11 @@ export async function startStdio(config: Config, env: Env): Promise<void> {
   const logger = createLogger({ level: config.logLevel });
   const servers = new Set<ChangingServer>();
   const offered = () => host.toolset.offered().map((t) => t.name);
-  const host = createHost(config, env, logger, () => {
-    const names = offered();
-    for (const s of servers) s.offer(names);
+  const host = createHost(config, env, logger, {
+    onChange: () => {
+      const names = offered();
+      for (const s of servers) s.offer(names);
+    },
   });
   await host.profiles.load();
   logger.info('serving', { tools: offered().length, stores: config.connections.length });

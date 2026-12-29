@@ -8,6 +8,7 @@ Rules for anyone changing this repository, human or coding agent. They hold unle
 |---|---|
 | `packages/core` | Everything domain and MCP: tools, registry, output contract, errors, limits. **Web runtime only.** |
 | `apps/cli` | `storeadmin-bridge`, the published npm package. Bundles core. Node only code goes here. |
+| `plugins/storeadmin-bridge` | The Claude Code plugin: server entry, commands and skills. |
 | `docker/` | The container image (distroless, non-root). |
 | `scripts/` | Repository checks, version sync, smoke tests, routing questions (`evals/`). |
 | `dev/local-store` | A throwaway local store in Docker, for spikes and manual checks. |

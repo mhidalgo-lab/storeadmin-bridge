@@ -28,9 +28,9 @@ export const orders: Operation = defineOperation('sales.orders', {
 });
 const ofOrder = (id: string, path: string): Operation =>
   defineOperation(id, { rest: `GET ${path}`, search: { order_id: ['eq'] }, sort: ['created_at'] });
-const invoices = ofOrder('sales.invoices', '/V1/invoices');
-const shipments = ofOrder('sales.shipments', '/V1/shipments');
-const creditMemos = ofOrder('sales.creditmemos', '/V1/creditmemos');
+export const invoices: Operation = ofOrder('sales.invoices', '/V1/invoices');
+export const shipments: Operation = ofOrder('sales.shipments', '/V1/shipments');
+export const creditMemos: Operation = ofOrder('sales.creditmemos', '/V1/creditmemos');
 
 export const HIDDEN_NOTE =
   'Customer data is hidden on this connection. Its owner can allow it: see docs/reference/configuration.md.';

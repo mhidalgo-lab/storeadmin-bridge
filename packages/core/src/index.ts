@@ -35,6 +35,7 @@ export {
 } from './server.ts';
 export { defineStoreTool, type StoreCall, type StoreToolSpec } from './store-tool.ts';
 export * from './tool.ts';
+export { ACCESS, type Access } from './tools/access.ts';
 export { BUILT_IN_PACKS, builtInRegistry } from './tools/index.ts';
 export * from './toolset.ts';
 export { USER_AGENT, VERSION } from './version.ts';

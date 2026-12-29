@@ -11,12 +11,15 @@ export const stockItem: Operation = defineOperation('stock.item', {
   rest: 'GET /V1/stockItems/{sku}',
   params: { sku: { type: 'string' } },
 });
-const sourceItems = defineOperation('inventory.source_items', {
+export const sourceItems: Operation = defineOperation('inventory.source_items', {
   rest: 'GET /V1/inventory/source-items',
   search: { sku: ['eq'] },
 });
-const stocks = defineOperation('inventory.stocks', { rest: 'GET /V1/inventory/stocks', search: {} });
-const salable = defineOperation('inventory.salable', {
+export const stocks: Operation = defineOperation('inventory.stocks', {
+  rest: 'GET /V1/inventory/stocks',
+  search: {},
+});
+export const salable: Operation = defineOperation('inventory.salable', {
   rest: 'GET /V1/inventory/get-product-salable-quantity/{sku}/{stock_id}',
   params: { sku: { type: 'string' }, stock_id: { type: 'integer' } },
 });

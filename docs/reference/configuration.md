@@ -16,7 +16,8 @@ start, so a typing mistake is never ignored.
 | `SAB_CUSTOMER_DATA` | `true` shows personal data of customers. Default `false` |
 | `SAB_PLATFORM` | `self-managed` (default) or `saas`, which is not supported yet |
 
-Use one kind of credential.
+Use one kind of credential. `storeadmin-bridge doctor` checks it, and the [guide](../guide/getting-started.md) lists the
+permissions to give.
 
 ## Packs
 
