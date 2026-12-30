@@ -1,21 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 import { VERSION } from '@storeadmin-bridge/core';
+import { admin } from './admin/index.ts';
+import type { TtyLike } from './admin/secret.ts';
 import { ConfigError, type Env, loadConfig } from './config.ts';
 import { doctor } from './doctor.ts';
 import { extension } from './extension/index.ts';
 import { login } from './login.ts';
+import { serveCommand } from './serve/index.ts';
 import { CLIENTS, type Client, snippet } from './snippets.ts';
 import { startStdio } from './stdio.ts';
 
 export interface Io {
   readonly out: (text: string) => void;
   readonly err: (text: string) => void;
+  /** Where `admin` reads secrets and answers from. */
+  readonly stdin?: TtyLike;
 }
 
 const USAGE = `storeadmin-bridge ${VERSION}: unofficial MCP server for Adobe Commerce and Magento Open Source (not affiliated with Adobe)
 
 Usage:
   storeadmin-bridge [stdio]   Serve MCP over stdio (default)
+  storeadmin-bridge serve     Serve a team over HTTP, with the credentials in one place
+  storeadmin-bridge admin <command>
+                              Manage the users, stores and tokens of a team server ("admin help")
   storeadmin-bridge login [connection]
                               Sign in as an admin user whose store asks for a two-factor code
   storeadmin-bridge doctor [connection]
@@ -46,6 +54,11 @@ export async function main(
         io.err(`storeadmin-bridge: ${error.message}`);
         return 2;
       }
+    case 'serve':
+      if (argv.length > 1) break;
+      return serveCommand(env, io);
+    case 'admin':
+      return admin(argv.slice(1), { env, io });
     case 'login':
       if (argv.length > 2) break;
       return login(argv[1], { env, io });

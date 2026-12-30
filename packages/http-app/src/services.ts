@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0
+// What one app keeps for the life of the process, shared by its routes: caches of definitions and completed values,
+// and the helpers of the limits. No request data.
+import type { AppDeps } from './deps.ts';
+import { rateLimited, retryAfterSeconds } from './http.ts';
+import { createRegistries, type Registries } from './registries.ts';
+import { failureBucket } from './security.ts';
+import { createSecurityLog, type SecurityLog } from './security-log.ts';
+import { createStoreAccess, type StoreAccess } from './stores.ts';
+import { createWorkspaces, type Workspaces } from './workspaces.ts';
+
+export const WINDOW_MS = 60_000;
+
+/** The failed sign-ins of client addresses, counted the same way on every route. */
+export interface FailedSignIns {
+  /** The 429 for an address that failed too often: asked before any token lookup, so guessing gets nothing. */
+  blocked(address: string | undefined): Promise<Response | undefined>;
+  /** Counts a failure. True when the caller should write its audit row: at most one per address and minute. */
+  failed(address: string | undefined): Promise<boolean>;
+}
+
+export interface AppServices {
+  readonly failures: FailedSignIns;
+  readonly security: SecurityLog;
+  readonly registries: Registries;
+  readonly access: StoreAccess;
+  readonly workspaces: Workspaces;
+}
+
+function failedSignIns(deps: AppDeps): FailedSignIns {
+  const { storage, clock, config } = deps;
+  return {
+    async blocked(address) {
+      const bucket = failureBucket(address);
+      if (bucket === undefined) return undefined;
+      const now = clock.now();
+      const until = await storage.limits.backoffUntil(`af:${bucket}`, now);
+      if (until === undefined || until <= now) return undefined;
+      return rateLimited(
+        'Too many failed attempts from this address.',
+        'authentication',
+        retryAfterSeconds(until, now),
+      );
+    },
+    async failed(address) {
+      const bucket = failureBucket(address);
+      const now = clock.now();
+      if (bucket !== undefined) {
+        const key = `af:${bucket}`;
+        const hit = await storage.limits.hit(key, config.rateLimits.authFailuresPerMinute, WINDOW_MS, now);
+        if (!hit.allowed) await storage.limits.setBackoff(key, hit.resetAt);
+      }
+      // One shared key when there is no address; never a value of the request.
+      return (await storage.limits.hit(`ar:${bucket ?? 'route'}`, 1, WINDOW_MS, now)).allowed;
+    },
+  };
+}
+
+export function createAppServices(deps: AppDeps): AppServices {
+  const access = createStoreAccess(deps);
+  return {
+    failures: failedSignIns(deps),
+    security: createSecurityLog(deps),
+    registries: createRegistries(deps),
+    access,
+    workspaces: createWorkspaces(deps, access),
+  };
+}

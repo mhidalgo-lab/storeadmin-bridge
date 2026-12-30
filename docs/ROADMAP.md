@@ -52,7 +52,7 @@ Phase 8 blocks nothing: without a SaaS tenant it ships as experimental, or waits
 
 ## Task index
 
-Phases 0 to 2 have task files. Later phases get theirs when they start, so they can use what was learned.
+Phases 0 to 3 have task files. Later phases get theirs when they start, so they can use what was learned.
 
 ### Phase 0: Foundations and spikes
 
@@ -95,16 +95,16 @@ Phases 0 to 2 have task files. Later phases get theirs when they start, so they 
 
 | ID | Task | Priority | Depends on |
 |---|---|---|---|
-| P3-01 | Port storage, secret sealing, device tokens and the HTTP app | high | P2-09 |
-| P3-02 | Schema: installed extension versions, workspace extensions (pinned version, settings), grant extensions | high | P3-01 |
-| P3-03 | Resolver: installed, then workspace, then grant | high | P3-02 |
-| P3-04 | Store scope: limit a grant to websites or store views | high | P3-03 |
-| P3-05 | Admin API and CLI: install, inspect, enable, disable, update, roll back | high | P3-03 |
-| P3-06 | Audit every extension change and tag each tool call with extension and version | high | P3-05 |
-| P3-07 | Shared upstream limits per credential | high | P3-01 |
-| P3-08 | Isolation tests: one project never sees another's extensions, settings or data | high | P3-04, P3-05 |
-| P3-09 | Docker image and self-hosting guide | medium | P3-05 |
-| P3-10 | Review, live check, release | high | all of the phase |
+| P3-01 | [Port storage, secret sealing, device tokens and the HTTP app](tasks/phase-3/P3-01-port-the-team-server.md) | high | P2-09 |
+| P3-02 | [Schema: installed extension versions, workspace extensions (pinned version, settings), grant extensions](tasks/phase-3/P3-02-extension-schema.md) | high | P3-01 |
+| P3-03 | [Resolver: installed, then workspace, then grant](tasks/phase-3/P3-03-resolver.md) | high | P3-02 |
+| P3-04 | [Store scope: limit a grant to websites or store views](tasks/phase-3/P3-04-store-limit.md) | high | P3-03 |
+| P3-05 | [Admin API and CLI: install, inspect, enable, disable, update, roll back](tasks/phase-3/P3-05-admin-api-and-cli.md) | high | P3-03 |
+| P3-06 | [Audit every extension change and tag each tool call with extension and version](tasks/phase-3/P3-06-audit.md) | high | P3-05 |
+| P3-07 | [Shared upstream limits per credential](tasks/phase-3/P3-07-shared-limits.md) | high | P3-01 |
+| P3-08 | [Isolation tests: one project never sees another's extensions, settings or data](tasks/phase-3/P3-08-isolation-tests.md) | high | P3-04, P3-05 |
+| P3-09 | [Docker image and self-hosting guide](tasks/phase-3/P3-09-docker-and-guide.md) | medium | P3-05 |
+| P3-10 | [Review, live check, release](tasks/phase-3/P3-10-third-release.md) | high | all of the phase |
 
 ### Phase 4: Cloudflare Worker
 

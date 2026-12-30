@@ -223,3 +223,17 @@ other way out of the answer, not only the main one.
 
 **L-232 A live check that passes when repeated is still a finding.** The Commerce check failed once in several runs. The cause
 was a missing notification when only the list of modules changed, not the test. Find why it failed before running it again.
+
+**L-233 A permission must be checked after the last thing the caller controls.** The role was read when the headers of a
+request arrived, and the change was made when its body did. Whoever held the body back kept a role they had lost. Read all of
+the input first, then check, and check again after a long wait for somebody else.
+
+**L-234 A key that a second person has seen is worth what it can do later.** Admins could not give out customer data, but
+could make a token for somebody and wait until an owner did. Ask of every credential not only what it opens now, but who may
+have a copy when that changes.
+
+**L-235 Keeping one slot free stops one busy person, not two.** Fairness needs those who wait to go first. A limit per person
+only bounds each of them.
+
+**L-236 Test the end of the process as a feature.** What runs when the server stops lost its audit row and kept its slots, and
+only a test with a store that never answers showed it. The library in between had stopped waiting at the abort.

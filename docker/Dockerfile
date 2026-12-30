@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# The server as a container image. It speaks MCP over stdio (docker run -i) until the team server exists (phase 3).
+# The server as a container image: MCP over stdio (docker run -i), or with `serve` the team server.
 #   docker build -f docker/Dockerfile -t storeadmin-bridge .
+# How to run the team server: docs/guide/self-hosting.md.
 #
 # Stage 1 builds the CLI and keeps only what runs. It uses the builder's own platform for every target: what it hands
 # over is JavaScript only.
@@ -13,7 +14,8 @@ WORKDIR /src
 COPY . .
 RUN pnpm install --frozen-lockfile \
  && pnpm build \
- && pnpm --filter storeadmin-bridge deploy --prod /out
+ && pnpm --filter storeadmin-bridge deploy --prod /out \
+ && mkdir /data
 
 # Stage 2: distroless, non-root (uid/gid 65532).
 FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:5fdb66b60fd1637afb585b529db7d4a3c58df77d6deecae93e6fb918844497fe
@@ -28,6 +30,8 @@ WORKDIR /app
 COPY --from=build /out/package.json /out/LICENSE /out/NOTICE /app/
 COPY --from=build /out/dist /app/dist
 COPY --from=build /out/node_modules /app/node_modules
+# For the database of the team server. A new volume takes this owner.
+COPY --from=build --chown=65532:65532 --chmod=700 /data /data
 ENV NODE_ENV=production
 USER 65532:65532
 ENTRYPOINT ["/nodejs/bin/node", "/app/dist/index.mjs"]

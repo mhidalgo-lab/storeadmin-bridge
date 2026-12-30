@@ -96,6 +96,27 @@ name one.
 | `SAB_LOG_LEVEL` | `debug`, `info`, `warn` or `error` | `info` |
 | `SAB_STATE_DIR` | Folder for logins made by hand, and for what is known about each store | `~/.local/state/storeadmin-bridge`, or `%LOCALAPPDATA%` on Windows |
 
+## The team server
+
+`storeadmin-bridge serve` takes other settings: stores and credentials are added with its admin commands, never here. A
+setting of the lists above stops its start, except the first three for the whole server. How to run it:
+[self-hosting](../guide/self-hosting.md).
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `SAB_DATABASE` | Path of the database file. Required | |
+| `SAB_MASTER_KEY` | Key that seals the credentials: `v1:` and 32 random bytes. Required | |
+| `SAB_MASTER_KEY_PREVIOUS` | The old key while you change it | |
+| `SAB_PUBLIC_URL` | Address people use, without a path. Requests for any other name are refused. Required | |
+| `SAB_LISTEN` | Address and port to listen on | `127.0.0.1:8787` |
+| `SAB_TRUSTED_PROXIES` | Addresses or ranges of your reverse proxies, separated by commas. Only these may say who the client is | none |
+| `SAB_ALLOWED_STORE_DOMAINS` | Stores may only be under these domains, separated by commas | any |
+| `SAB_ALLOW_PRIVATE_ADDRESSES` | `true` allows stores with a private address, such as staging in your network | `false` |
+| `SAB_AUDIT_RETENTION_DAYS` | Days the audit log is kept | 90 |
+| `SAB_TEST_MODE` | `true` allows stores on this computer, with `http`. Only for trying it out | `false` |
+
+`SAB_CONCURRENCY` then counts for each credential, for everybody together; one person can hold all but one of them.
+
 ## Admin users and two-factor sign-in
 
 When the store asks for no code, the server signs in by itself and renews the login.

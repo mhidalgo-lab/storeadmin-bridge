@@ -19,9 +19,12 @@ export default defineConfig({
     rename: `${id}.yaml`,
   })),
   // The workspace packages are private: bundle them from their sources. Third-party packages stay dependencies.
-  alias: {
-    '@storeadmin-bridge/core': fileURLToPath(new URL('../../packages/core/src/index.ts', import.meta.url)),
-  },
+  alias: Object.fromEntries(
+    ['core', 'storage', 'storage-sqlite', 'auth', 'http-app'].map((name) => [
+      `@storeadmin-bridge/${name}`,
+      fileURLToPath(new URL(`../../packages/${name}/src/index.ts`, import.meta.url)),
+    ]),
+  ),
   deps: { alwaysBundle: [/^@storeadmin-bridge\//] },
   outputOptions: { inlineDynamicImports: true },
 });

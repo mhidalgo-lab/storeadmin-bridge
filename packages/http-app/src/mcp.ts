@@ -1,0 +1,351 @@
+// SPDX-License-Identifier: Apache-2.0
+// `/w/<slug>/mcp`: sign-in, limits, the MCP server of this one request and its audit rows. Every request builds its
+// own from its own access: nothing is shared between requests except `services`.
+
+import { createMcpHandler } from '@modelcontextprotocol/server';
+import {
+  bearerToken,
+  hashToken,
+  isLive,
+  type ResolvedAccess,
+  ResolveError,
+  resolveAccess,
+  timingSafeEqualHex,
+  tokenKind,
+} from '@storeadmin-bridge/auth';
+import {
+  buildMcpServer,
+  createBudget,
+  ErrorCode,
+  newRequestId,
+  redact,
+  type ToolDefinition,
+  type ToolRegistry,
+  Toolset,
+  TtlCache,
+} from '@storeadmin-bridge/core';
+import type { AccessRow } from '@storeadmin-bridge/storage';
+import type { Context } from 'hono';
+import { storeUrlProblems } from './addresses.ts';
+import { appendAudit, toolAuditRow, unofferedToolCall, unofferedToolRow } from './audit.ts';
+import { HttpCode } from './codes.ts';
+import type { AppDeps } from './deps.ts';
+import {
+  busy,
+  errorResponse,
+  payloadTooLarge,
+  rateLimited,
+  readBody,
+  retryAfterSeconds,
+  tookTooLong,
+  unauthorized,
+} from './http.ts';
+import { createLineThrottle, suppressedField } from './line-throttle.ts';
+import { capResponse, failureBucket } from './security.ts';
+import { type AppServices, WINDOW_MS } from './services.ts';
+
+const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+
+export type AppVariables = { signal: AbortSignal };
+
+/** An SDK error can quote a header or the body of the request: printable ASCII only, and short. */
+function sdkError(error: Error): { name: string; message: string } {
+  return {
+    name: error.name,
+    message: redact(error.message)
+      .replace(/[^\x20-\x7e]/g, '?')
+      .slice(0, 300),
+  };
+}
+
+/** The JSON-RPC answer to a body that is not JSON, as the SDK words it. */
+function parseError(): Response {
+  return new Response(
+    JSON.stringify({
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32700, message: 'Parse error: the request body is not valid JSON' },
+    }),
+    { status: 400, headers: { 'content-type': 'application/json; charset=utf-8' } },
+  );
+}
+
+const unavailable = (): Response =>
+  errorResponse(503, HttpCode.WorkspaceUnavailable, 'This workspace is not available right now.', {
+    hint: 'Tell the administrator of this server.',
+  });
+
+/**
+ * The tools that the server of this message needs. One message is one request, so a call builds one tool and not the
+ * whole list. `whoami` names every tool the person holds, and the list is the list.
+ */
+function needed(body: unknown, offered: readonly ToolDefinition[]): readonly ToolDefinition[] {
+  const msg = body as { method?: unknown; params?: { name?: unknown } | null } | null | undefined;
+  if (msg?.method === 'tools/list') return offered;
+  if (msg?.method !== 'tools/call') return offered.slice(0, 1);
+  const called = offered.find((t) => t.name === msg.params?.name);
+  if (called === undefined) return offered.slice(0, 1);
+  return called.name === 'whoami' ? offered : [called];
+}
+
+export function mcpRoute(deps: AppDeps, services: AppServices) {
+  const { storage, config, clock, logger } = deps;
+  const touched = new TtlCache<true>({ max: 5_000, ttlMs: WINDOW_MS, clock });
+  const sayRefused = createLineThrottle(clock);
+
+  const refuse = async (
+    reason: string,
+    address: string | undefined,
+    slug: string,
+    row?: AccessRow,
+  ): Promise<Response> => {
+    // The reason is for the log, never for the client. The slug is the caller's text and may be anything, a token
+    // pasted into the address included: only a well-formed workspace name is written.
+    const held = sayRefused(`${reason}|${failureBucket(address) ?? 'route'}`);
+    if (held !== undefined)
+      logger.info('request refused', {
+        reason,
+        workspace: SLUG_RE.test(slug) ? slug : '(invalid)',
+        ...(address === undefined ? {} : { address }),
+        ...suppressedField(held),
+      });
+    try {
+      if (await services.failures.failed(address))
+        await appendAudit(storage, logger, {
+          at: clock.now(),
+          kind: 'auth',
+          action: 'token.refused',
+          outcome: 'refused',
+          errorCode: HttpCode.Unauthenticated,
+          ...(row === undefined
+            ? {}
+            : { userId: row.user.id, tokenId: row.token.id, workspaceId: row.workspace.id }),
+        });
+    } catch (error) {
+      logger.error('could not record a refusal', { error });
+    }
+    return unauthorized();
+  };
+
+  /** Per device, then per person, before anything is built. Undefined: within both. */
+  const overLimit = async (row: AccessRow, now: number): Promise<Response | undefined> => {
+    for (const [limit, key, max, message] of [
+      [
+        'device',
+        `d:${row.token.id}`,
+        config.rateLimits.perDevicePerMinute,
+        'This device made too many requests this minute.',
+      ],
+      [
+        'person',
+        `u:${row.user.id}`,
+        config.rateLimits.perUserPerMinute,
+        'You made too many requests this minute, across all your devices.',
+      ],
+    ] as const) {
+      const hit = await storage.limits.hit(key, max, WINDOW_MS, now);
+      if (hit.allowed) continue;
+      // One row per token and minute, so a client that keeps hammering cannot flood the log.
+      if ((await storage.limits.hit(`ra:${row.token.id}`, 1, WINDOW_MS, now)).allowed)
+        await appendAudit(storage, logger, {
+          at: now,
+          kind: 'auth',
+          action: 'rate.refused',
+          outcome: 'refused',
+          userId: row.user.id,
+          tokenId: row.token.id,
+          workspaceId: row.workspace.id,
+          errorCode: ErrorCode.RateLimited,
+        });
+      return rateLimited(message, limit, retryAfterSeconds(hit.resetAt, now));
+    }
+    return undefined;
+  };
+
+  return async (c: Context<{ Variables: AppVariables }>): Promise<Response> => {
+    const req = c.req.raw;
+    const slug = c.req.param('slug') ?? '';
+    const address = deps.clientAddress?.(req, c.env);
+    const signal = c.get('signal');
+
+    try {
+      const blocked = await services.failures.blocked(address);
+      if (blocked !== undefined) return blocked;
+    } catch (error) {
+      logger.error('limit store unavailable', { error });
+      return busy();
+    }
+
+    const token = bearerToken(req.headers.get('authorization'));
+    if (token === undefined || tokenKind(token) !== 'device' || !SLUG_RE.test(slug))
+      return refuse('malformed credentials or workspace name', address, slug);
+    const hash = await hashToken(token);
+    const signIn = async (): Promise<AccessRow | Response> => {
+      const at = clock.now();
+      let found: AccessRow | undefined;
+      try {
+        found = await storage.access(hash, slug, at);
+      } catch (error) {
+        logger.error('access lookup failed', { error });
+        return busy();
+      }
+      if (found === undefined)
+        return refuse('no live token, enabled user and grant for this workspace', address, slug);
+      if (
+        found.token.kind !== 'device' ||
+        !isLive(found.token, at) ||
+        !timingSafeEqualHex(found.token.hash, hash) ||
+        found.workspace.slug !== slug ||
+        found.user.disabledAt !== undefined
+      )
+        return refuse('inconsistent access row', address, slug, found);
+      return found;
+    };
+    let row = await signIn();
+    if (row instanceof Response) return row;
+    let rawBody: string | undefined;
+    if (req.method === 'POST') {
+      const body = await readBody(req, config.maxRequestBytes);
+      // The client has its answer already: nothing may happen after it.
+      if (signal.aborted) return tookTooLong();
+      if ('problem' in body) return body.problem === 'size' ? payloadTooLarge() : parseError();
+      rawBody = body.text;
+      // Again: a client that held the body back would keep access it has lost by now.
+      row = await signIn();
+      if (row instanceof Response) return row;
+    }
+    const now = clock.now();
+
+    try {
+      const over = await overLimit(row, now);
+      if (over !== undefined) return over;
+    } catch (error) {
+      // Fail closed: a request whose limits cannot be checked is not served.
+      logger.error('limit store unavailable', { error });
+      return busy();
+    }
+
+    // One JSON-RPC message per request: a batch would make one request worth many calls and walk around the limits.
+    // The body is read and parsed here, once; the SDK gets the value.
+    let parsedBody: unknown;
+    if (rawBody !== undefined) {
+      try {
+        parsedBody = JSON.parse(rawBody);
+      } catch {
+        // Never handed on: the SDK would read it again, more leniently, and past the checks here.
+        return parseError();
+      }
+      if (Array.isArray(parsedBody))
+        return errorResponse(
+          400,
+          ErrorCode.InputInvalid,
+          'Send one JSON-RPC message per request: batches are not accepted.',
+          { hint: 'Send each message in its own POST.' },
+        );
+    }
+
+    if (touched.get(row.token.id) === undefined) {
+      touched.set(row.token.id, true);
+      try {
+        await storage.tokens.touch(row.token.id, now);
+      } catch (error) {
+        logger.warn('could not record token use', { error });
+      }
+    }
+
+    let access: ResolvedAccess;
+    let registry: ToolRegistry;
+    try {
+      access = await resolveAccess(row, deps.keyring, now);
+      if (storeUrlProblems(access.connection.url, config).length > 0)
+        throw new ResolveError('invalid-connection', 'The store is outside this server’s policy.');
+      registry = await services.registries.for(
+        row.extensions.filter((e) => access.connection.extensions?.includes(e.extensionId)),
+      );
+    } catch (error) {
+      logger.error('workspace cannot be served', {
+        workspace: slug,
+        code: error instanceof ResolveError ? error.code : 'unreadable',
+        ...(error instanceof ResolveError ? { problem: error.message } : { error }),
+      });
+      return unavailable();
+    }
+
+    const { connection } = access;
+    const { profiles, labels } = await services.workspaces.for(row, connection);
+    const callerKey = `u:${access.userId}`;
+    const stores = services.access.storesFor(connection, callerKey);
+    const toolset = new Toolset({
+      registry,
+      stores,
+      profiles,
+      // Never the other installed ones: one project must not learn what another has.
+      available: deps.bundledExtensions,
+      maxCost: config.limits.callBudget,
+    });
+    // Without the tools that cannot keep to a store limit, for a person who has one.
+    const offered = toolset.offered();
+    const names = new Set(offered.map((t) => t.name));
+    const requestId = newRequestId(deps.random);
+    const pending: Promise<void>[] = [];
+    const handler = createMcpHandler(
+      () =>
+        buildMcpServer({
+          tools: needed(parsedBody, offered),
+          contextFor: () => ({
+            requestId: newRequestId(deps.random),
+            clock,
+            random: deps.random,
+            logger,
+            budget: createBudget(config.limits.callBudget),
+            limits: config.limits,
+            stores,
+            toolset,
+            labels,
+            callerKey,
+            grantedTools: [],
+            signal,
+            ...services.access.callExtras,
+          }),
+          onToolCall: (event) => {
+            const tool = offered.find((t) => t.name === event.tool);
+            const extension = tool === undefined ? undefined : registry.pack(tool.pack)?.extension;
+            pending.push(appendAudit(storage, logger, toolAuditRow(event, access, clock.now(), extension)));
+          },
+        }),
+      {
+        onerror: (error) => logger.warn('mcp handler error', { requestId, error: sdkError(error) }),
+        maxRequestBodySize: config.maxRequestBytes,
+      },
+    );
+
+    const unoffered = unofferedToolCall(parsedBody, names);
+    if (unoffered !== undefined)
+      pending.push(appendAudit(storage, logger, unofferedToolRow(unoffered, access, clock.now(), requestId)));
+
+    // The SDK needs no token: it never sees it.
+    const headers = new Headers(req.headers);
+    headers.delete('authorization');
+    headers.delete('content-length'); // the body below is the text read above, which may re-encode differently
+    const forwarded = new Request(req.url, {
+      method: req.method,
+      headers,
+      // Without the signal: the SDK would stop waiting at once and the audit row of the call would come too late. The call
+      // has the signal in its context and ends by itself.
+      ...(rawBody === undefined ? {} : { body: rawBody }),
+    });
+    const res = await capResponse(
+      await handler.fetch(forwarded, parsedBody === undefined ? undefined : { parsedBody }),
+      config.limits.maxResponseBytes,
+    );
+    // Every call has finished by now (its answer is read to the end): wait for its audit rows.
+    await Promise.allSettled(pending);
+    // A look at the store may go on after the answer.
+    try {
+      c.executionCtx.waitUntil(profiles.settled());
+    } catch {
+      // no execution context
+    }
+    return res;
+  };
+}

@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0
+// What the host hands the app. The app keeps no module state: everything a request needs comes from here or from
+// storage (AGENTS.md rule 4).
+import type { Keyring } from '@storeadmin-bridge/auth';
+import type { Clock, ExtensionInfo, FetchLike, Limits, Logger, Random } from '@storeadmin-bridge/core';
+import type { Storage } from '@storeadmin-bridge/storage';
+import type { StoreUrlPolicy } from './addresses.ts';
+
+/** Requests per minute (ADR-0016). */
+export interface RateLimits {
+  readonly perUserPerMinute: number;
+  readonly perDevicePerMinute: number;
+  readonly perAdminPerMinute: number;
+  /** Refused sign-ins of one client address before further tries are refused. */
+  readonly authFailuresPerMinute: number;
+}
+
+export const DEFAULT_RATE_LIMITS: RateLimits = Object.freeze({
+  perUserPerMinute: 300,
+  perDevicePerMinute: 120,
+  perAdminPerMinute: 120,
+  authFailuresPerMinute: 30,
+});
+
+export const DEFAULT_MAX_REQUEST_BYTES = 1_048_576;
+export const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
+
+export interface AppConfig extends StoreUrlPolicy {
+  /** The origin clients use. Drives the Host and Origin checks and HSTS. */
+  readonly publicUrl: string;
+  /** Per-call limits handed to core. */
+  readonly limits: Limits;
+  /** Store requests in flight per credential, across processes. */
+  readonly concurrency: number;
+  readonly maxRequestBytes: number;
+  readonly requestTimeoutMs: number;
+  readonly rateLimits: RateLimits;
+  readonly auditRetentionDays: number;
+}
+
+export interface AppDeps {
+  readonly storage: Storage;
+  readonly keyring: Keyring;
+  readonly config: AppConfig;
+  /** Outbound fetch to stores; redirects are never followed. */
+  readonly fetch: FetchLike;
+  readonly clock: Clock;
+  readonly random: Random;
+  readonly logger: Logger;
+  /** The extensions that come with the package: the only ones `whoami` may suggest. */
+  readonly bundledExtensions: readonly ExtensionInfo[];
+  /** Whether a host name resolves to a private address (the Node host asks DNS; core has none). */
+  readonly resolvesToPrivate?: (hostname: string) => Promise<boolean>;
+  /**
+   * The address of the real client, for the failed sign-in limit: the socket's, or what a trusted proxy reports.
+   * `undefined` when there is none that tells clients apart, such as a proxy the host does not trust: nothing is then
+   * blocked, because a shared address would let one client lock everybody out.
+   */
+  readonly clientAddress?: (request: Request, env: unknown) => string | undefined;
+  /** The host is closing: stops looks at a store that no request waits for. */
+  readonly stopping?: AbortSignal;
+  /** A trusted proxy says the client used plain http. */
+  readonly reportsPlainHttp?: (request: Request, env: unknown) => boolean;
+}

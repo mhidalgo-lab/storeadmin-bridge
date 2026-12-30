@@ -215,6 +215,9 @@ importers:
       '@modelcontextprotocol/server':
         specifier: 2.6.0
         version: 2.6.0
+      hono:
+        specifier: 4.13.28
+        version: 4.13.28
       yaml:
         specifier: 2.9.1
         version: 2.9.1
@@ -225,9 +228,21 @@ importers:
       '@modelcontextprotocol/client':
         specifier: 2.6.0
         version: 2.6.0
+      '@storeadmin-bridge/auth':
+        specifier: workspace:*
+        version: link:../../packages/auth
       '@storeadmin-bridge/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@storeadmin-bridge/http-app':
+        specifier: workspace:*
+        version: link:../../packages/http-app
+      '@storeadmin-bridge/storage':
+        specifier: workspace:*
+        version: link:../../packages/storage
+      '@storeadmin-bridge/storage-sqlite':
+        specifier: workspace:*
+        version: link:../../packages/storage-sqlite
       '@types/node':
         specifier: 24.19.4
         version: 24.19.4
@@ -263,6 +278,40 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      fast-check:
+        specifier: 4.11.0
+        version: 4.11.0
+      tsdown:
+        specifier: 0.23.8
+        version: 0.23.8(typescript@7.0.2)
+
+  packages/http-app:
+    dependencies:
+      '@modelcontextprotocol/server':
+        specifier: 2.6.0
+        version: 2.6.0
+      '@storeadmin-bridge/auth':
+        specifier: workspace:*
+        version: link:../auth
+      '@storeadmin-bridge/core':
+        specifier: workspace:*
+        version: link:../core
+      '@storeadmin-bridge/storage':
+        specifier: workspace:*
+        version: link:../storage
+      hono:
+        specifier: 4.13.28
+        version: 4.13.28
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@modelcontextprotocol/client':
+        specifier: 2.6.0
+        version: 2.6.0
+      '@storeadmin-bridge/storage-sqlite':
+        specifier: workspace:*
+        version: link:../storage-sqlite
       fast-check:
         specifier: 4.11.0
         version: 4.11.0
@@ -943,6 +992,10 @@ packages:
   get-tsconfig@5.0.0-beta.7:
     resolution: {integrity: sha512-GJFyXMzBJ0PsoY25fwFlo/M8emO5n0w5U6GO3bCFD/5mwuxxOwptAacGM4seBPEe3A7pATofYDbdjB/xNtXTFw==}
     engines: {node: '>=20.20.0'}
+
+  hono@4.13.28:
+    resolution: {integrity: sha512-LasKPaq2ZPkVTAOZj374th7lD1UXJx3Pl6dBmGzMi1KAoLd9JIiRABP8mlA3oKKF5JQmVD3EtBMUjVY6CtCwtw==}
+    engines: {node: '>=16.9.0'}
 
   hookable@6.1.2:
     resolution: {integrity: sha512-+abwxtiEA52GCVIsQqut3S/uKTbUwYIp4Pe/vv+6py5XiXBCqMZHg6pA6Y5qhgLSEys0/cYuPbO0z1QFj5ZCmg==}
@@ -1872,6 +1925,8 @@ snapshots:
   get-tsconfig@5.0.0-beta.7:
     dependencies:
       resolve-pkg-maps: 1.0.0
+
+  hono@4.13.28: {}
 
   hookable@6.1.2: {}
 
