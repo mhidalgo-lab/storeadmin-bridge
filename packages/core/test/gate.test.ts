@@ -88,11 +88,11 @@ describe('the shared gate', () => {
   it('pauses everybody after the store asked, or refuses when the pause is long', async () => {
     const w = world();
     const g = w.gate();
-    await g.backoff('k1', 1_000);
+    await (await g.enter('k1'))(1_000);
     const before = w.clock.now();
     await (await g.enter('k1'))();
     expect(w.clock.now() - before).toBeGreaterThanOrEqual(1_000);
-    await g.backoff('k1', 600_000);
+    await (await g.enter('k1'))(600_000);
     const error = await g.enter('k1').catch((e: unknown) => e);
     expect(isSabError(error) && error.details).toEqual({ limit: 'backoff', retryAfterMs: 120_000 });
   });
@@ -106,12 +106,8 @@ describe('the shared gate', () => {
         asked++;
         return f(...args);
       };
-    const { take, release, setBackoff } = w.store;
-    const g = createUpstreamGate(
-      { take: count(take), release: count(release), setBackoff: count(setBackoff) },
-      {},
-      w.clock,
-    );
+    const { take, release } = w.store;
+    const g = createUpstreamGate({ take: count(take), release: count(release) }, {}, w.clock);
     await (await g.enter('k1', 'ada'))();
     expect(asked).toBe(2);
   });
@@ -142,7 +138,7 @@ describe('the shared gate', () => {
       },
       w.clock.now(),
     );
-    await w.store.setBackoff('p', w.clock.now() + 60_000);
+    await w.store.release([], { key: 'p', until: w.clock.now() + 60_000 });
     await w.store.take(
       {
         slots: [{ key: 'other', max: 1 }],
@@ -157,6 +153,25 @@ describe('the shared gate', () => {
     const g = w.gate({ maxRefusals: 1 });
     for (let i = 0; i < 6; i++) await (await g.enter('k1'))();
     expect(w.clock.now() - before).toBe(100);
+  });
+
+  it('stores a pause in whole milliseconds, whatever the store sent', async () => {
+    const w = world();
+    const pauses: number[] = [];
+    const g = createUpstreamGate(
+      {
+        take: w.store.take,
+        release: async (ids, pause) => {
+          if (pause !== undefined) pauses.push(pause.until);
+          await w.store.release(ids, pause);
+        },
+      },
+      {},
+      w.clock,
+    );
+    await (await g.enter('k1'))(1000.5);
+    expect(pauses).toHaveLength(1);
+    expect(Number.isInteger(pauses[0])).toBe(true);
   });
 
   it('stops waiting at the time limit without keeping a slot', async () => {
@@ -187,9 +202,8 @@ describe('a request through the gate', () => {
   const recorder = (log: string[]): UpstreamGate => ({
     enter: async (key, caller) => {
       log.push(`enter ${key} ${caller}`);
-      return async () => void log.push('release');
+      return async (pause) => void log.push(pause === undefined ? 'release' : `release, pause ${pause}`);
     },
-    backoff: async (key, ms) => void log.push(`backoff ${key} ${ms}`),
   });
 
   it('takes a slot for each attempt and gives it back, after reporting a pause', async () => {
@@ -197,7 +211,7 @@ describe('a request through the gate', () => {
     let n = 0;
     const t = run(recorder(log), () => (n++ === 0 ? [429, {}, { 'retry-after': '2' }] : undefined));
     await t.done;
-    expect(log).toEqual(['enter k1 ada', 'backoff k1 2000', 'release', 'enter k1 ada', 'release']);
+    expect(log).toEqual(['enter k1 ada', 'release, pause 2000', 'enter k1 ada', 'release']);
   });
 
   it('gives the slot back after a failure, and after the time limit', async () => {
@@ -231,7 +245,6 @@ describe('a request through the gate', () => {
       enter: async () => {
         throw new TypeError('database gone');
       },
-      backoff: async () => {},
     };
     const t = run(broken);
     await expect(t.done).rejects.toMatchObject({ code: 'SAB_RATE_LIMITED' });

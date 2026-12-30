@@ -117,6 +117,23 @@ setting of the lists above stops its start, except the first three for the whole
 
 `SAB_CONCURRENCY` then counts for each credential, for everybody together; one person can hold all but one of them.
 
+## On Cloudflare
+
+The same server on a Worker with D1: [guide](../guide/cloudflare.md). `pnpm cf:setup` writes what it needs. Variables go in
+`vars` of `apps/worker/wrangler.deploy.jsonc`, secrets are secrets of the Worker.
+
+| Name | Kind | Meaning | Default |
+|---|---|---|---|
+| `DB` | D1 binding | The database. Required | |
+| `EDGE_RATE_LIMIT` | Rate Limiting binding | Limit by client address, before any database work | none |
+| `SAB_MASTER_KEY`, `SAB_MASTER_KEY_PREVIOUS` | Secret | As for `serve` | |
+| `SAB_PUBLIC_URL` | Variable | As for `serve`. Required | |
+| `SAB_PLAN` | Variable | `free` or `paid`, your Workers plan. Sets the default and the most of `SAB_CALL_BUDGET`, and how large an answer of a store may be | `free` |
+| `SAB_ALLOWED_STORE_DOMAINS`, `SAB_AUDIT_RETENTION_DAYS`, `SAB_CALL_BUDGET`, `SAB_CONCURRENCY`, `SAB_LOG_LEVEL`, `SAB_TEST_MODE` | Variable | As above. They may only lower what the plan allows | |
+
+`SAB_DATABASE`, `SAB_LISTEN`, `SAB_TRUSTED_PROXIES` and `SAB_ALLOW_PRIVATE_ADDRESSES` mean nothing here and stop the
+Worker, which says why.
+
 ## Admin users and two-factor sign-in
 
 When the store asks for no code, the server signs in by itself and renews the login.

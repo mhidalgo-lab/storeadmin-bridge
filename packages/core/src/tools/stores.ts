@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+
 import type { Row } from '../commerce/answer.ts';
 import { storeGroups, websites } from '../commerce/store-limit.ts';
 import { defineOperation, type Operation } from '../extensions/manifest.ts';
 import { shapeResult } from '../output/result.ts';
 import { defineStoreTool } from '../store-tool.ts';
+import { together } from '../together.ts';
 import type { ToolDefinition } from '../tool.ts';
 import { rowsIn, storeViews, yes } from './shared.ts';
 
@@ -58,7 +60,7 @@ export const listStores: ToolDefinition = defineStoreTool({
     let cut = false;
     const { visible } = call;
     if (visible === undefined) {
-      const [views, sites, stores, settings] = await Promise.all([
+      const [views, sites, stores, settings] = await together([
         all(storeViews, ['id', 'code', 'name', 'website_id', 'store_group_id', 'is_active']),
         all(websites, ['id', 'code']),
         all(storeGroups, ['id', 'name', 'root_category_id']),

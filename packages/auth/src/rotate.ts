@@ -13,6 +13,10 @@ export interface RotateOptions {
   batchSize?: number;
   onProgress?: (p: { done: number; remaining?: number }) => void;
   signal?: AbortSignal;
+  /** At most this many credentials in this run; the result then says whether that was all, and where to go on. */
+  maxRows?: number;
+  /** Where an earlier run stopped: its `next`. */
+  after?: string;
 }
 
 /**
@@ -29,6 +33,10 @@ export interface RotateFailure {
 export interface RotateResult {
   readonly rewrapped: number;
   readonly failed: readonly RotateFailure[];
+  /** Only with `maxRows`: every credential on an older key has been looked at. */
+  readonly complete?: boolean;
+  /** Only with `maxRows`, when not complete: give it as `after` to the next run. */
+  readonly next?: string;
 }
 
 export async function rotateCredentials(
@@ -39,11 +47,14 @@ export async function rotateCredentials(
   const limit = Math.min(100, Math.max(1, Math.trunc(options.batchSize ?? 50)));
   const failed: RotateFailure[] = [];
   let done = 0;
-  let after: string | undefined;
+  let seen = 0;
+  let after = options.after;
+  const max = options.maxRows === undefined ? undefined : Math.max(1, Math.trunc(options.maxRows));
   for (;;) {
     if (options.signal?.aborted) break;
     const page = await storage.credentials.listNotWrappedWith(keyring.current.version, {
-      limit,
+      // Whole pages only, so that the cursor of a page is where the next run goes on.
+      limit: max === undefined ? limit : Math.min(limit, max - seen),
       ...(after !== undefined ? { after } : {}),
     });
     for (const credential of page.items) {
@@ -67,8 +78,15 @@ export async function rotateCredentials(
       done++;
       options.onProgress?.({ done });
     }
-    if (page.next === undefined) break;
+    seen += page.items.length;
     after = page.next;
+    if (after === undefined || (max !== undefined && seen >= max)) break;
   }
-  return { rewrapped: done, failed };
+  if (max === undefined) return { rewrapped: done, failed };
+  return {
+    rewrapped: done,
+    failed,
+    complete: after === undefined,
+    ...(after === undefined ? {} : { next: after }),
+  };
 }

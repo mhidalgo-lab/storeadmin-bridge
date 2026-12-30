@@ -12,9 +12,11 @@ hold everywhere lives in the database (L-202). And one invocation has hard limit
 | Per invocation | Free | Paid |
 |---|---|---|
 | CPU | 10 ms | 30 s |
-| Subrequests: requests to a store and calls to D1, counted together | 50 | 10,000 |
+| Subrequests: requests to a store and calls to D1 | 50 | 10,000 |
 
-A `batch()` is one query for D1, and a statement takes at most 100 parameters. Work goes on for at most 30 s after the answer.
+The documentation counts calls to D1 as subrequests, and also names a limit of 1,000 for "internal services" on Free without
+saying which they are. We count both kinds together against the 50: at worst a tool is missing, and no call breaks off half
+way. A `batch()` is one query for D1, and a statement takes at most 100 parameters. Work goes on for at most 30 s after the answer.
 The owner decided on 2026-12-30 how the first owner is made.
 
 ## Decision
@@ -44,16 +46,20 @@ not open every secret: a wrong key shows at the first call. The addresses of sto
 **Client address**: `CF-Connecting-IP` only. Without it the limit of failed sign-ins blocks nobody. Do not call this Worker from
 another one through a service binding: that one chooses its headers. Plain `http` is refused when the public address is `https`.
 
+**Failed sign-ins** are counted and audited in the database up to 100 at once and then 10 a minute for each isolate, because Free
+may write 100,000 rows a day. The ones beyond that are refused all the same.
+
 **Outbound**: the `fetch` of the platform with `global_fetch_strictly_public`, no redirects. Host names are not resolved
 first; a Worker does not reach private networks.
 
 **Jobs.** One Cron Trigger every ten minutes, because an account on Free has five. Each run re-wraps a few credentials while
-`SAB_MASTER_KEY_PREVIOUS` is set. The first run after 03:00 UTC also purges old audit rows and ended limits, in bounded batches.
+`SAB_MASTER_KEY_PREVIOUS` is set. The runs from 03:00 to 03:59 UTC also purge old audit rows and ended limits, in bounded batches.
 `GET /admin/api/v1/key-rotation` and `admin key status` say when the previous key can be removed.
 
 **Setup.** `pnpm cf:setup` makes the database, the configuration (`apps/worker/wrangler.deploy.jsonc`, not in git), the master
 key (`apps/worker/.sab-master-key.env`, mode 0600, not in git) and the deployment. It can be run again: it never makes a second
-database and never replaces a key.
+database, and replaces a key only with `--rotate-key`, which keeps the old one. It asks before it takes a host name, and does not
+take over a Worker or a database it did not make unless told to (`--adopt`).
 
 **First owner.** The setup script writes the owner and the hash of an admin token to D1 with `wrangler` and shows the token once,
 as `admin init` does. The Worker has no route for it. `--admin-token-for EMAIL` makes a new token for an owner who lost theirs.
@@ -67,13 +73,15 @@ Who can do that can already write to the database.
   would send it again, and a store locks an admin user after a few tries. For the same reason one request at a time signs in
   with a credential, over all processes; the others wait up to 5 s. When it was cancelled, its turn ends after the time limit
   of a request plus 10 s. A new secret, or a test by an owner that works, lifts the refusal.
-- `AppDeps.awaitsAcrossRequests` (default true) is false on the Worker: there is no queue in memory, and a request waits
+- `AppDeps.awaitsAcrossRequests` (default true) is false on the Worker: only the store requests of one call queue in memory, and a request waits
   neither for the sign-in nor for the look at a store of another request.
 - The versions of all extensions of a workspace are read in one query.
 
 ## Consequences
 
-- `free` serves fewer tools and is for trying it out or a small team; the guide says what is missing.
+- `free` has every built-in tool, with a call budget of 8, and is for trying it out: most calls use more than its 10 ms of CPU
+  (docs/reference/performance.md), which Cloudflare tolerates but does not promise. To fit the budget it looks at a store
+  only when a client asks for the list of tools, and a pause a store asks for is written together with giving back the slot.
 - An isolate that starts reads and parses the extensions of the workspace again. Parsed ones are kept by digest.
 - Moving a database from `serve` to a Worker is not covered: people set the Worker up again.
 

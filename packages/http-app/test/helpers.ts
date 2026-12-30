@@ -139,6 +139,8 @@ export async function testApp(options: TestOptions = {}): Promise<TestApp> {
     random: webCryptoRandom,
     logger: createLogger({ sink: (line) => logs.push(line) }),
     bundledExtensions: [],
+    // Set by the run on workerd: the suites run as the Worker does.
+    ...(process.env['SAB_TEST_ALONE'] === 'true' ? { awaitsAcrossRequests: false } : {}),
     ...options.deps,
     config: {
       publicUrl: PUBLIC_URL,

@@ -29,6 +29,18 @@ export interface AppServices {
 
 function failedSignIns(deps: AppDeps): FailedSignIns {
   const { storage, clock, config } = deps;
+  const budget = deps.failureWrites;
+  let left = budget?.burst ?? 0;
+  let filledAt = clock.now();
+  /** Whether this failure may be written down. */
+  const mayWrite = (now: number): boolean => {
+    if (budget === undefined) return true;
+    left = Math.min(budget.burst, left + (Math.max(0, now - filledAt) / WINDOW_MS) * budget.perMinute);
+    filledAt = now;
+    if (left < 1) return false;
+    left -= 1;
+    return true;
+  };
   return {
     async blocked(address) {
       const bucket = failureBucket(address);
@@ -45,13 +57,15 @@ function failedSignIns(deps: AppDeps): FailedSignIns {
     async failed(address) {
       const bucket = failureBucket(address);
       const now = clock.now();
+      if (!mayWrite(now)) return false;
       if (bucket !== undefined) {
         const key = `af:${bucket}`;
         const hit = await storage.limits.hit(key, config.rateLimits.authFailuresPerMinute, WINDOW_MS, now);
         if (!hit.allowed) await storage.limits.setBackoff(key, hit.resetAt);
+        return hit.allowed && hit.count === 1;
       }
       // One shared key when there is no address; never a value of the request.
-      return (await storage.limits.hit(`ar:${bucket ?? 'route'}`, 1, WINDOW_MS, now)).allowed;
+      return (await storage.limits.hit('ar:route', 1, WINDOW_MS, now)).allowed;
     },
   };
 }

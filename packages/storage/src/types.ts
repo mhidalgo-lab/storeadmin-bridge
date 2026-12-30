@@ -293,8 +293,8 @@ export interface LimitStore {
   hit(key: string, limit: number, windowMs: number, now: number): Promise<WindowHit>;
   /** Takes every slot of a request in one step. The ticket ends with success; otherwise `release` it. */
   take(request: SlotRequest, now: number): Promise<SlotResult>;
-  /** Gives back slots and tickets. Unknown ids do nothing. */
-  release(ids: readonly string[]): Promise<void>;
+  /** Gives back slots and tickets, and with `pause` sets a back-off in the same step. Unknown ids do nothing. */
+  release(ids: readonly string[], pause?: { readonly key: string; readonly until: number }): Promise<void>;
   /** Shared back-off (a 429 for one caller pauses every caller of the key): set only ever moves later. */
   setBackoff(key: string, until: number): Promise<void>;
   clearBackoff(key: string): Promise<void>;

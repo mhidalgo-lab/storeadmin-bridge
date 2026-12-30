@@ -14,4 +14,8 @@ strictDepBuilds: true
 allowBuilds:
   lefthook: true
   esbuild: true
+  workerd: true
 strictPeerDependencies: true
+overrides:
+  # Only for the Images binding of a local Worker, which we do not use. Its libraries are LGPL and large.
+  miniflare>sharp: '-'

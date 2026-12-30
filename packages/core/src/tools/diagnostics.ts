@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Two questions that take several reads and some knowledge of the platform. Each check says pass, attention, fail or
 // unknown, and never guesses: what could not be read is unknown.
+
 import type { Row } from '../commerce/answer.ts';
 import { connectionKey } from '../commerce/connection.ts';
 import { hasModule } from '../commerce/profile.ts';
@@ -8,6 +9,7 @@ import { ErrorCode, SabError } from '../errors.ts';
 import { defineOperation } from '../extensions/manifest.ts';
 import type { Pack } from '../registry.ts';
 import { defineStoreTool } from '../store-tool.ts';
+import { together } from '../together.ts';
 import { categoriesUnder, categoryIds, product, readProduct } from './catalog.ts';
 import { oneOrder, orders, WHICH_ORDER } from './orders.ts';
 import {
@@ -61,7 +63,7 @@ const diagnoseProduct = defineStoreTool({
     ]);
     const { visible } = call;
     const chosen = visible?.view;
-    const [views, stock, storefront] = await Promise.all([
+    const [views, stock, storefront] = await together([
       chosen !== undefined
         ? undefined
         : attempt(

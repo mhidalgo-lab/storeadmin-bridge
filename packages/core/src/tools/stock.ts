@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+
 import type { Row } from '../commerce/answer.ts';
 import { ErrorCode } from '../errors.ts';
 import { defineOperation, type Operation } from '../extensions/manifest.ts';
 import { shapeResult } from '../output/result.ts';
 import type { Pack } from '../registry.ts';
 import { defineStoreTool } from '../store-tool.ts';
+import { together } from '../together.ts';
 import { facts, readProduct } from './catalog.ts';
 import { attempt, list, num, recordIn, rowsIn, SKU, yes } from './shared.ts';
 
@@ -45,7 +47,7 @@ const getStock = defineStoreTool({
     // Before anything about its stock: a product of another website answers like a missing one.
     if (visible !== undefined) await readProduct(call, sku, ['sku']);
     const inAddress = !sku.includes('/');
-    const [item, bySource, stockList] = await Promise.all([
+    const [item, bySource, stockList] = await together([
       !inAddress
         ? undefined
         : call
@@ -146,7 +148,7 @@ const getStock = defineStoreTool({
         `The store has ${known.length} stocks; the quantity that can be sold is shown for ${MAX_STOCKS} of them.`,
       );
     const failures = new Set<string>();
-    const perStock = await Promise.all(
+    const perStock = await together(
       known.slice(0, MAX_STOCKS).map(async (s): Promise<Row> => {
         const got = await attempt(
           call

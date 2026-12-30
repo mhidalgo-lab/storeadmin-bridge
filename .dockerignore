@@ -8,6 +8,10 @@
 .env
 .env.*
 .denylist.local*
+**/.sab-master-key*
+**/.dev.vars*
+**/.wrangler
+**/wrangler.deploy.jsonc
 *.tgz
 docs
 **/test

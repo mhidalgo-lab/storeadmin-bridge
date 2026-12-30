@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0
+import { describe, expect, it } from 'vitest';
+import { parseWorkerEnv, WorkerConfigError } from '../src/env.ts';
+import { PLANS } from '../src/plans.ts';
+
+const env = (over: Record<string, unknown> = {}) => ({
+  SAB_PUBLIC_URL: 'https://bridge.example.com/',
+  SAB_MASTER_KEY: 'v1:key',
+  ...over,
+});
+const refused = (over: Record<string, unknown>): string => {
+  try {
+    parseWorkerEnv(env(over));
+  } catch (error) {
+    expect(error).toBeInstanceOf(WorkerConfigError);
+    return (error as Error).message;
+  }
+  throw new Error('accepted');
+};
+
+describe('the settings of the Worker', () => {
+  it('takes the Free plan by default, which does not read the list of endpoints', () => {
+    const c = parseWorkerEnv(env());
+    expect(c.plan.name).toBe('free');
+    expect(c.app.publicUrl).toBe('https://bridge.example.com');
+    expect(c.app.limits.callBudget).toBe(PLANS.free.callBudget);
+    expect(c.app.limits.maxResponseBytes).toBe(1_048_576);
+    expect(c.app.look).toEqual({ endpoints: false, maxResponseBytes: 1_048_576, besideCalls: false });
+    expect(c.app.allowPrivateAddresses).toBe(false);
+  });
+
+  it('reads the other settings, as text', () => {
+    const c = parseWorkerEnv(
+      env({
+        SAB_PLAN: 'paid',
+        SAB_CALL_BUDGET: 50,
+        SAB_CONCURRENCY: '5',
+        SAB_AUDIT_RETENTION_DAYS: '7',
+        SAB_ALLOWED_STORE_DOMAINS: 'Example.com, shop.example.org',
+        SAB_LOG_LEVEL: 'debug',
+      }),
+    );
+    expect(c.app.limits.callBudget).toBe(50);
+    expect(c.app.concurrency).toBe(5);
+    expect(c.app.auditRetentionDays).toBe(7);
+    expect(c.app.allowedDomains).toEqual(['example.com', 'shop.example.org']);
+    expect(c.app.look).toBeUndefined();
+    expect(c.logLevel).toBe('debug');
+  });
+
+  it('lets a setting lower what the plan allows, never raise it', () => {
+    expect(parseWorkerEnv(env({ SAB_CALL_BUDGET: '1' })).app.limits.callBudget).toBe(1);
+    expect(refused({ SAB_CALL_BUDGET: String(PLANS.free.maxCallBudget + 1) })).toContain('SAB_CALL_BUDGET');
+    expect(refused({ SAB_PLAN: 'paid', SAB_CALL_BUDGET: '101' })).toContain('from 1 to 100');
+  });
+
+  it('refuses the settings of a process with the reason, and unknown names', () => {
+    for (const name of ['SAB_DATABASE', 'SAB_LISTEN', 'SAB_TRUSTED_PROXIES', 'SAB_ALLOW_PRIVATE_ADDRESSES'])
+      expect(refused({ [name]: 'x' })).toContain(`${name} is not a Worker setting`);
+    expect(refused({ SAB_URL: 'x' })).toContain('Unknown setting: SAB_URL');
+  });
+
+  it('refuses a bad value without repeating it', () => {
+    for (const [name, value] of [
+      ['SAB_PUBLIC_URL', 'ftp://secret.example.com'],
+      ['SAB_PUBLIC_URL', 'https://user:secret@example.com'],
+      ['SAB_PLAN', 'secret'],
+      ['SAB_TEST_MODE', 'secret'],
+      ['SAB_ALLOWED_STORE_DOMAINS', 'secret'],
+    ] as const) {
+      const message = refused({ [name]: value });
+      expect(message).toContain(name);
+      expect(message).not.toContain('secret');
+    }
+  });
+});

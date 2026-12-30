@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // What a person limited to some websites or store views may see (ADR-0017). A store does not narrow a credential by
 // website, so the limit is ours: codes become ids here, and whatever cannot be worked out refuses the call.
+
 import type { ToolContext } from '../context.ts';
 import { ErrorCode, SabError } from '../errors.ts';
 import { defineOperation, type Operation } from '../extensions/manifest.ts';
+import { together } from '../together.ts';
 import type { Row } from './answer.ts';
 import { type Connection, connectionKey, STORE_VIEW_RE, type StoreLimit } from './connection.ts';
 import type { OperationInput } from './request.ts';
@@ -81,7 +83,7 @@ async function readStructure(run: Run): Promise<StoreStructure> {
     if (got.kind !== 'list' || got.rows.length === 0) throw unreadable();
     return got.rows;
   };
-  const [views, sites, groups] = await Promise.all([
+  const [views, sites, groups] = await together([
     all(storeViews, ['id', 'code', 'name', 'website_id', 'store_group_id', 'is_active']),
     all(websites, ['id', 'code']),
     all(storeGroups, ['id', 'name', 'website_id', 'root_category_id']),

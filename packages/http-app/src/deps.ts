@@ -45,7 +45,12 @@ export interface AppConfig extends StoreUrlPolicy {
   readonly rateLimits: RateLimits;
   readonly auditRetentionDays: number;
   /** How a store is looked at. Default: everything, in answers of up to 16 MiB. */
-  readonly look?: { readonly endpoints?: boolean; readonly maxResponseBytes?: number };
+  readonly look?: {
+    readonly endpoints?: boolean;
+    readonly maxResponseBytes?: number;
+    /** False: none begins beside a tool call, for hosts that count what one request sends. Default true. */
+    readonly besideCalls?: boolean;
+  };
 }
 
 export interface AppDeps {
@@ -68,12 +73,18 @@ export interface AppDeps {
    */
   readonly clientAddress?: (request: Request, env: unknown) => string | undefined;
   /**
-   * False where a request cannot wait for a promise of another one (Workers): then nothing queues in memory, and each
+   * False where a request cannot wait for a promise of another one (Workers): then only the requests of one call queue in memory, and each
    * request signs in and looks at a store by itself. Default true.
    */
   readonly awaitsAcrossRequests?: boolean;
   /** How a request waits for a slot of its store. Default: as in ADR-0016. */
   readonly gate?: Pick<GatePolicy, 'pollMs' | 'maxWaitMs' | 'leaseTtlMs' | 'maxRefusals'>;
+  /**
+   * Most failed sign-ins written to the database, for each process: `burst` at once and then `perMinute`. For hosts
+   * where writes are counted, so that somebody without a token cannot use them up. The others are refused all the same.
+   * Default: all of them.
+   */
+  readonly failureWrites?: { readonly burst: number; readonly perMinute: number };
   /** The host is closing: stops looks at a store that no request waits for. */
   readonly stopping?: AbortSignal;
   /** A trusted proxy says the client used plain http. */

@@ -17,7 +17,6 @@ import {
   type Stores,
   type ToolContext,
   TtlCache,
-  UNQUEUED_LIMITERS,
 } from '@storeadmin-bridge/core';
 import type { AppDeps } from './deps.ts';
 
@@ -51,7 +50,8 @@ export function createStoreAccess(deps: AppDeps): StoreAccess {
   // Each person queues for themselves, for as many slots as the gate gives one person. In one queue for all, those who
   // wait at the gate would keep the others from reaching it.
   const alone = deps.awaitsAcrossRequests === false;
-  const queues = alone ? undefined : new LimiterPool(Math.max(1, config.concurrency - 1));
+  const share = Math.max(1, config.concurrency - 1);
+  const queues = alone ? undefined : new LimiterPool(share);
   // By credential and revision: a refused password is not sent again until somebody enters a new one.
   const signIns = new TtlCache<SignInState>({
     max: MAX_CREDENTIALS,
@@ -95,8 +95,8 @@ export function createStoreAccess(deps: AppDeps): StoreAccess {
             ticket = undefined;
             return {
               async end(refused) {
-                if (refused) await limits.setBackoff(refusedKey(connection), clock.now() + TEN_YEARS_MS);
-                await limits.release(got.leaseIds);
+                const pause = { key: refusedKey(connection), until: clock.now() + TEN_YEARS_MS };
+                await limits.release(got.leaseIds, refused ? pause : undefined);
               },
             };
           }
@@ -124,7 +124,8 @@ export function createStoreAccess(deps: AppDeps): StoreAccess {
         fetch,
         limiters:
           queues === undefined
-            ? UNQUEUED_LIMITERS
+            ? // Its own requests still wait for each other: at the gate they would use up what the call may ask.
+              new LimiterPool(share)
             : { for: (key) => queues.for(JSON.stringify([key, caller])) },
         awaitsOthers: !alone,
         loginTurns,

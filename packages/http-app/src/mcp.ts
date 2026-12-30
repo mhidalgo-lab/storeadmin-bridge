@@ -272,7 +272,11 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
     }
 
     const { connection } = access;
-    const { profiles, labels } = await services.workspaces.for(row, connection);
+    const { profiles, labels } = await services.workspaces.for(
+      row,
+      connection,
+      (parsedBody as { method?: unknown } | undefined)?.method === 'tools/call',
+    );
     const callerKey = `u:${access.userId}`;
     const stores = services.access.storesFor(connection, callerKey);
     const toolset = new Toolset({
@@ -297,7 +301,8 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
             clock,
             random: deps.random,
             logger,
-            budget: createBudget(config.limits.callBudget),
+            // An admin user may have to sign in first, and that is not a request of the tool.
+            budget: createBudget(config.limits.callBudget + (row.credential.authKind === 'admin' ? 1 : 0)),
             limits: config.limits,
             stores,
             toolset,

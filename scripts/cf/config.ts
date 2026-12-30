@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0
+// The deployment configuration, apps/worker/wrangler.deploy.jsonc: what the release says, what the operator added and
+// what setup knows.
+import { existsSync, readFileSync } from 'node:fs';
+import { CRONS } from '../../apps/worker/src/crons.ts';
+
+export type Json = Record<string, unknown>;
+
+export class SetupError extends Error {
+  override readonly name = 'SetupError';
+}
+
+/** Outbound requests may only reach the public internet (ADR-0018). */
+const PUBLIC_FETCH = 'global_fetch_strictly_public';
+
+/** JSON with comments and trailing commas, as wrangler.jsonc is written. */
+export function parseJsonc(text: string): Json {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i] as string;
+    if (c === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j + 1;
+    } else if (c === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++;
+    } else if (c === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      i = end < 0 ? text.length : end + 2;
+    } else {
+      // What is before a closing bracket is outside every string.
+      if (c === '}' || c === ']') out = out.replace(/,\s*$/, '');
+      out += c;
+      i++;
+    }
+  }
+  return JSON.parse(out) as Json;
+}
+
+export function readJsonc(path: string): Json | undefined {
+  if (!existsSync(path)) return undefined;
+  try {
+    return parseJsonc(readFileSync(path, 'utf8'));
+  } catch {
+    throw new SetupError(`${path} is not valid JSON. Fix it, or delete it and setup writes it again.`);
+  }
+}
+
+export interface Database {
+  readonly binding: string;
+  readonly database_name: string;
+  readonly database_id: string;
+}
+
+export const databasesOf = (config: Json | undefined): Database[] =>
+  (config?.['d1_databases'] as Database[] | undefined) ?? [];
+
+export const varsOf = (config: Json | undefined): Record<string, string | undefined> =>
+  (config?.['vars'] as Record<string, string> | undefined) ?? {};
+
+export interface ConfigInput {
+  readonly base: Json;
+  /** The configuration of an earlier run, with whatever the operator added. */
+  readonly existing: Json | undefined;
+  readonly name: string;
+  readonly database: string;
+  readonly databaseId: string;
+  readonly plan: string;
+  /** Unknown until the first deploy has told the workers.dev address. */
+  readonly publicUrl: string | undefined;
+}
+
+/** What an operator may change in the file, besides `vars`. Everything else comes from the release each time. */
+const OPERATOR_KEYS = [
+  'account_id',
+  'limits',
+  'logpush',
+  'observability',
+  'placement',
+  'ratelimits',
+  'tail_consumers',
+];
+
+export function buildConfig(i: ConfigInput): Json {
+  const config: Json = { ...i.base };
+  delete config['$schema'];
+  for (const key of OPERATOR_KEYS) if (i.existing?.[key] !== undefined) config[key] = i.existing[key];
+  const flags = (i.base['compatibility_flags'] as string[] | undefined) ?? [];
+  config['compatibility_flags'] = [...new Set([...flags, PUBLIC_FETCH])];
+  config['name'] = i.name;
+  config['d1_databases'] = [
+    ...databasesOf(config).filter((d) => d.binding !== 'DB'),
+    { binding: 'DB', database_name: i.database, database_id: i.databaseId },
+  ];
+  config['triggers'] = { crons: [...CRONS] };
+  // A call makes several trips to the database and the store: running near them saves more than it costs.
+  config['placement'] ??= { mode: 'smart' };
+  const vars: Record<string, string | undefined> = {
+    ...varsOf(i.base),
+    ...varsOf(i.existing),
+    SAB_PLAN: i.plan,
+  };
+  delete vars['SAB_PUBLIC_URL'];
+  config['vars'] = vars;
+  if (i.publicUrl === undefined) return config;
+  vars['SAB_PUBLIC_URL'] = i.publicUrl;
+  const host = new URL(i.publicUrl).hostname;
+  config['workers_dev'] = host.endsWith('.workers.dev');
+  if (config['workers_dev']) delete config['routes'];
+  else config['routes'] = [{ pattern: host, custom_domain: true }];
+  return config;
+}

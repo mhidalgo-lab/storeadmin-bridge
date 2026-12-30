@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Shared limits in SQL: they hold across processes because each decision is one statement or one batch.
 
-import { type LimitStore, type SqlDriver, StorageError } from './types.ts';
+import { type LimitStore, type SqlDriver, type SqlStatement, StorageError } from './types.ts';
 
 const posInt = (n: number, what: string): void => {
   if (!Number.isSafeInteger(n) || n < 1)
     throw new StorageError('invalid', `${what} must be a positive integer`);
 };
+
+/** Only ever moves later. */
+function backoffStatement(key: string, until: number): SqlStatement {
+  if (!Number.isSafeInteger(until)) throw new StorageError('invalid', 'until must be an integer');
+  return {
+    sql: 'INSERT INTO limit_backoff (key, until) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET until = MAX(until, excluded.until)',
+    params: [key, until],
+  };
+}
 
 export function createLimitStore(driver: SqlDriver, newLeaseId: (prefix: string) => string): LimitStore {
   return {
@@ -92,19 +101,19 @@ export function createLimitStore(driver: SqlDriver, newLeaseId: (prefix: string)
         ...(paused === null || paused === undefined ? {} : { pausedUntil: Number(paused) }),
       };
     },
-    async release(ids) {
-      if (ids.length === 0) return;
-      await driver.run({
-        sql: `DELETE FROM limit_leases WHERE id IN (${ids.map(() => '?').join(', ')})`,
-        params: ids,
-      });
+    async release(ids, pause) {
+      const statements = [
+        ...(pause === undefined ? [] : [backoffStatement(pause.key, pause.until)]),
+        ...(ids.length === 0
+          ? []
+          : [
+              { sql: `DELETE FROM limit_leases WHERE id IN (${ids.map(() => '?').join(', ')})`, params: ids },
+            ]),
+      ];
+      if (statements.length > 0) await driver.batch(statements);
     },
     async setBackoff(key, until) {
-      if (!Number.isSafeInteger(until)) throw new StorageError('invalid', 'until must be an integer');
-      await driver.run({
-        sql: 'INSERT INTO limit_backoff (key, until) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET until = MAX(until, excluded.until)',
-        params: [key, until],
-      });
+      await driver.run(backoffStatement(key, until));
     },
     async clearBackoff(key) {
       await driver.run({ sql: 'DELETE FROM limit_backoff WHERE key = ?', params: [key] });

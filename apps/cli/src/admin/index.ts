@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // `storeadmin-bridge admin`: manages a team server, on its database (local) or through its admin API (remote).
 // `init` and `key` work on this machine only.
-import { generateMasterKey, rotateCredentials } from '@storeadmin-bridge/auth';
+import {
+  generateMasterKey,
+  ROTATION_STATUS_KEY,
+  rotateCredentials,
+  rotationStatus,
+} from '@storeadmin-bridge/auth';
 import { createLogger, forTerminal } from '@storeadmin-bridge/core';
 import { bootstrapOwner } from '@storeadmin-bridge/http-app';
 import { ConfigError, type Env, present } from '../config.ts';
@@ -97,11 +102,16 @@ async function key(argv: readonly string[], { env, io }: AdminDeps): Promise<num
     return 0;
   }
   if (rest.length > 0 || what !== 'rotate' || version !== undefined || args.flags['remote'])
-    throw new UsageError('Usage: storeadmin-bridge admin key generate [--version <n>] | key rotate');
+    throw new UsageError(
+      'Usage: storeadmin-bridge admin key generate [--version <n>] | key rotate | key status',
+    );
   const runtime = await openDatabase(env, io);
   try {
     const { storage, keyring, clock } = runtime.deps;
     const result = await rotateCredentials(storage, keyring);
+    // For `key status` and the admin API: what could not be re-wrapped, and why.
+    const status = rotationStatus(undefined, result, keyring, clock.now());
+    await storage.settings.set(ROTATION_STATUS_KEY, JSON.stringify(status));
     await storage.audit.append({
       at: clock.now(),
       kind: 'admin',
@@ -136,7 +146,8 @@ async function run(argv: readonly string[], deps: AdminDeps): Promise<number> {
     return first === undefined ? 2 : 0;
   }
   if (first === 'init') return init(argv.slice(1), deps);
-  if (first === 'key') return key(argv.slice(1), deps);
+  // `key status` asks the server, local or remote, like the other commands.
+  if (first === 'key' && argv[1] !== 'status') return key(argv.slice(1), deps);
 
   const { command, rest } = match(argv);
   const args = parseFlags(rest, command.flags ?? {});

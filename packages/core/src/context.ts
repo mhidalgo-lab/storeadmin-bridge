@@ -36,12 +36,16 @@ export interface LimiterSource {
 export interface UpstreamGate {
   /**
    * Waits for a free slot of the credential, or refuses with SAB_RATE_LIMITED. `callerKey`: the person, who may not hold
-   * every slot. Returns what gives the slot back; that never throws.
+   * every slot.
    */
-  enter(connectionKey: string, callerKey?: string, signal?: AbortSignal): Promise<() => Promise<void>>;
-  /** The store asked for a pause (429 or 503 with `Retry-After`): everybody on this credential waits. */
-  backoff(connectionKey: string, retryAfterMs?: number): Promise<void>;
+  enter(connectionKey: string, callerKey?: string, signal?: AbortSignal): Promise<GiveBack>;
 }
+
+/**
+ * Gives the slot back; never throws. `pauseMs`: the store asked for a pause (429 or 503 with `Retry-After`), and
+ * everybody on this credential waits. Both are one step, so that nobody slips in between.
+ */
+export type GiveBack = (pauseMs?: number) => Promise<void>;
 
 /** Limits, with units in the names. A host may tighten them; nothing raises them past the hard maximums. */
 export interface Limits {
