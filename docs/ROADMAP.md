@@ -52,7 +52,7 @@ Phase 8 blocks nothing: without a SaaS tenant it ships as experimental, or waits
 
 ## Task index
 
-Phases 0 to 3 have task files. Later phases get theirs when they start, so they can use what was learned.
+Phases 0 to 4 have task files. Later phases get theirs when they start, so they can use what was learned.
 
 ### Phase 0: Foundations and spikes
 
@@ -110,11 +110,11 @@ Phases 0 to 3 have task files. Later phases get theirs when they start, so they 
 
 | ID | Task | Priority | Depends on |
 |---|---|---|---|
-| P4-01 | Worker entry, D1 driver, migrations | high | P3-10 |
-| P4-02 | Extensions from D1, with completed parses cached by digest | high | P4-01 |
-| P4-03 | Limits, budgets and CPU benchmark, extensions included | high | P4-02 |
-| P4-04 | Setup script, scheduled jobs, deployment guide | medium | P4-01 |
-| P4-05 | Review, staging check, release | high | all of the phase |
+| P4-01 | [Worker entry, D1 driver, migrations](tasks/phase-4/P4-01-worker-and-d1.md) | high | P3-10 |
+| P4-02 | [Extensions from D1, with completed parses cached by digest](tasks/phase-4/P4-02-extensions-from-d1.md) | high | P4-01 |
+| P4-03 | [Limits, budgets and CPU benchmark, extensions included](tasks/phase-4/P4-03-limits-and-cpu.md) | high | P4-02 |
+| P4-04 | [Setup script, scheduled jobs, deployment guide](tasks/phase-4/P4-04-setup-jobs-guide.md) | medium | P4-01 |
+| P4-05 | [Review, staging check, release](tasks/phase-4/P4-05-fourth-release.md) | high | all of the phase |
 
 ### Phase 5: Identity and admin panel
 
