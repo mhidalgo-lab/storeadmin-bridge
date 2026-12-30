@@ -12,6 +12,7 @@ import {
   type ExtensionInfo,
   extensionInfo,
   extensionPack,
+  MAX_CATALOGUE_CHARS,
   MAX_MANIFEST_CHARS,
   parseExtension,
   RegistryError,
@@ -21,9 +22,6 @@ import { type Config, ConfigError } from '../config.ts';
 
 /** Come with this package, and are off until a connection names them. */
 export const BUNDLED = ['cronjob-manager', 'magefan-blog', 'mage-os-rma'] as const;
-
-/** The tool list is sent to the model on every turn: about 15,000 tokens at this size. */
-export const MAX_CATALOGUE_CHARS = 60_000;
 
 export interface LoadedExtensions {
   readonly loaded: readonly Extension[];
@@ -65,6 +63,18 @@ export async function readExtension(file: string): Promise<ExtensionCheck> {
   return 'problem' in read
     ? { errors: [`manifest: ${read.problem}`], warnings: [] }
     : parseExtension(read.text);
+}
+
+/** The extensions that come with the package, except those named. One that cannot be read is left out. */
+export async function bundledExtensionInfos(
+  except: ReadonlySet<string> = new Set(),
+): Promise<ExtensionInfo[]> {
+  const read = await Promise.all(
+    BUNDLED.filter((id) => !except.has(id)).map(
+      async (id) => (await readExtension(bundledFile(id))).extension,
+    ),
+  );
+  return read.filter((e) => e !== undefined).map(extensionInfo);
 }
 
 export async function loadExtensions(config: Config): Promise<LoadedExtensions> {
@@ -113,13 +123,11 @@ export async function loadExtensions(config: Config): Promise<LoadedExtensions> 
       `The tools would take ${size} characters of every conversation, and ${MAX_CATALOGUE_CHARS} is the most. Switch off a pack or an extension.`,
     );
   const own = new Set(ids);
-  const others = await Promise.all(
-    BUNDLED.filter((id) => !own.has(id)).map(async (id) => (await readExtension(bundledFile(id))).extension),
-  );
+  const others = await bundledExtensionInfos(own);
   return {
     loaded,
     registry,
-    available: [...loaded, ...others.filter((e) => e !== undefined)].map(extensionInfo),
+    available: [...loaded.map(extensionInfo), ...others],
     switched: { connections },
   };
 }

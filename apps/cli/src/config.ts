@@ -83,9 +83,9 @@ export interface Config {
   readonly logLevel: (typeof LOG_LEVELS)[number];
 }
 
-const present = (v: string | undefined): v is string => v !== undefined && v.trim() !== '';
+export const present = (v: string | undefined): v is string => v !== undefined && v.trim() !== '';
 
-function int(env: Env, name: string, fallback: number, max: number): number {
+export function int(env: Env, name: string, fallback: number, max: number): number {
   const v = env[name];
   if (!present(v)) return fallback;
   const n = Number(v);
@@ -94,7 +94,7 @@ function int(env: Env, name: string, fallback: number, max: number): number {
   return n;
 }
 
-function oneOf<T extends string>(where: string, v: unknown, allowed: readonly T[], fallback: T): T {
+export function oneOf<T extends string>(where: string, v: unknown, allowed: readonly T[], fallback: T): T {
   if (v === undefined || v === '') return fallback;
   if (!(allowed as readonly unknown[]).includes(v))
     throw new ConfigError(`${where} must be one of ${allowed.join(', ')}.`);

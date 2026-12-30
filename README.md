@@ -7,6 +7,8 @@ with Adobe.
 
 - [Getting started](docs/guide/getting-started.md): the integration, its permissions, and your MCP client
 - [Extensions](docs/guide/extensions.md): tools for the modules of your store, from a YAML file
+- [Self-hosting](docs/guide/self-hosting.md): one server for a team, with a key and limits for each person
+- [Threat model](docs/THREAT-MODEL.md): what the team server protects, and what not
 - [Roadmap](docs/ROADMAP.md): phases and tasks
 - [Research](docs/RESEARCH.md): similar projects and API facts
 - [ADR-0003](docs/adr/0003-extensions.md): extensions, and turning them on per project

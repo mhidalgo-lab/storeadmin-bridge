@@ -63,10 +63,16 @@ export function openSqliteDriver(path: string, options: SqliteOptions = {}): Sql
     closeSync(openSync(path, 'a', 0o600));
   }
   const db = new DatabaseSync(path);
-  db.exec(`PRAGMA busy_timeout = ${busy}`);
-  db.exec('PRAGMA journal_mode = WAL');
-  db.exec('PRAGMA synchronous = NORMAL');
-  db.exec('PRAGMA foreign_keys = ON');
+  try {
+    db.exec(`PRAGMA busy_timeout = ${busy}`);
+    db.exec('PRAGMA journal_mode = WAL');
+    db.exec('PRAGMA synchronous = NORMAL');
+    db.exec('PRAGMA foreign_keys = ON');
+  } catch (error) {
+    // Not a database, or locked: the file must not stay open.
+    db.close();
+    throw error;
+  }
 
   let tail: Promise<unknown> = Promise.resolve();
   const exclusive = <T>(fn: () => T): Promise<T> => {

@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: Apache-2.0
+// `admin` end to end: on a database file, and remotely against a running `serve`, in front of an invented store on a
+// loopback port. No secret is in anything that is printed, logged or audited.
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { generateMasterKey } from '@storeadmin-bridge/auth';
+import { openSqliteStorage } from '@storeadmin-bridge/storage-sqlite';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { CLAIMS } from '../../../packages/core/test/harness/extension.ts';
+import type { TtyLike } from '../src/admin/secret.ts';
+import { openLocal } from '../src/admin/transport.ts';
+import { main } from '../src/main.ts';
+import type { Runtime } from '../src/serve/boot.ts';
+import { startServe } from '../src/serve/index.ts';
+
+const SECRETS = {
+  SHOP_CONSUMER_KEY: 'invented-consumer-key',
+  SHOP_CONSUMER_SECRET: 'invented-consumer-secret',
+  SHOP_ACCESS_TOKEN: 'invented-access-token-0007',
+  SHOP_ACCESS_TOKEN_SECRET: 'invented-token-secret',
+};
+
+let shop: Server;
+let shopUrl: string;
+let dir: string;
+const printed: string[] = [];
+
+beforeAll(async () => {
+  shop = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(req.url === '/rest/V1/modules' ? '["Acme_Warranty"]' : '[]');
+  });
+  await new Promise<void>((resolve) => shop.listen(0, '127.0.0.1', resolve));
+  shopUrl = `http://127.0.0.1:${(shop.address() as AddressInfo).port}`;
+  dir = mkdtempSync(join(tmpdir(), 'sab-admin-'));
+});
+afterAll(() => {
+  shop.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const input = (text: string): TtyLike => {
+  const stream = new PassThrough();
+  stream.end(text);
+  return stream;
+};
+
+async function run(env: Record<string, string>, args: string, stdin = '') {
+  const out: string[] = [];
+  const err: string[] = [];
+  const argv = ['admin', ...args.split(' ')];
+  const code = await main(
+    argv,
+    { out: (t) => out.push(t), err: (t) => err.push(t), stdin: input(stdin) },
+    { ...env },
+  );
+  printed.push(...out, ...err);
+  return { code, out: out.join('\n'), err: err.join('\n') };
+}
+
+const local = (file: string): Record<string, string> => ({
+  SAB_DATABASE: join(dir, file),
+  SAB_MASTER_KEY: generateMasterKey(1),
+  SAB_TEST_MODE: 'true',
+});
+
+async function ok(env: Record<string, string>, args: string, stdin = '') {
+  const r = await run(env, args, stdin);
+  expect(r.code, `${args}\n${r.err}${r.out}`).toBe(0);
+  return r.out;
+}
+const json = async (env: Record<string, string>, args: string) => JSON.parse(await ok(env, `${args} --json`));
+
+async function setUp(env: Record<string, string>) {
+  await ok(env, `store add --name shop --url ${shopUrl}`);
+  await ok({ ...env, ...SECRETS }, 'credential add --store shop --name main --kind oauth --secret-env SHOP');
+  await ok(env, 'workspace add --slug harbor --name Harbor --credential main');
+  await ok(env, 'user add --name Bo --email bo@example.com');
+}
+
+describe('admin on the database', () => {
+  it('sets a server up from nothing', async () => {
+    const env = local('local.db');
+    const first = await ok(env, 'init --name Ada --email ada@example.com --token-only');
+    expect(first).toMatch(/^saba_/);
+    printed.length = 0;
+    const again = await run(env, 'init --name Eve --email eve@example.com');
+    expect(again.code).toBe(1);
+    expect(again.err).toContain('already set up');
+
+    await setUp(env);
+    expect(await json(env, 'credential show main')).toMatchObject({
+      validation: { status: 'ok' },
+      hint: '…0007',
+    });
+    expect(await ok(env, 'credential test main')).toContain('ok');
+    await ok(
+      env,
+      'grant add --workspace harbor --user bo@example.com --store-view default --website base,other',
+    );
+    const [grant] = await json(env, 'grant list --user bo@example.com');
+    expect(grant.storeLimit).toEqual({ websites: ['base', 'other'], storeViews: ['default'] });
+    await ok(env, `grant update ${grant.id} --all-stores`);
+    expect((await json(env, `grant show ${grant.id}`)).storeLimit).toBeUndefined();
+
+    const made = await ok(
+      env,
+      'token create --user bo@example.com --workspace harbor --name laptop --token-only',
+    );
+    expect(made).toMatch(/^sabd_/);
+    printed.splice(printed.indexOf(made), 1);
+    const [token] = await json(env, 'token list --user bo@example.com');
+    await ok(env, `token revoke ${token.id}`);
+    expect(await ok(env, 'audit list --limit 5')).toContain('token.revoke');
+    expect(await ok(env, 'user list')).toContain('bo@example.com');
+
+    // Each command revoked the token it signed in with.
+    const storage = openSqliteStorage(env['SAB_DATABASE'] as string);
+    const own = (await storage.tokens.list({ limit: 100 })).items.filter((t) => t.name === 'local-cli');
+    const rows = (await storage.audit.list({ limit: 100 })).items;
+    await storage.close();
+    expect(own.length).toBeGreaterThan(5);
+    expect(own.every((t) => t.revokedAt !== undefined)).toBe(true);
+    const seen = [...printed, JSON.stringify(rows)].join('\n');
+    for (const secret of Object.values(SECRETS)) expect(seen).not.toContain(secret);
+    expect(seen).not.toMatch(/sab[ad]_[\w-]{43}/);
+  });
+
+  it('shows what an extension changes and asks before it does', async () => {
+    const env = local('extensions.db');
+    await ok(env, 'init --name Ada --email ada@example.com');
+    await setUp(env);
+    const file = join(dir, 'claims.yaml');
+    const next = join(dir, 'claims-next.yaml');
+    writeFileSync(file, CLAIMS);
+    writeFileSync(
+      next,
+      CLAIMS.replace('version: 1.0.0', 'version: 1.1.0').replace('title: List jobs', 'title: Jobs'),
+    );
+    await ok(env, `extension install ${file}`);
+    await ok(env, `extension install ${next}`);
+    await ok(env, 'extension install magefan-blog');
+    expect(await ok(env, 'extension show acme-warranty@1.0.0')).toContain('GET /V1/acme/claims');
+
+    const enable = 'workspace extension enable harbor acme-warranty@1.0.0';
+    const no = await run(env, enable, 'n\n');
+    expect(no.code).toBe(1);
+    expect(no.out).toContain('Tools added');
+    expect((await json(env, 'workspace extension list harbor')).length).toBe(0);
+    await ok(env, enable, 'y\n');
+    expect((await run(env, `${enable} --yes`)).code).toBe(2);
+    expect((await run(env, 'workspace extension enable harbor acme-warranty --yes')).code).toBe(1);
+    await ok(env, 'workspace extension update harbor acme-warranty@1.1.0 --yes');
+    await ok(env, 'workspace extension rollback harbor acme-warranty --yes');
+    expect((await json(env, 'workspace extension list harbor'))[0]).toMatchObject({ version: '1.0.0' });
+    await ok(env, 'workspace extension disable harbor acme-warranty --yes');
+    await ok(env, 'extension uninstall acme-warranty@1.1.0');
+  });
+
+  it('reads an admin password from standard input, and wraps again with a new key', async () => {
+    const env = local('keys.db');
+    await ok(env, 'init --name Ada --email ada@example.com');
+    await setUp(env);
+    await ok(
+      env,
+      'credential add --store shop --name token --kind bearer --secret-stdin',
+      'invented-token-9999\n',
+    );
+    await ok(env, 'credential replace main --secret-stdin', `${Object.values(SECRETS).join('\n')}\n`);
+    const nextKey = await ok(env, 'key generate --version 2');
+    const rotated = {
+      ...env,
+      SAB_MASTER_KEY: nextKey,
+      SAB_MASTER_KEY_PREVIOUS: env['SAB_MASTER_KEY'] as string,
+    };
+    expect(await ok(rotated, 'key rotate')).toContain('Wrapped 2 secret(s) with key version 2');
+    expect(printed.join('\n')).not.toContain('invented-token-9999');
+  });
+});
+
+describe('what admin refuses', () => {
+  it('takes no secret as an argument and repeats none', async () => {
+    const secret = 'invented-secret-value-123';
+    for (const args of [
+      `credential add --token ${secret}`,
+      `credential add --password=${secret}`,
+      `credential add --consumer-secret ${secret}`,
+      `credential add --store shop --name x --kind bearer --secret-env ${secret}`,
+      `user add --unknown ${secret}`,
+      `user add ${secret}`,
+      secret,
+    ]) {
+      const r = await run(local('refused.db'), args);
+      expect(r.code, args).not.toBe(0);
+      expect(r.out + r.err, args).not.toContain(secret);
+    }
+  });
+
+  it('needs an owner, one target and a safe address', async () => {
+    expect((await run(local('empty.db'), 'user list')).err).toContain('admin init');
+    const both = { ...local('empty.db'), SAB_ADMIN_URL: 'https://bridge.example.com' };
+    expect((await run(both, 'user list')).err).toContain('--local or --remote');
+    const token = `saba_${'a'.repeat(43)}`;
+    for (const url of ['http://bridge.example.com', 'http://x.localhost', 'https://u:p@bridge.example.com'])
+      expect((await run({ SAB_ADMIN_URL: url, SAB_ADMIN_TOKEN: token }, 'user list')).code, url).toBe(2);
+    expect((await run({}, 'help')).out).toContain('workspace extension rollback');
+    expect((await run({}, 'init --name A --email a@example.com --remote')).code).toBe(2);
+  });
+});
+
+describe('admin of a running server', () => {
+  it('does over the network what it does on the database, and writes control characters out', async () => {
+    const env = local('remote.db');
+    const token = await ok(env, 'init --name Ada --email ada@example.com --token-only');
+    // The server checks the Host header against its public address, so the port must be known.
+    const spare = createServer();
+    await new Promise<void>((resolve) => spare.listen(0, '127.0.0.1', resolve));
+    const { port } = spare.address() as AddressInfo;
+    await new Promise((resolve) => spare.close(resolve));
+    const url = `http://127.0.0.1:${port}`;
+    const handle = await startServe({
+      ...env,
+      SAB_PUBLIC_URL: url,
+      SAB_LISTEN: `127.0.0.1:${port}`,
+      SAB_LOG_LEVEL: 'error',
+    });
+    try {
+      const remote = { SAB_ADMIN_URL: url, SAB_ADMIN_TOKEN: token };
+      await setUp(remote);
+      expect(await ok(remote, 'workspace list')).toContain('harbor');
+      const bad = await run(remote, 'user add --name a\u202eb --email x@example.com');
+      expect(bad.code).toBe(1);
+      expect(bad.err).toContain('control characters');
+      const wrong = await run({ ...remote, SAB_ADMIN_TOKEN: `saba_${'a'.repeat(43)}` }, 'user list');
+      expect(wrong.err).toContain('SAB_UNAUTHENTICATED');
+      expect(wrong.err).not.toContain('a'.repeat(43));
+    } finally {
+      await handle.close();
+    }
+  });
+});
+
+it('closes the database when the command cannot start', async () => {
+  let closed = 0;
+  const runtime = {
+    deps: { storage: { users: { list: async () => ({ items: [] }) } } },
+    close: async () => {
+      closed++;
+    },
+  } as unknown as Runtime;
+  await expect(openLocal(runtime)).rejects.toThrow('no owner yet');
+  expect(closed).toBe(1);
+});

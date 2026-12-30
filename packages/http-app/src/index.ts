@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0
+// The team server as one web-standard app (ADR-0016). The admin API is mounted in `admin.ts`.
+export {
+  isAllowedDomain,
+  isLoopbackHost,
+  isPrivateAddress,
+  type StoreUrlPolicy,
+  storeUrlProblems,
+} from './addresses.ts';
+export { bootstrapOwner } from './admin/bootstrap.ts';
+export { ADMIN_PATH, adminApi } from './admin/index.ts';
+export { createApp } from './app.ts';
+export { appendAudit, purgeAudit, type ToolAuditContext } from './audit.ts';
+export { checkStores, storeProblems } from './boot.ts';
+export { HttpCode } from './codes.ts';
+export {
+  type AppConfig,
+  type AppDeps,
+  DEFAULT_MAX_REQUEST_BYTES,
+  DEFAULT_RATE_LIMITS,
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  type RateLimits,
+} from './deps.ts';
+export {
+  busy,
+  errorResponse,
+  type HttpErrorOptions,
+  rateLimited,
+  retryAfterSeconds,
+  unauthorized,
+} from './http.ts';
+export { createLineThrottle, type LineThrottle, suppressedField } from './line-throttle.ts';
+export type { AppVariables } from './mcp.ts';
+export { createRegistries, type Registries } from './registries.ts';
+export { clientBucket, failureBucket } from './security.ts';
+export { createSecurityLog, type KnownRefusal, type SecurityLog } from './security-log.ts';
+export { type AppServices, createAppServices, type FailedSignIns, WINDOW_MS } from './services.ts';
+export { createStoreAccess, type StoreAccess } from './stores.ts';
+export { createWorkspaces, LOOK, type WorkspaceState, type Workspaces } from './workspaces.ts';

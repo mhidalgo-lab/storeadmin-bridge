@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: Apache-2.0
+import { describe, expect, it } from 'vitest';
+import { ConfigError } from '../src/config.ts';
+import { parseListen, parseServeEnv } from '../src/serve/env.ts';
+
+const KEY = `v1:${'A'.repeat(43)}`;
+const BASE = {
+  SAB_DATABASE: '/var/lib/bridge.db',
+  SAB_MASTER_KEY: KEY,
+  SAB_PUBLIC_URL: 'https://bridge.example.com',
+};
+
+const fails = (env: Record<string, string>): string => {
+  try {
+    parseServeEnv(env);
+  } catch (e) {
+    expect(e).toBeInstanceOf(ConfigError);
+    return (e as Error).message;
+  }
+  throw new Error('expected a ConfigError');
+};
+
+describe('serve environment', () => {
+  it('reads the settings with their defaults', () => {
+    const c = parseServeEnv(BASE);
+    expect(c.listen).toEqual({ host: '127.0.0.1', port: 8787 });
+    expect(c.app).toMatchObject({
+      publicUrl: 'https://bridge.example.com',
+      auditRetentionDays: 90,
+      testMode: false,
+      allowPrivateAddresses: false,
+      allowedDomains: [],
+      concurrency: 3,
+      rateLimits: {
+        perUserPerMinute: 300,
+        perDevicePerMinute: 120,
+        perAdminPerMinute: 120,
+        authFailuresPerMinute: 30,
+      },
+    });
+    expect(c.trustedProxies).toEqual([]);
+  });
+
+  it('reads every optional setting', () => {
+    const c = parseServeEnv({
+      ...BASE,
+      SAB_LISTEN: '0.0.0.0:9000',
+      SAB_MASTER_KEY_PREVIOUS: `v2:${'A'.repeat(43)}`,
+      SAB_ALLOWED_STORE_DOMAINS: 'Shop.Example.com, other.example.org',
+      SAB_ALLOW_PRIVATE_ADDRESSES: 'true',
+      SAB_AUDIT_RETENTION_DAYS: '30',
+      SAB_TRUSTED_PROXIES: '10.0.0.0/8',
+      SAB_TEST_MODE: 'true',
+      SAB_CALL_BUDGET: '5',
+      SAB_CONCURRENCY: '2',
+      SAB_LOG_LEVEL: 'debug',
+    });
+    expect(c.listen).toEqual({ host: '0.0.0.0', port: 9000 });
+    expect(c.app.allowedDomains).toEqual(['shop.example.com', 'other.example.org']);
+    expect(c.app.allowPrivateAddresses && c.app.testMode).toBe(true);
+    expect(c.app.limits.callBudget).toBe(5);
+    expect(c.app.concurrency).toBe(2);
+    expect(c.trustedProxies).toHaveLength(1);
+    expect(c.logLevel).toBe('debug');
+  });
+
+  it('refuses what is missing, wrong or unknown, naming the setting and never the value', () => {
+    expect(fails({ SAB_PUBLIC_URL: BASE.SAB_PUBLIC_URL })).toMatch(/SAB_DATABASE is not set/);
+    expect(fails({ SAB_DATABASE: 'x' })).toMatch(/SAB_PUBLIC_URL is not set/);
+    for (const [name, value] of [
+      ['SAB_PUBLIC_URL', 'ftp://private-value'],
+      ['SAB_PUBLIC_URL', 'https://bridge.example.com/private-value'],
+      ['SAB_LISTEN', 'private-value'],
+      ['SAB_ALLOWED_STORE_DOMAINS', 'private-value/x'],
+      ['SAB_TEST_MODE', 'private-value'],
+      ['SAB_AUDIT_RETENTION_DAYS', '0'],
+      ['SAB_TRUSTED_PROXIES', 'private-value'],
+    ] as const) {
+      const message = fails({ ...BASE, [name]: value });
+      expect(message).toContain(name);
+      expect(message).not.toContain('private-value');
+    }
+    // A store or a credential never comes from the environment of a team server.
+    for (const name of ['SAB_URL', 'SAB_ACCESS_TOKEN', 'SAB_ADMIN_PASSWORD', 'SAB_DATABSE'])
+      expect(fails({ ...BASE, [name]: 'private-value' })).toContain(`Unknown setting: ${name}`);
+  });
+
+  it('reads every form of the listen address', () => {
+    expect(parseListen('8080')).toEqual({ host: '127.0.0.1', port: 8080 });
+    expect(parseListen(':8080')).toEqual({ host: '127.0.0.1', port: 8080 });
+    expect(parseListen('[::]:8080')).toEqual({ host: '::', port: 8080 });
+    expect(() => parseListen('host:70000')).toThrow(ConfigError);
+  });
+});

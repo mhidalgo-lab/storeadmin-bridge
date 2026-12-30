@@ -7,6 +7,8 @@ Rules for anyone changing this repository, human or coding agent. They hold unle
 | Path | What |
 |---|---|
 | `packages/core` | Everything domain and MCP: tools, registry, output contract, errors, limits. **Web runtime only.** |
+| `packages/storage`, `packages/auth`, `packages/http-app` | The team server: records, secrets and tokens, the HTTP app (ADR-0016). **Web runtime only.** |
+| `packages/storage-sqlite` | The SQLite driver, for Node. |
 | `apps/cli` | `storeadmin-bridge`, the published npm package. Bundles core. Node only code goes here. |
 | `plugins/storeadmin-bridge` | The Claude Code plugin: server entry, commands and skills. |
 | `docker/` | The container image (distroless, non-root). |
@@ -24,7 +26,7 @@ pnpm lint          # biome + runtime imports + SPDX + leftover names + denylist 
 pnpm typecheck
 pnpm test
 pnpm eval:router   # do the tool descriptions still match the questions people ask
-pnpm build && pnpm smoke:stdio && pnpm check:package
+pnpm build && pnpm smoke:stdio && pnpm check:package && pnpm check:guide
 pnpm smoke:docker  # builds the image and tests it (skips without Docker locally; CI never skips)
 ```
 

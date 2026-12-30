@@ -67,6 +67,25 @@ function cut(value: unknown, fields: string): unknown {
   return one(value);
 }
 
+/** SQL LIKE without upper and lower case: `%` is any text, `_` one character, and a backslash makes either plain. */
+function like(pattern: string, text: string): boolean {
+  const parts = pattern.toLowerCase().match(/\\?[\s\S]/g) ?? [];
+  const chars = [...text.toLowerCase()];
+  // reach[i]: the parts so far match the first i characters.
+  let reach = chars.map(() => false);
+  reach.unshift(true);
+  for (const part of parts) {
+    if (part === '%') {
+      const first = reach.indexOf(true);
+      reach = reach.map((_, i) => first >= 0 && i >= first);
+    } else
+      reach = reach.map(
+        (_, i) => i > 0 && reach[i - 1] === true && (part === '_' || part.slice(-1) === chars[i - 1]),
+      );
+  }
+  return reach[chars.length] === true;
+}
+
 export function search(rows: readonly Row[], q: URLSearchParams): FakeReply {
   let found = [...rows];
   const key = (g: number, f: number, k: string) => `searchCriteria[filterGroups][${g}][filters][${f}][${k}]`;
@@ -92,17 +111,13 @@ export function search(rows: readonly Row[], q: URLSearchParams): FakeReply {
           400,
           { message: `SQLSTATE[42S22]: Column not found: '${field}', query was: SELECT * FROM secret_table` },
         ];
-      const like = new RegExp(
-        `^${value.replace(/\\?[\s\S]/g, (c) => (c === '%' ? '[\\s\\S]*' : c === '_' ? '.' : c.slice(-1).replace(/[^\w ]/g, '\\$&')))}$`,
-        'i',
-      );
       tests.push((r) =>
         (held(r, field) ?? []).some((x) => {
           const v = String(x);
           if (condition === 'in') return value.split(',').includes(v);
           if (condition === 'gteq') return v >= value;
           if (condition === 'lteq') return v <= value;
-          return condition === 'like' ? like.test(v) : v === value;
+          return condition === 'like' ? like(value, v) : v === value;
         }),
       );
     }

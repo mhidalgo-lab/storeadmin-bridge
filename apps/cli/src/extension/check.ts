@@ -75,7 +75,7 @@ const aboutArguments = (op: ManifestOperation): string[] =>
     return parts.length === 0 ? [] : [`${name}: ${parts.join(' ')}`];
   });
 
-function describe({ manifest: m, digest }: Extension, io: Io): void {
+export function describe({ manifest: m, digest }: Extension, io: Io): void {
   io.out(`${m.id} ${m.version}: ${m.title}`);
   io.out(`${digest}`);
   if (m.requires !== undefined) io.out(`For ${m.requires.modules.join(', ')}`);

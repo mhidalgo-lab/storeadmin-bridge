@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: Apache-2.0
+// Opens what a team server needs and fails closed: the master key, the database, every stored secret and every store
+// address. Messages name settings and records, never values.
+import { KeyError, type Keyring, loadKeyring, openCredential } from '@storeadmin-bridge/auth';
+import { type FetchLike, type Logger, systemClock, webCryptoRandom } from '@storeadmin-bridge/core';
+import { type AppDeps, checkStores, isLoopbackHost, isPrivateAddress } from '@storeadmin-bridge/http-app';
+import type { Storage } from '@storeadmin-bridge/storage';
+import { looseFileModes, openSqliteStorage } from '@storeadmin-bridge/storage-sqlite';
+import { ConfigError } from '../config.ts';
+import { bundledExtensionInfos } from '../extension/load.ts';
+import { clientAddress, proxyReportsHttp } from './client-address.ts';
+import { dnsCheckedFetch, type Resolver, resolveAll } from './dns-fetch.ts';
+import type { ServeConfig } from './env.ts';
+
+export interface Runtime {
+  readonly deps: AppDeps;
+  close(): Promise<void>;
+}
+
+export interface OpenOptions {
+  readonly logger: Logger;
+  /** Test hooks: DNS and the request to a store. */
+  readonly resolve?: Resolver;
+  readonly fetch?: FetchLike;
+  /** `false`: what is stored is not checked, so that `admin` can open a database in order to repair it. */
+  readonly verify?: boolean;
+}
+
+export async function loadKeys(config: ServeConfig): Promise<Keyring> {
+  try {
+    return await loadKeyring({
+      ...(config.masterKey === undefined ? {} : { current: config.masterKey }),
+      ...(config.masterKeyPrevious === undefined ? {} : { previous: config.masterKeyPrevious }),
+    });
+  } catch (error) {
+    // The hint names variables; neither text holds key material.
+    if (error instanceof KeyError) throw new ConfigError(`${error.message} ${error.hint}`);
+    throw error;
+  }
+}
+
+/** Test mode against a loopback store: nothing leaves the machine. */
+const staysLocal = (config: ServeConfig, host: string): boolean =>
+  config.app.testMode && isLoopbackHost(host);
+
+/** Whether any address of the host is private. */
+export function privateAddressCheck(
+  config: ServeConfig,
+  resolve: Resolver = resolveAll,
+): (hostname: string) => Promise<boolean> {
+  return async (hostname) => {
+    const host = hostname.replace(/^\[|\]$/g, '');
+    if (staysLocal(config, host)) return false;
+    if (/^[\d.]+$/.test(host) || host.includes(':')) return isPrivateAddress(host);
+    return (await resolve(host)).some((address) => isPrivateAddress(address));
+  };
+}
+
+/** A wrong key is found at start, not at the first tool call. */
+async function secretProblems(storage: Storage, keyring: Keyring): Promise<string[]> {
+  const out: string[] = [];
+  let after: string | undefined;
+  do {
+    const page = await storage.credentials.list({ limit: 100, ...(after === undefined ? {} : { after }) });
+    for (const credential of page.items)
+      try {
+        const store = await storage.stores.get(credential.storeId);
+        await openCredential(keyring, credential, store?.url ?? '');
+      } catch (error) {
+        if (!(error instanceof KeyError)) throw error;
+        out.push(`credential "${credential.name}": ${error.message} ${error.hint}`);
+      }
+    after = page.next;
+  } while (after !== undefined);
+  return out;
+}
+
+type Socket = { incoming?: { socket?: { remoteAddress?: string } } } | undefined;
+const socketAddress = (env: unknown): string | undefined => (env as Socket)?.incoming?.socket?.remoteAddress;
+
+async function openStorage(path: string): Promise<Storage> {
+  let storage: Storage;
+  try {
+    storage = openSqliteStorage(path);
+  } catch {
+    throw new ConfigError(
+      'SAB_DATABASE cannot be opened. Check that the path is right, that its folder exists and that this user may read and write the file.',
+    );
+  }
+  try {
+    await storage.migrate();
+  } catch {
+    await storage.close().catch(() => undefined);
+    throw new ConfigError(
+      'The database could not be opened or migrated. Check that SAB_DATABASE is a database of this server, written by this version or an older one.',
+    );
+  }
+  return storage;
+}
+
+export async function openRuntime(config: ServeConfig, options: OpenOptions): Promise<Runtime> {
+  const { logger } = options;
+  const keyring = await loadKeys(config);
+  const storage = await openStorage(config.database);
+  try {
+    const loose = looseFileModes(config.database);
+    if (loose.length > 0)
+      logger.warn('database files are open to other users of this host', {
+        files: loose.map((f) => `${f.file} (${f.mode})`),
+        hint: 'They hold sealed secrets and personal data: chmod 600 them, unless a group needs them on purpose.',
+      });
+    const deps: AppDeps = {
+      storage,
+      keyring,
+      config: config.app,
+      fetch: dnsCheckedFetch({
+        allowPrivateAddresses: config.app.allowPrivateAddresses,
+        skip: (host) => staysLocal(config, host),
+        logger,
+        ...(options.resolve === undefined ? {} : { resolve: options.resolve }),
+        ...(options.fetch === undefined ? {} : { inner: options.fetch }),
+      }),
+      clock: systemClock,
+      random: webCryptoRandom,
+      logger,
+      bundledExtensions: await bundledExtensionInfos(),
+      ...(config.app.allowPrivateAddresses
+        ? {}
+        : { resolvesToPrivate: privateAddressCheck(config, options.resolve) }),
+      // The socket's address; forwarding headers only from a configured reverse proxy.
+      clientAddress: (request, env) =>
+        clientAddress(socketAddress(env), request.headers.get('x-forwarded-for'), config.trustedProxies),
+      reportsPlainHttp: (request, env) =>
+        proxyReportsHttp(socketAddress(env), request.headers.get('x-forwarded-proto'), config.trustedProxies),
+    };
+    const problems =
+      options.verify === false
+        ? []
+        : [...(await secretProblems(storage, keyring)), ...(await checkStores(deps))];
+    if (problems.length > 0)
+      throw new ConfigError(
+        `The server does not start: ${problems.length} problem(s) with what is stored.\n${problems.map((p) => `  - ${p}`).join('\n')}`,
+      );
+    return { deps, close: () => storage.close() };
+  } catch (error) {
+    await storage.close().catch(() => undefined);
+    throw error;
+  }
+}

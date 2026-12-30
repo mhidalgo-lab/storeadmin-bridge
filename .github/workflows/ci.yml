@@ -49,6 +49,7 @@ jobs:
       - run: pnpm eval:router
       - run: pnpm build
       - run: pnpm smoke:stdio
+      - run: pnpm check:guide
       - run: pnpm check:package
 
   # macOS runners are scarce: jobs waited 15 minutes and were cancelled without starting. Pull requests run Windows only;

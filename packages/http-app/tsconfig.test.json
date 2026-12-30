@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "lib": ["es2023", "dom"],
+    "resolveJsonModule": true,
+    "isolatedDeclarations": false,
+    "customConditions": [],
+    "paths": {
+      "@storeadmin-bridge/core": ["../core/src/index.ts"],
+      "@storeadmin-bridge/storage": ["../storage/src/index.ts"],
+      "@storeadmin-bridge/auth": ["../auth/src/index.ts"],
+      "@storeadmin-bridge/storage-sqlite": ["../storage-sqlite/src/index.ts"]
+    }
+  },
+  "include": ["src", "test"]
+}
