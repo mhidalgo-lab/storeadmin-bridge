@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: Apache-2.0
+// One AccessRow (read in one round trip) becomes the connection a request uses (ADR-0016). Effective is what the
+// workspace and the grant both allow. Anything inconsistent is refused here, never guessed at.
+import {
+  BUILT_IN_PACKS,
+  CONNECTION_NAME_RE,
+  type Connection,
+  type Credential,
+  normaliseStoreUrl,
+  STORE_VIEW_RE,
+  type StoreLimit,
+} from '@storeadmin-bridge/core';
+import type { AccessRow, StoreLimitRecord } from '@storeadmin-bridge/storage';
+import type { Keyring } from './keyring.ts';
+import { openCredential } from './secrets.ts';
+import { isLive } from './tokens.ts';
+
+export interface ResolvedAccess {
+  readonly connection: Connection;
+  readonly userId: string;
+  readonly tokenId: string;
+  readonly workspaceId: string;
+}
+
+export type ResolveErrorCode = 'token-not-live' | 'user-disabled' | 'inconsistent' | 'invalid-connection';
+
+/** A row that cannot become a connection. Messages name our own fields and never carry a secret or a stored text. */
+export class ResolveError extends Error {
+  readonly code: ResolveErrorCode;
+  constructor(code: ResolveErrorCode, message: string) {
+    super(message);
+    this.name = 'ResolveError';
+    this.code = code;
+  }
+}
+
+const invalid = (what: string): never => {
+  throw new ResolveError('invalid-connection', `The workspace does not describe a connection: ${what}.`);
+};
+
+/** A limit that cannot be read as written must never become no limit. */
+function storeLimit(record: StoreLimitRecord): StoreLimit {
+  const codes = (list: unknown): readonly string[] => {
+    if (!Array.isArray(list) || !list.every((c) => typeof c === 'string' && STORE_VIEW_RE.test(c)))
+      return invalid('the store limit');
+    return Object.freeze([...(list as string[])]);
+  };
+  const websites = codes(record.websites);
+  const storeViews = codes(record.storeViews);
+  if (websites.length + storeViews.length === 0) return invalid('the store limit');
+  return Object.freeze({ websites, storeViews });
+}
+
+export async function resolveAccess(row: AccessRow, keyring: Keyring, now: number): Promise<ResolvedAccess> {
+  const { token, user, workspace, grant, store, credential } = row;
+  if (token.kind !== 'device' || !isLive(token, now))
+    throw new ResolveError('token-not-live', 'The token is not live.');
+  if (user.disabledAt !== undefined) throw new ResolveError('user-disabled', 'The user is disabled.');
+  if (
+    token.userId !== user.id ||
+    token.workspaceId !== workspace.id ||
+    grant.userId !== user.id ||
+    grant.workspaceId !== workspace.id ||
+    workspace.storeId !== store.id ||
+    workspace.credentialId !== credential.id ||
+    credential.storeId !== store.id ||
+    row.extensions.some((e) => e.workspaceId !== workspace.id)
+  )
+    throw new ResolveError('inconsistent', 'The records of this access do not belong together.');
+  if (!CONNECTION_NAME_RE.test(workspace.slug)) return invalid('the workspace name');
+  const url = normaliseStoreUrl(store.url);
+  if ('problem' in url) return invalid('the store address');
+  if (workspace.storeView !== undefined && !STORE_VIEW_RE.test(workspace.storeView))
+    return invalid('the store view');
+  const limit = grant.storeLimit === undefined ? undefined : storeLimit(grant.storeLimit);
+  let signIn: Credential;
+  try {
+    signIn = await openCredential(keyring, credential, store.url);
+  } catch {
+    return invalid('the stored secret cannot be opened');
+  }
+  const connection: Connection = Object.freeze({
+    name: workspace.slug,
+    // Changes with every new secret, so that nothing remembered of the old one is used.
+    key: `${credential.id}:${credential.revision}`,
+    url: url.url,
+    platform: 'self-managed',
+    credential: signIn,
+    ...(workspace.storeView === undefined ? {} : { storeView: workspace.storeView }),
+    packs: Object.freeze(
+      BUILT_IN_PACKS.map((p) => p.id).filter((p) => workspace.packs.includes(p) && grant.packs.includes(p)),
+    ),
+    extensions: Object.freeze(
+      row.extensions.map((e) => e.extensionId).filter((id) => grant.extensions.includes(id)),
+    ),
+    customerData:
+      workspace.customerData === true && grant.customerData === true && token.customerData === true,
+    ...(limit === undefined ? {} : { storeLimit: limit }),
+  });
+  return { connection, userId: user.id, tokenId: token.id, workspaceId: workspace.id };
+}

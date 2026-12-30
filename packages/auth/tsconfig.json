@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": [],
+    "lib": ["es2023", "webworker"],
+    "resolveJsonModule": true,
+    "customConditions": [],
+    "paths": {
+      "@storeadmin-bridge/core": ["../core/src/index.ts"],
+      "@storeadmin-bridge/storage": ["../storage/src/index.ts"]
+    }
+  },
+  "include": ["src", "test"]
+}

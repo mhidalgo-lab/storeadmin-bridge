@@ -235,6 +235,22 @@ importers:
         specifier: 0.23.8
         version: 0.23.8(typescript@7.0.2)
 
+  packages/auth:
+    dependencies:
+      '@storeadmin-bridge/core':
+        specifier: workspace:*
+        version: link:../core
+      '@storeadmin-bridge/storage':
+        specifier: workspace:*
+        version: link:../storage
+    devDependencies:
+      fast-check:
+        specifier: 4.11.0
+        version: 4.11.0
+      tsdown:
+        specifier: 0.23.8
+        version: 0.23.8(typescript@7.0.2)
+
   packages/core:
     dependencies:
       '@modelcontextprotocol/server':
@@ -250,6 +266,22 @@ importers:
       fast-check:
         specifier: 4.11.0
         version: 4.11.0
+      tsdown:
+        specifier: 0.23.8
+        version: 0.23.8(typescript@7.0.2)
+
+  packages/storage:
+    devDependencies:
+      tsdown:
+        specifier: 0.23.8
+        version: 0.23.8(typescript@7.0.2)
+
+  packages/storage-sqlite:
+    dependencies:
+      '@storeadmin-bridge/storage':
+        specifier: workspace:*
+        version: link:../storage
+    devDependencies:
       tsdown:
         specifier: 0.23.8
         version: 0.23.8(typescript@7.0.2)
