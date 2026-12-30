@@ -8,6 +8,7 @@ import { readCapped, retryAfterMs, throwIfStopped, waitUnlessStopped } from '../
 import { redact } from '../redact.ts';
 import { statusError } from './admin-login.ts';
 import { at, pickFields, type Row, rowsOf } from './answer.ts';
+import { connectionKey } from './connection.ts';
 import { type OperationInput, type Paging, paramValues, restRequest } from './request.ts';
 import { transportError } from './send.ts';
 import type { StoreSession } from './session.ts';
@@ -77,6 +78,46 @@ async function receive(res: Response, ctx: ToolContext): Promise<Received> {
   }
 }
 
+/** The shared limits of the credential, or a refusal: what cannot be checked is not let through (ADR-0016). */
+async function throughGate(
+  ctx: ToolContext,
+  session: StoreSession,
+  send: () => Promise<Received>,
+): Promise<Received> {
+  const gate = ctx.gate;
+  if (gate === undefined) return send();
+  const key = connectionKey(session.connection);
+  let release: () => Promise<void>;
+  try {
+    release = await gate.enter(key, ctx.callerKey, ctx.signal);
+  } catch (error) {
+    if (isSabError(error)) throw error;
+    ctx.logger.error('the shared limits could not be checked', { error });
+    throw new SabError(
+      ErrorCode.RateLimited,
+      'This server could not check its limits, so nothing was sent.',
+      {
+        hint: 'Try again in a moment. If it stays, tell the person who manages this server.',
+        cause: error,
+      },
+    );
+  }
+  try {
+    const got = await send();
+    const asked = got.status === 429 || got.status === 503 ? got.headers.get('retry-after') : null;
+    const wait = retryAfterMs(asked, ctx.clock.now());
+    // Before the slot is given back, so that nobody slips in ahead of the pause.
+    if (wait !== undefined) await gate.backoff(key, wait).catch(() => undefined);
+    return got;
+  } finally {
+    await release().catch(() => undefined);
+  }
+}
+
+/** The store has no such record. Also the answer for one outside the limit of a person (ADR-0017). */
+export const noSuchRecord = (hint = 'Check the id or number, and the store view.'): SabError =>
+  new SabError(ErrorCode.NotFound, 'The store has no such record.', { hint });
+
 /** Sends until there is an answer worth reading. Every attempt spends the call's budget. */
 async function withRetries(
   ctx: ToolContext,
@@ -97,7 +138,10 @@ async function withRetries(
     let wait: number | undefined;
     const started = ctx.clock.now();
     try {
-      const got = await session.limiter.run(async () => receive(await attempt(), ctx), ctx.signal);
+      const got = await session.limiter.run(
+        () => throughGate(ctx, session, async () => receive(await attempt(), ctx)),
+        ctx.signal,
+      );
       log.debug('answer', { status: got.status, ms: ctx.clock.now() - started, attempt: n });
       if (!RETRY_STATUS.has(got.status)) return got;
       last = undefined;
@@ -156,11 +200,11 @@ function restFailure(op: Operation, got: Received, inView: boolean): SabError {
           ...upstreamDetails(body),
         },
       );
-    return new SabError(ErrorCode.NotFound, 'The store has no such record.', {
-      hint: isPaged(op)
+    return noSuchRecord(
+      isPaged(op)
         ? 'Check the id or number, and the store view. If it exists, a record in its list may be broken: try a smaller limit.'
-        : 'Check the id or number, and the store view.',
-    });
+        : undefined,
+    );
   }
   const said = textAt(body, 'message');
   if (status === 400 && inView && NO_VIEW_REST_RE.test(said)) return noSuchView();
@@ -224,7 +268,7 @@ export async function runOperation(
     if (!got.json) throw unexpected();
     body = got.body;
   }
-  return readAnswer(op, body, input.fields, paging);
+  return readAnswer(op, body, input.fields, paging, input.all === true);
 }
 
 function readAnswer(
@@ -232,6 +276,7 @@ function readAnswer(
   received: unknown,
   fields: readonly string[],
   paging: Paging,
+  whole: boolean,
 ): OperationResult {
   const answer = op.answer;
   let body = received;
@@ -264,7 +309,7 @@ function readAnswer(
   const paged = isPaged(op);
   const all = found.map((r) => pickFields(r !== null && typeof r !== 'object' ? { value: r } : r, fields));
   const start = paged ? 0 : (paging.page - 1) * paging.limit;
-  const rows = all.slice(start, start + paging.limit);
+  const rows = whole && !paged ? all : all.slice(start, start + paging.limit);
   const counted = at(body, answer?.total ?? 'total_count');
   // An empty text is not zero: the rows would be dropped.
   const reported =

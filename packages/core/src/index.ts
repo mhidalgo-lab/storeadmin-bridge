@@ -9,6 +9,12 @@ export type { Condition, Filter, OperationInput } from './commerce/request.ts';
 export { type OperationResult, type RunOptions, runOperation } from './commerce/run.ts';
 export { restUrl } from './commerce/send.ts';
 export * from './commerce/session.ts';
+export {
+  STRUCTURE_TTL_MS,
+  type StoreStructure,
+  type Visible,
+  type VisibleView,
+} from './commerce/store-limit.ts';
 export * from './commerce/stores.ts';
 export * from './context.ts';
 export * from './errors.ts';
@@ -24,6 +30,7 @@ export { extensionInfo, extensionPack, servedDescription } from './extensions/ru
 export * from './extensions/text.ts';
 export * from './http/limiter.ts';
 export { readCapped } from './http/read.ts';
+export * from './http/upstream-gate.ts';
 export * from './logger.ts';
 export { type FetchLike, noRedirects, outboundFetch } from './outbound.ts';
 export { envelope, newEnvelopeId, UNTRUSTED_NOTICE } from './output/envelope.ts';
@@ -43,7 +50,7 @@ export {
   SERVER_INSTRUCTIONS,
   type ToolCallEvent,
 } from './server.ts';
-export { defineStoreTool, type StoreCall, type StoreToolSpec } from './store-tool.ts';
+export { type CallLimit, defineStoreTool, type StoreCall, type StoreToolSpec } from './store-tool.ts';
 export * from './tool.ts';
 export { ACCESS, type Access } from './tools/access.ts';
 export { BUILT_IN_PACKS, builtInRegistry } from './tools/index.ts';

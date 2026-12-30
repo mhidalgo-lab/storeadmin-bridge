@@ -11,7 +11,8 @@ import {
 import { fieldsParam } from './answer.ts';
 import { percentEncode } from './oauth.ts';
 
-export type Condition = 'eq' | 'in' | 'gteq' | 'lteq' | 'like';
+/** `under` is ours only, not of the manifest format: a category path and everything below it. */
+export type Condition = 'eq' | 'in' | 'gteq' | 'lteq' | 'like' | 'under';
 
 export interface Filter {
   readonly field: string;
@@ -34,10 +35,13 @@ export interface OperationInput {
   readonly storeView?: string;
   /** Id of a store view, for a parameter with `use: store_view`. 0: all of them. */
   readonly storeViewId?: number;
+  /** Every row of a list the store does not page, not only the first page. */
+  readonly all?: boolean;
 }
 
 const MAX_TEXT = 200;
-const MAX_LIST = 100;
+/** A tool takes at most 100; a limit to many store views may need more (ADR-0017). */
+const MAX_LIST = 500;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters is the point.
 const CONTROL_RE = /[\u0000-\u001F\u007F\p{Cs}]/u;
 
@@ -112,6 +116,19 @@ function bound(value: string, condition: 'gteq' | 'lteq'): string {
   return Number.isNaN(ms) ? value : new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
 }
 
+const literal = (v: string): string => v.replace(/[\\%_]/g, '\\$&');
+
+/** The filters of one group, of which one must match: `[value, condition]`. */
+function alternatives(f: Filter): Array<[string, string]> {
+  const value = filterValue(f);
+  return f.condition === 'under'
+    ? [
+        [value, 'eq'],
+        [`${literal(value)}/%`, 'like'],
+      ]
+    : [[value, f.condition]];
+}
+
 function filterValue(f: Filter): string {
   if (f.condition === 'in') {
     const list = Array.isArray(f.value) ? f.value : [f.value as string | number];
@@ -124,8 +141,8 @@ function filterValue(f: Filter): string {
   if (typeof f.value === 'object') throw invalid(f.field, 'must be one value');
   const v = text(f.field, f.value);
   // `%` and `_` are wildcards there: what a person types is meant as it is.
-  if (f.condition === 'like') return `%${v.replace(/[\\%_]/g, '\\$&')}%`;
-  return f.condition === 'eq' ? v : bound(v, f.condition);
+  if (f.condition === 'like') return `%${literal(v)}%`;
+  return f.condition === 'gteq' || f.condition === 'lteq' ? bound(v, f.condition) : v;
 }
 
 function searchQuery(
@@ -136,14 +153,13 @@ function searchQuery(
   const declared = op.search ?? {};
   const out: Array<[string, string]> = [];
   (input.filters ?? []).forEach((f, i) => {
-    if (!Object.hasOwn(declared, f.field) || !declared[f.field]?.includes(f.condition))
+    const needed = f.condition === 'under' ? (['eq', 'like'] as const) : [f.condition];
+    if (!Object.hasOwn(declared, f.field) || !needed.every((c) => declared[f.field]?.includes(c)))
       throw undeclared(op, `search ${f.field} ${f.condition}`);
-    const at = `searchCriteria[filterGroups][${i}][filters][0]`;
-    out.push(
-      [`${at}[field]`, f.field],
-      [`${at}[value]`, filterValue(f)],
-      [`${at}[conditionType]`, f.condition],
-    );
+    alternatives(f).forEach(([value, condition], n) => {
+      const at = `searchCriteria[filterGroups][${i}][filters][${n}]`;
+      out.push([`${at}[field]`, f.field], [`${at}[value]`, value], [`${at}[conditionType]`, condition]);
+    });
   });
   const sort = input.sort ?? (op.sort?.[0] === undefined ? undefined : { field: op.sort[0] });
   if (sort !== undefined) {
@@ -176,9 +192,12 @@ export function restRequest(
   paging: Paging,
 ): { readonly path: string; readonly query: Array<[string, string]> } {
   const values = paramValues(op, input, paging);
-  const path = op.rest
-    .slice(4)
-    .replace(/\{(\w+)\}/g, (_m, name: string) => percentEncode(String(values.get(name))));
+  const path = op.rest.slice(4).replace(/\{(\w+)\}/g, (_m, name: string) => {
+    const v = String(values.get(name));
+    // An address takes these as "one level up", also when they are encoded: it would be another endpoint.
+    if (v === '.' || v === '..') throw invalid(name, `may not be "${v}"`);
+    return percentEncode(v);
+  });
   if (DENIED_PATH_RE.test(path)) throw new Error(`${op.id}: this path is not allowed`);
   const query: Array<[string, string]> = [];
   for (const [name, v] of values) if (op.params?.[name]?.in === 'query') query.push([name, String(v)]);

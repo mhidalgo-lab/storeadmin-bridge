@@ -2,11 +2,18 @@
 // The shared part of every tool that reads a store: which connection and store view, whether the tool may be used
 // there, and a client bound to this call.
 import { z } from 'zod';
-import { type Connection, STORE_VIEW_RE } from './commerce/connection.ts';
+import { type Connection, connectionKey, STORE_VIEW_RE } from './commerce/connection.ts';
 import type { OperationInput } from './commerce/request.ts';
 import { type OperationResult, runOperation } from './commerce/run.ts';
+import {
+  notGranted,
+  storeStructure,
+  type Visible,
+  type VisibleView,
+  visibleIn,
+} from './commerce/store-limit.ts';
 import type { ToolContext } from './context.ts';
-import { ErrorCode, isSabError } from './errors.ts';
+import { ErrorCode, isSabError, SabError } from './errors.ts';
 import type { Operation } from './extensions/manifest.ts';
 import {
   defineTool,
@@ -15,16 +22,33 @@ import {
   type ToolDefinition,
   type ToolOutput,
 } from './tool.ts';
+import { toolNotGranted } from './toolset.ts';
 
 export interface StoreCall {
   readonly ctx: ToolContext;
   readonly connection: Connection;
   /** For summaries, such as `on "staging", store view "fr"`. Ours or checked by a strict pattern. */
   readonly where: string;
+  /** For a person with a limit: always one they may see, or none where a tool covers all of theirs. */
   readonly storeView: string | undefined;
+  /**
+   * Present for a person with a limit (ADR-0017). The tool must then narrow its searches to these, check every row, and
+   * leave out what it would say about other stores.
+   */
+  readonly visible?: CallLimit;
   /** Runs an operation in the store view of the call. */
   run(op: Operation, input: OperationInput): Promise<OperationResult>;
 }
+
+export interface CallLimit extends Visible {
+  /** The store view of this call. */
+  readonly view: VisibleView | undefined;
+  /** The one that requests are made in: always a visible one. */
+  readonly readIn: VisibleView;
+}
+
+/** Requests that reading what a person may see can add to a call. */
+const LIMIT_COST = 3;
 
 export interface StoreToolSpec<S extends z.ZodRawShape> {
   readonly name: string;
@@ -38,6 +62,13 @@ export interface StoreToolSpec<S extends z.ZodRawShape> {
    */
   readonly views?: 'read' | 'filter';
   readonly cost: number;
+  /** For a person with a limit. Default: `cost` and the three requests that resolve the limit. */
+  readonly limitedCost?: number;
+  /**
+   * What a person with a limit needs. `one` (default where values are read in a view): a single store view, the one
+   * named, else the default one if they may see it, else their only one. `any`: the tool covers all of theirs.
+   */
+  readonly limitView?: 'one' | 'any';
   /** Without one of these the tool cannot work, so it is not offered. */
   readonly needs: readonly Operation[];
   readonly input: S;
@@ -59,10 +90,36 @@ const COMMON_FILTER = {
   store_view: VIEW.describe('Only records of this store view, by its code. Default: all of them'),
 };
 
+const chooseView = (views: readonly VisibleView[]): SabError =>
+  new SabError(ErrorCode.InputInvalid, 'Name the store view to read in with store_view.', {
+    hint: `Yours: ${views
+      .slice(0, 20)
+      .map((v) => v.code)
+      .join(', ')}${views.length > 20 ? ', and more: see list_stores' : ''}.`,
+  });
+
+/** What the store said about an error may name another store: a person with a limit does not get it. */
+function withoutStoreDetails(error: unknown): unknown {
+  if (!isSabError(error) || error.details === undefined || error.localDetails) return error;
+  return new SabError(error.code, error.message, {
+    ...(error.hint === undefined ? {} : { hint: error.hint }),
+    final: error.final,
+    cause: error,
+  });
+}
+
 export function defineStoreTool<S extends z.ZodRawShape>(spec: StoreToolSpec<S>): ToolDefinition {
-  const { input, handler, views = 'read', ...rest } = spec;
+  const {
+    input,
+    handler,
+    views = 'read',
+    limitView = views === 'read' ? 'one' : 'any',
+    limitedCost = spec.cost + LIMIT_COST,
+    ...rest
+  } = spec;
   const tool: ToolDefinition = defineTool({
     ...rest,
+    limitedCost,
     kind: 'read',
     inputSchema: z.object({
       ...input,
@@ -72,32 +129,58 @@ export function defineStoreTool<S extends z.ZodRawShape>(spec: StoreToolSpec<S>)
       const a = args as { connection?: string; store_view?: string };
       const session = ctx.stores.session(a.connection);
       const { connection } = session;
+      const limit = connection.storeLimit;
       const profiles = ctx.toolset?.profiles;
-      profiles?.touch(connection.name);
+      profiles?.touch(connectionKey(connection));
       ctx.toolset?.check(tool, connection);
-      const storeView = a.store_view ?? (views === 'read' ? connection.storeView : undefined);
-      const readIn = views === 'read' ? storeView : undefined;
-      const everywhere = views === 'read' ? 'default store view' : 'all store views';
-      return handler(args as z.infer<z.ZodObject<S>>, {
-        ctx,
-        connection,
-        storeView,
-        where: `on "${connection.name}", ${storeView === undefined ? everywhere : `store view "${storeView}"`}`,
-        async run(op, given) {
-          try {
-            return await runOperation(
-              ctx,
-              session,
-              op,
-              readIn === undefined ? given : { storeView: readIn, ...given },
-            );
-          } catch (error) {
-            if (isSabError(error) && error.code === ErrorCode.NotSupported)
-              profiles?.routeMissing(connection.name);
-            throw error;
-          }
-        },
-      });
+      // Also where a host offered it by mistake.
+      if (limit !== undefined && tool.storeScope === 'hidden') throw toolNotGranted();
+      const run = async (op: Operation, given: OperationInput): Promise<OperationResult> => {
+        try {
+          return await runOperation(ctx, session, op, given);
+        } catch (error) {
+          if (isSabError(error) && error.code === ErrorCode.NotSupported)
+            profiles?.routeMissing(connectionKey(connection));
+          throw error;
+        }
+      };
+      const call = (
+        storeView: string | undefined,
+        readIn: string | undefined,
+        everywhere: string,
+        visible?: CallLimit,
+      ) =>
+        handler(args as z.infer<z.ZodObject<S>>, {
+          ctx,
+          connection,
+          storeView,
+          where: `on "${connection.name}", ${storeView === undefined ? everywhere : `store view "${storeView}"`}`,
+          ...(visible === undefined ? {} : { visible }),
+          run: (op, given) => run(op, readIn === undefined ? given : { storeView: readIn, ...given }),
+        });
+
+      if (limit === undefined) {
+        const storeView = a.store_view ?? (views === 'read' ? connection.storeView : undefined);
+        const everywhere = views === 'read' ? 'default store view' : 'all store views';
+        return call(storeView, views === 'read' ? storeView : undefined, everywhere);
+      }
+      try {
+        const visible = visibleIn(await storeStructure(ctx, connection, run), limit);
+        const named = visible.views.find((v) => v.code === a.store_view);
+        // An unknown code and one of another store get the same answer, before anything else is asked.
+        if (a.store_view !== undefined && named === undefined) throw notGranted();
+        const usual = visible.views.find((v) => v.code === connection.storeView);
+        let view = named;
+        if (view === undefined && limitView === 'one') {
+          view = usual ?? (visible.views.length === 1 ? visible.views[0] : undefined);
+          if (view === undefined) throw chooseView(visible.views);
+        }
+        const readIn =
+          view ?? usual ?? visible.views.find((v) => v.active) ?? (visible.views[0] as VisibleView);
+        return await call(view?.code, readIn.code, 'all your store views', { ...visible, view, readIn });
+      } catch (error) {
+        throw withoutStoreDetails(error);
+      }
     },
   });
   return tool;

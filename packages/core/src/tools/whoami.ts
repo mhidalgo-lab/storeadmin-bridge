@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from 'zod';
-import { type Connection, describeConnection, signInOf } from '../commerce/connection.ts';
+import { type Connection, connectionKey, describeConnection, signInOf } from '../commerce/connection.ts';
 import type { StoreProfile } from '../commerce/profile.ts';
 import type { ToolContext } from '../context.ts';
 import { shapeResult } from '../output/result.ts';
@@ -33,10 +33,20 @@ function profileLine(p: StoreProfile | undefined): string {
 }
 
 function describe(ctx: ToolContext, c: Connection) {
-  const p = ctx.toolset?.profiles?.get(c.name);
+  const p = ctx.toolset?.profiles?.get(connectionKey(c));
   const unavailable = ctx.toolset?.unavailable(c) ?? [];
+  const limit = c.storeLimit;
   return {
     ...describeConnection(c),
+    // The default view may be one they may not see: its code is only said when the limit names it.
+    ...(limit === undefined
+      ? {}
+      : {
+          ...(c.storeView === undefined || limit.storeViews.includes(c.storeView)
+            ? {}
+            : { storeView: '(not shown)' }),
+          storeLimit: { websites: limit.websites, storeViews: limit.storeViews },
+        }),
     signIn: signInOf(c),
     store:
       p === undefined
@@ -78,6 +88,15 @@ function unavailableNotes(name: string, d: ReturnType<typeof describe>): string[
   ];
 }
 
+function limitNote({ name, storeLimit }: Connection): string[] {
+  if (storeLimit === undefined) return [];
+  const codes = [
+    ...(storeLimit.websites.length === 0 ? [] : [`websites ${storeLimit.websites.join(', ')}`]),
+    ...(storeLimit.storeViews.length === 0 ? [] : [`store views ${storeLimit.storeViews.join(', ')}`]),
+  ];
+  return [`On ${name} you are limited to ${codes.join(' and ')}.`];
+}
+
 export const whoami: ToolDefinition = defineTool({
   name: 'whoami',
   title: 'Check server and connections',
@@ -102,7 +121,7 @@ export const whoami: ToolDefinition = defineTool({
       connection === undefined && !(refresh === true && stores.connections.length > 0)
         ? stores.connections
         : [stores.session(connection).connection];
-    if (refresh === true) for (const c of wanted) await toolset?.profiles?.refresh(c.name);
+    if (refresh === true) for (const c of wanted) await toolset?.profiles?.refresh(connectionKey(c));
     const listed = wanted.map((c) => describe(ctx, c));
     const n = stores.connections.length;
     return shapeResult(ctx, {
@@ -121,8 +140,9 @@ export const whoami: ToolDefinition = defineTool({
                     ? 'Adobe Commerce as a Cloud Service is not supported yet.'
                     : c.credential === undefined
                       ? 'It has no credential yet: set the four values of an integration, or an admin user. See docs/guide/getting-started.md.'
-                      : profileLine(toolset?.profiles?.get(c.name))
+                      : profileLine(toolset?.profiles?.get(connectionKey(c)))
                 }`,
+                ...limitNote(c),
                 ...unavailableNotes(c.name, d),
                 ...(d.extensions.length === 0
                   ? []
@@ -141,7 +161,7 @@ export const whoami: ToolDefinition = defineTool({
         version: VERSION,
         connections: listed,
         defaultConnection: stores.defaultName ?? null,
-        tools: ctx.grantedTools,
+        tools: toolset?.granted(ctx.grantedTools) ?? ctx.grantedTools,
       },
     });
   },

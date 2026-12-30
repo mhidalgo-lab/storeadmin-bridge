@@ -5,7 +5,7 @@ import { defineOperation, type Operation } from '../extensions/manifest.ts';
 import { shapeResult } from '../output/result.ts';
 import type { Pack } from '../registry.ts';
 import { defineStoreTool } from '../store-tool.ts';
-import { facts } from './catalog.ts';
+import { facts, readProduct } from './catalog.ts';
 import { attempt, list, num, recordIn, rowsIn, SKU, yes } from './shared.ts';
 
 export const stockItem: Operation = defineOperation('stock.item', {
@@ -34,12 +34,16 @@ const getStock = defineStoreTool({
   description:
     'Read the stock of one SKU: quantity in each inventory source, quantity that can still be sold in each stock (open orders taken off), and the settings for backorders and minimum quantity. For price and attributes use get_product; for why it cannot be bought use diagnose_product. Not paged. Up to 8 store requests.',
   pack: 'stock',
-  storeScope: 'global',
+  // With a limit the product is read first, and only the stocks of visible websites are shown (ADR-0017).
+  storeScope: 'check',
   cost: 3 + MAX_STOCKS,
   needs: [stockItem],
   input: { sku: SKU },
   async handler(args, call) {
     const { sku } = args;
+    const { visible } = call;
+    // Before anything about its stock: a product of another website answers like a missing one.
+    if (visible !== undefined) await readProduct(call, sku, ['sku']);
     const inAddress = !sku.includes('/');
     const [item, bySource, stockList] = await Promise.all([
       !inAddress
@@ -59,15 +63,18 @@ const getStock = defineStoreTool({
               ],
             })
             .then(recordIn),
-      attempt(
-        call
-          .run(sourceItems, {
-            fields: ['source_code', 'quantity', 'status'],
-            filters: [{ field: 'sku', condition: 'eq', value: sku }],
-            limit: 100,
-          })
-          .then(rowsIn),
-      ),
+      // Quantities per source are not shown with a limit, so they are not asked for.
+      visible === undefined
+        ? attempt(
+            call
+              .run(sourceItems, {
+                fields: ['source_code', 'quantity', 'status'],
+                filters: [{ field: 'sku', condition: 'eq', value: sku }],
+                limit: 100,
+              })
+              .then(rowsIn),
+          )
+        : undefined,
       attempt(
         call
           .run(stocks, {
@@ -82,12 +89,16 @@ const getStock = defineStoreTool({
       notes.push(
         'This SKU has a slash, so the store cannot be asked for its general quantity or for what can be sold.',
       );
+    // The general figure is that of the source "default", whichever website it serves. It is only shown with a limit
+    // where the store has no stocks at all.
+    const oneStock = 'failed' in stockList && stockList.failed === ErrorCode.NotSupported;
     const general =
       item === undefined
         ? {}
         : {
-            in_stock: yes(item['is_in_stock']),
-            quantity: item['qty'],
+            ...(visible === undefined || oneStock
+              ? { in_stock: yes(item['is_in_stock']), quantity: item['qty'] }
+              : {}),
             stock_is_managed: yes(item['manage_stock']),
             backorders: ['no', 'yes', 'yes, and the customer is told'][num(item['backorders'])] ?? 'unknown',
             out_of_stock_at: item['min_qty'],
@@ -96,14 +107,18 @@ const getStock = defineStoreTool({
             low_stock_notice_at: item['notify_stock_qty'],
           };
     const sources =
-      'failed' in bySource
+      bySource === undefined || 'failed' in bySource
         ? []
         : bySource.value.rows.map((r) => ({
             source: r['source_code'],
             quantity: r['quantity'],
             in_stock: yes(r['status']),
           }));
-    if ('failed' in bySource && 'failed' in stockList)
+    if (bySource === undefined) {
+      notes.push('Quantities per inventory source are not shown with your limit to some stores.');
+      if ('failed' in stockList)
+        notes.push(`The stocks could not be read (${stockList.failed}): how much can be sold is not known.`);
+    } else if ('failed' in bySource && 'failed' in stockList)
       notes.push(
         `Inventory sources could not be read (${bySource.failed}): the store does not use them, or the credential has no permission. Only the general figure is shown.`,
       );
@@ -118,7 +133,14 @@ const getStock = defineStoreTool({
     if (item !== undefined && !yes(item['manage_stock']))
       notes.push('Stock is not managed for this product: it can be sold without any.');
 
-    const known = !inAddress || 'failed' in stockList ? [] : stockList.value.rows;
+    const channels = (s: Row): unknown[] =>
+      list((s['extension_attributes'] as Row | undefined)?.['sales_channels'])
+        .map((c) => c['code'])
+        .filter((c) => visible === undefined || visible.websiteCodes.includes(c as string));
+    const known =
+      !inAddress || 'failed' in stockList
+        ? []
+        : stockList.value.rows.filter((s) => visible === undefined || channels(s).length > 0);
     if (known.length > MAX_STOCKS)
       notes.push(
         `The store has ${known.length} stocks; the quantity that can be sold is shown for ${MAX_STOCKS} of them.`,
@@ -135,9 +157,7 @@ const getStock = defineStoreTool({
         return {
           stock: s['name'],
           stock_id: s['stock_id'],
-          websites: list((s['extension_attributes'] as Row | undefined)?.['sales_channels']).map(
-            (c) => c['code'],
-          ),
+          websites: channels(s),
           can_be_sold: 'failed' in got ? undefined : got.value['value'],
         };
       }),
@@ -153,7 +173,7 @@ const getStock = defineStoreTool({
         `How much can be sold could not be read (${[...failures].join(', ')}): where it is empty it is not known.`,
       );
     return shapeResult(call.ctx, {
-      summary: `Stock of one product in ${sources.length} source(s) and ${perStock.length} stock(s), ${call.where}.`,
+      summary: `Stock of one product in ${visible === undefined ? `${sources.length} source(s) and ` : ''}${perStock.length} stock(s), ${call.where}.`,
       notes,
       blocks: [
         { source: 'general', rows: facts(general), columns: ['field', 'value'] },

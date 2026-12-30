@@ -2,12 +2,13 @@
 // Two questions that take several reads and some knowledge of the platform. Each check says pass, attention, fail or
 // unknown, and never guesses: what could not be read is unknown.
 import type { Row } from '../commerce/answer.ts';
+import { connectionKey } from '../commerce/connection.ts';
 import { hasModule } from '../commerce/profile.ts';
 import { ErrorCode, SabError } from '../errors.ts';
 import { defineOperation } from '../extensions/manifest.ts';
 import type { Pack } from '../registry.ts';
 import { defineStoreTool } from '../store-tool.ts';
-import { categoryIds, product, readProduct } from './catalog.ts';
+import { categoriesUnder, categoryIds, product, readProduct } from './catalog.ts';
 import { oneOrder, orders, WHICH_ORDER } from './orders.ts';
 import {
   attempt,
@@ -58,10 +59,17 @@ const diagnoseProduct = defineStoreTool({
       'extension_attributes.category_links.category_id',
       'custom_attributes',
     ]);
+    const { visible } = call;
+    const chosen = visible?.view;
     const [views, stock, storefront] = await Promise.all([
-      attempt(call.run(storeViews, { fields: ['code', 'website_id', 'is_active'], limit: 100 }).then(rowsIn)),
+      chosen !== undefined
+        ? undefined
+        : attempt(
+            call.run(storeViews, { fields: ['code', 'website_id', 'is_active'], limit: 100 }).then(rowsIn),
+          ),
+      // With a limit the general figures are not read: they may be those of another website's source.
       attempt(
-        sku.includes('/')
+        visible !== undefined || sku.includes('/')
           ? Promise.reject(new SabError(ErrorCode.NotSupported, 'A slash cannot go into the address.'))
           : call
               .run(stockItem, {
@@ -105,9 +113,16 @@ const diagnoseProduct = defineStoreTool({
     );
 
     const websiteIds = Array.isArray(more['website_ids'])
-      ? (more['website_ids'] as unknown[]).map(num)
+      ? (more['website_ids'] as unknown[])
+          .map(num)
+          .filter((id) => visible === undefined || visible.websiteIds.includes(id))
       : undefined;
-    const view = 'failed' in views ? undefined : views.value.rows.find((v) => v['code'] === call.storeView);
+    const view: Row | undefined =
+      chosen !== undefined
+        ? { website_id: chosen.websiteId, is_active: chosen.active }
+        : views === undefined || 'failed' in views
+          ? undefined
+          : views.value.rows.find((v) => v['code'] === call.storeView);
     if (websiteIds === undefined)
       checks.push(check('website', 'unknown', 'The store does not say which websites it is in.'));
     else if (websiteIds.length === 0)
@@ -131,12 +146,25 @@ const diagnoseProduct = defineStoreTool({
     if (view !== undefined && !yes(view['is_active']))
       checks.push(check('store view', 'fail', 'The store view itself is not active.'));
 
-    const inCategories = categoryIds(p).length;
-    checks.push(
-      inCategories > 0
-        ? check('categories', 'pass', `In ${inCategories} category(ies).`)
-        : check('categories', 'attention', 'In no category: only search or a direct link leads to it.'),
-    );
+    // With a limit only the tree of this store view counts: other categories belong to other stores.
+    const assigned =
+      chosen === undefined
+        ? { value: categoryIds(p) }
+        : await attempt(
+            categoriesUnder(
+              call,
+              categoryIds(p),
+              chosen.rootCategoryId === undefined ? [] : [chosen.rootCategoryId],
+            ),
+          );
+    if ('failed' in assigned)
+      checks.push(check('categories', 'unknown', `The categories could not be read (${assigned.failed}).`));
+    else
+      checks.push(
+        assigned.value.length > 0
+          ? check('categories', 'pass', `In ${assigned.value.length} category(ies).`)
+          : check('categories', 'attention', 'In no category: only search or a direct link leads to it.'),
+      );
     if (composite) checks.push(check('price', 'pass', 'The price comes from the products inside it.'));
     else
       checks.push(
@@ -150,7 +178,16 @@ const diagnoseProduct = defineStoreTool({
       'failed' in storefront
         ? undefined
         : storefront.value.rows.find((r) => String(r['sku']).toLowerCase() === sku.toLowerCase());
-    if ('failed' in stock)
+    if (visible !== undefined) {
+      const status = seen?.['stock_status'];
+      checks.push(
+        status === 'IN_STOCK'
+          ? check('stock', 'pass', 'The storefront of this store view shows it in stock.')
+          : status === 'OUT_OF_STOCK'
+            ? check('stock', 'fail', 'The storefront of this store view shows it as out of stock.')
+            : check('stock', 'unknown', 'Its stock is not known here: see get_stock.'),
+      );
+    } else if ('failed' in stock)
       checks.push(check('stock', 'unknown', `The stock could not be read (${stock.failed}).`));
     else {
       const s = stock.value;
@@ -190,7 +227,10 @@ const diagnoseProduct = defineStoreTool({
             'The settings that were checked do not explain it. Usual causes: the search index is old (reindex), a category or product permission, or a parent product.',
           );
           if (
-            hasModule(call.ctx.toolset?.profiles?.get(call.connection.name), 'Magento_SharedCatalog') === true
+            hasModule(
+              call.ctx.toolset?.profiles?.get(connectionKey(call.connection)),
+              'Magento_SharedCatalog',
+            ) === true
           )
             notes.push(
               'This store has shared catalogs (B2B): the product may be missing from the public one.',

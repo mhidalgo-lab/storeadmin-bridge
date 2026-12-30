@@ -42,6 +42,8 @@ export interface ToolDefinition<I extends InputSchema = InputSchema, O = unknown
   readonly storeScope: StoreScope;
   /** Worst-case upstream requests per call, retries excluded (each retry spends the call budget too). */
   readonly cost: number;
+  /** The same for a person limited to some stores, who pays for reading what they may see. Default: `cost`. */
+  readonly limitedCost?: number;
   /** What the store must offer for this tool to be listed (ADR-0013). Absent: it needs no store. */
   readonly needs?: readonly Operation[];
   readonly inputSchema: I;

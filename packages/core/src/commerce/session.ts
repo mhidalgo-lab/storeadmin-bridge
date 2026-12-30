@@ -8,7 +8,7 @@ import { discard, readCapped } from '../http/read.ts';
 import type { FetchLike } from '../outbound.ts';
 import type { Secret } from '../secret.ts';
 import { type SignInResult, signInAdmin, statusError, tokenExpiry } from './admin-login.ts';
-import { type Connection, STORE_VIEW_RE } from './connection.ts';
+import { type Connection, connectionKey, STORE_VIEW_RE } from './connection.ts';
 import { encodeQuery, oauthHeader, type Query } from './oauth.ts';
 import { graphqlUrl, restUrl, send } from './send.ts';
 
@@ -32,15 +32,35 @@ export interface GraphqlRequest {
   readonly storeView?: string;
 }
 
+/**
+ * What is remembered about signing in with one credential: the token, a refused one, why it may not be tried again and
+ * a sign-in in progress. A host that makes a session for each request shares one of these for each credential, so that
+ * a refused password is never repeated.
+ */
+export class SignInState {
+  token: Secret | undefined;
+  /** Tokens the store refused: a saved login that holds one is not used again. */
+  dead: string | undefined;
+  blocked: Blocked | undefined;
+  signingIn: Promise<Secret> | undefined;
+}
+
 export interface SessionOptions {
   readonly connection: Connection;
   readonly fetch: FetchLike;
   readonly savedLogins?: SavedLogins;
   /** Holds back requests over the limit of this connection. Default: none. */
   readonly limiter?: Limiter;
+  /** Shared by the sessions of one credential. Default: one of this session's own. */
+  readonly signIn?: SignInState;
   /** What a person does to sign in, such as a command. Ours, never upstream text. */
   readonly loginHint: string;
+  /** What to do about a refused user name or password. Default: for a configuration file. */
+  readonly refusedHint?: string;
 }
+
+const REFUSED_HINT =
+  'Check both in the admin of the store, correct the configuration and restart this server.';
 
 type CallContext = Pick<ToolContext, 'budget' | 'clock' | 'random' | 'limits' | 'signal'>;
 type Blocked = Exclude<SignInResult['kind'], 'token'>;
@@ -58,15 +78,12 @@ export class StoreSession {
   readonly connection: Connection;
   readonly limiter: Limiter;
   readonly #o: SessionOptions;
-  #token: Secret | undefined;
-  /** Tokens the store refused: a saved login that holds one is not used again. */
-  #dead: string | undefined;
-  #blocked: Blocked | undefined;
-  #signingIn: Promise<Secret> | undefined;
+  readonly #state: SignInState;
 
   constructor(options: SessionOptions) {
     this.connection = options.connection;
-    this.limiter = options.limiter ?? UNQUEUED_LIMITERS.for(options.connection.name);
+    this.limiter = options.limiter ?? UNQUEUED_LIMITERS.for(connectionKey(options.connection));
+    this.#state = options.signIn ?? new SignInState();
     this.#o = options;
   }
 
@@ -94,9 +111,9 @@ export class StoreSession {
 
     // Admin user: the token may have ended early. A probe tells that from a missing permission. When another call has
     // renewed the token meanwhile, the refusal was about the old one.
-    if (this.#token === used) {
+    if (this.#state.token === used) {
       if (await this.#probe(ctx)) throw missingPermission();
-      if (this.#token === used) this.#forget();
+      if (this.#state.token === used) this.#forget();
     }
     const second = await this.#attempt(request, ctx);
     if (second.status !== 401) return second;
@@ -151,7 +168,7 @@ export class StoreSession {
       query = request.query ?? [];
     }
     const authorization = await this.#authorization(url, query, ctx);
-    onToken?.(this.#token);
+    onToken?.(this.#state.token);
     ctx.budget.spend(1);
     return send(
       query.length === 0 ? url : `${url}?${encodeQuery(query)}`,
@@ -181,26 +198,26 @@ export class StoreSession {
   }
 
   #usable(token: Secret | undefined, ctx: CallContext): token is Secret {
-    if (token === undefined || token.reveal() === this.#dead) return false;
+    if (token === undefined || token.reveal() === this.#state.dead) return false;
     const exp = tokenExpiry(token.reveal());
     return exp === undefined || exp - MARGIN_S > ctx.clock.now() / 1000;
   }
 
   async #adminToken(username: string, password: Secret | undefined, ctx: CallContext): Promise<Secret> {
-    if (this.#usable(this.#token, ctx)) return this.#token;
+    if (this.#usable(this.#state.token, ctx)) return this.#state.token;
     const saved = await this.#o.savedLogins?.read(this.connection);
     if (this.#usable(saved, ctx)) {
-      this.#blocked = undefined;
-      this.#token = saved;
+      this.#state.blocked = undefined;
+      this.#state.token = saved;
       return saved;
     }
-    if (this.#blocked !== undefined) throw this.#blockedError(this.#blocked);
+    if (this.#state.blocked !== undefined) throw this.#blockedError(this.#state.blocked);
     if (password === undefined) throw this.#blockedError('code-needed');
     // One sign-in at a time: calls that arrive meanwhile wait for the same one.
-    this.#signingIn ??= this.#signIn(username, password, ctx).finally(() => {
-      this.#signingIn = undefined;
+    this.#state.signingIn ??= this.#signIn(username, password, ctx).finally(() => {
+      this.#state.signingIn = undefined;
     });
-    return this.#signingIn;
+    return this.#state.signingIn;
   }
 
   async #signIn(username: string, password: Secret, ctx: CallContext): Promise<Secret> {
@@ -212,10 +229,10 @@ export class StoreSession {
       { fetch: this.#o.fetch, timeoutMs: ctx.limits.requestTimeoutMs },
     );
     if (r.kind !== 'token') {
-      this.#blocked = r.kind;
+      this.#state.blocked = r.kind;
       throw this.#blockedError(r.kind);
     }
-    this.#token = r.token;
+    this.#state.token = r.token;
     return r.token;
   }
 
@@ -228,7 +245,7 @@ export class StoreSession {
       return new SabError(
         ErrorCode.UpstreamAuth,
         'The store refused the user name or password. It is not tried again, so the account is not locked.',
-        { hint: 'Check both in the admin of the store, correct the configuration and restart this server.' },
+        { hint: this.#o.refusedHint ?? REFUSED_HINT },
       );
     return new SabError(ErrorCode.UpstreamAuth, 'The store did not let this admin user sign in.', {
       hint: 'If the store uses two-factor sign-in, the user must first set it up by opening the admin once.',
@@ -236,8 +253,8 @@ export class StoreSession {
   }
 
   #forget(): void {
-    this.#dead = this.#token?.reveal();
-    this.#token = undefined;
+    this.#state.dead = this.#state.token?.reveal();
+    this.#state.token = undefined;
   }
 
   /** Whether the store accepts the credential at all: every permission allows the list of modules. */
