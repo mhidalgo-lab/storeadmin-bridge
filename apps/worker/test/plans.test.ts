@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: Apache-2.0
+// The D1 calls the plan presets are derived from, measured on the real hot path under workerd.
+//
+// !! MEASURED NUMBERS. When this test fails, a change made a tool call cost more (or less) calls to D1: put what it
+// !! measured into `D1_COST` in src/plans.ts, and look at what the Free plan then allows.
+import { sealCredential } from '@storeadmin-bridge/auth';
+import { createUpstreamGate } from '@storeadmin-bridge/core';
+import { describe, expect, it } from 'vitest';
+import { CLAIMS } from '../../../packages/core/test/harness/extension.ts';
+import { D1_COST, derivedCallBudget, heaviestCall, PLANS, SUBREQUESTS } from '../src/plans.ts';
+import { type World, world } from './world.ts';
+
+/** A call in an isolate that has nothing in memory, on a store that was looked at before. */
+async function cold(w: World, token: string, tool: string) {
+  const fresh = await w.restart();
+  fresh.count.reset();
+  const answer = await fresh.call(token, tool);
+  expect(answer).not.toContain('"isError":true');
+  return { d1: fresh.count.d1, store: fresh.count.store };
+}
+
+async function measured(over: Record<string, unknown> = {}) {
+  const w = await world(over);
+  await w.addExtension(CLAIMS);
+  const token = await w.person(['acme-warranty']);
+  await w.call(token, 'whoami');
+  return { w, token };
+}
+
+/** The credential of the workspace becomes an admin user, which has to sign in. */
+async function useAdmin(w: World): Promise<void> {
+  const { storage, keyring } = w.runtime.deps;
+  const [credential] = (await storage.credentials.list()).items;
+  const [store] = (await storage.stores.list()).items;
+  if (credential === undefined || store === undefined) throw new Error('not set up');
+  const binding = { id: credential.id, storeId: store.id, storeUrl: store.url, username: 'admin' };
+  const next = await sealCredential(keyring, binding, { kind: 'admin', password: 'invented-password' });
+  // The kind cannot be changed by the storage's own methods: a test writes the row.
+  await w.env.DB?.prepare(
+    "UPDATE credentials SET auth_kind = 'admin', username = 'admin', sealed = ?, hint = ?, revision = revision + 1",
+  )
+    .bind(JSON.stringify(next.sealed), next.hint)
+    .run();
+}
+
+describe('what one invocation costs in calls to D1', () => {
+  it('matches the constants of the presets: the start, a tool call, each request to the store', async () => {
+    const { w, token } = await measured();
+    const none = await cold(w, token, 'whoami');
+    const one = await cold(w, token, 'acme_warranty_list_tags');
+    const some = await cold(w, token, 'search_orders');
+    expect(none.store).toBe(0);
+    expect(one.store).toBe(1);
+    expect(some.store).toBeGreaterThan(0);
+    expect({
+      perStart: (await w.restart()).started,
+      perCall: none.d1,
+      perStoreRequest: one.d1 - none.d1,
+    }).toEqual({
+      perStart: D1_COST.perStart,
+      perCall: D1_COST.perCall,
+      perStoreRequest: D1_COST.perStoreRequest,
+    });
+    expect(some.d1).toBeLessThanOrEqual(none.d1 + some.store * D1_COST.perStoreRequest);
+  });
+
+  it('matches the constant for a slot that was not free', async () => {
+    const { w, token } = await measured();
+    const { storage, clock } = w.runtime.deps;
+    const pass = async (busy: boolean): Promise<number> => {
+      const slot = { slots: [{ key: 'cc:x', max: 1 }], ttlMs: 60_000, pauseKey: 'bo:x', waitKey: 'cw:x' };
+      const held = busy
+        ? await storage.limits.take({ ...slot, ticketTtlMs: 60_000 }, clock.now())
+        : undefined;
+      const ids = held?.taken === true ? held.leaseIds : [];
+      const gate = createUpstreamGate(
+        storage.limits,
+        {
+          concurrency: 1,
+          // The wait is when the other request ends, which is not a call of this one.
+          sleep: async () => {
+            await storage.limits.release(ids);
+            w.count.d1 -= 1;
+          },
+        },
+        clock,
+      );
+      w.count.reset();
+      await (await gate.enter('x', `u:${token.slice(-4)}`))();
+      return w.count.d1;
+    };
+    const free = await pass(false);
+    expect((await pass(true)) - free).toBe(D1_COST.perRefusal);
+  });
+
+  it('matches the constant for a store that asks to wait', async () => {
+    const { w } = await measured();
+    const { storage, clock } = w.runtime.deps;
+    const gate = createUpstreamGate(storage.limits, { concurrency: 1 }, clock);
+    w.count.reset();
+    await gate.backoff('x', 1_000);
+    expect(w.count.d1).toBe(D1_COST.perPause);
+  });
+
+  it('matches the constant for the sign-in of an admin user', async () => {
+    const { w, token } = await measured();
+    const oauth = await cold(w, token, 'acme_warranty_list_tags');
+    await useAdmin(w);
+    // A new revision has no look yet: this one looks, so that the next does not.
+    await cold(w, token, 'whoami');
+    const admin = await cold(w, token, 'acme_warranty_list_tags');
+    expect(admin.store - oauth.store).toBe(1);
+    expect(admin.d1 - oauth.d1).toBe(D1_COST.perSignIn);
+  });
+
+  it('keeps the first call of an admin user on the Free plan within 50', async () => {
+    const w = await world({ SAB_PLAN: 'free' });
+    await useAdmin(w);
+    const token = await w.person();
+    w.count.reset();
+    expect(await w.call(token, 'search_orders')).not.toContain('"isError":true');
+    expect(w.started + w.count.d1 + w.count.store).toBeLessThanOrEqual(
+      heaviestCall('free', PLANS.free.callBudget, PLANS.free.gate),
+    );
+  });
+
+  it('keeps the first call on the Free plan, with its look at the store, within 50', async () => {
+    const w = await world({ SAB_PLAN: 'free' });
+    const token = await w.person();
+    w.count.reset();
+    expect(await w.call(token, 'search_orders')).not.toContain('"isError":true');
+    // The call and the look that began with it, on a store never seen.
+    expect(w.count.store).toBeGreaterThanOrEqual(4);
+    expect(w.started + w.count.d1 + w.count.store).toBeLessThanOrEqual(
+      heaviestCall('free', PLANS.free.callBudget, PLANS.free.gate),
+    );
+  });
+
+  it('keeps the heaviest invocation of each plan within its limit', () => {
+    for (const plan of Object.values(PLANS)) {
+      expect(heaviestCall(plan.name, plan.maxCallBudget, plan.gate), plan.name).toBeLessThanOrEqual(
+        SUBREQUESTS[plan.name],
+      );
+    }
+    expect(PLANS.free.callBudget).toBe(derivedCallBudget('free', PLANS.free.gate));
+    expect(PLANS.paid.maxCallBudget).toBe(100);
+    // D1 itself takes no more than 1,000 queries from one invocation of the Paid plan.
+    expect(heaviestCall('paid', 100, PLANS.paid.gate)).toBeLessThanOrEqual(1_000);
+  });
+});

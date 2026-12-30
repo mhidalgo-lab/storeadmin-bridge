@@ -1,0 +1,29 @@
+{
+  "name": "@storeadmin-bridge/worker",
+  "version": "0.0.0",
+  "description": "The team server on Cloudflare Workers with D1 (unofficial, not affiliated with Adobe)",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "dev": "wrangler dev"
+  },
+  "storeadminBridge": {
+    "runtime": "web"
+  },
+  "dependencies": {
+    "@storeadmin-bridge/auth": "workspace:*",
+    "@storeadmin-bridge/core": "workspace:*",
+    "@storeadmin-bridge/http-app": "workspace:*",
+    "@storeadmin-bridge/storage": "workspace:*",
+    "@storeadmin-bridge/storage-d1": "workspace:*"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.11.3",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@types/node": "24.19.4",
+    "esbuild": "0.28.2",
+    "wrangler": "4.173.1"
+  }
+}

@@ -94,20 +94,20 @@ function walk(dir: string, out: string[] = []): string[] {
 
 function main(): number {
   let failures = 0;
-  for (const pkg of readdirSync(join(ROOT, 'packages'))) {
-    const manifest = JSON.parse(readFileSync(join(ROOT, 'packages', pkg, 'package.json'), 'utf8')) as {
+  // The Worker is the one app that runs on the web runtime; `apps/cli` is for Node.
+  const folders = [...readdirSync(join(ROOT, 'packages')).map((p) => `packages/${p}`), 'apps/worker'];
+  for (const pkg of folders) {
+    const manifest = JSON.parse(readFileSync(join(ROOT, pkg, 'package.json'), 'utf8')) as {
       storeadminBridge?: { runtime?: string };
     };
     const runtime = manifest.storeadminBridge?.runtime;
     if (runtime !== 'web' && runtime !== 'node') {
-      console.error(
-        `packages/${pkg}/package.json: storeadminBridge.runtime must be "web" or "node" (ADR-0007)`,
-      );
+      console.error(`${pkg}/package.json: storeadminBridge.runtime must be "web" or "node" (ADR-0007)`);
       failures++;
       continue;
     }
     if (runtime !== 'web') continue;
-    for (const file of walk(join(ROOT, 'packages', pkg, 'src'))) {
+    for (const file of walk(join(ROOT, pkg, 'src'))) {
       for (const what of runtimeProblems(file, readFileSync(file, 'utf8'))) {
         console.error(`${file.slice(ROOT.length)}: ${what} in a web-runtime package (ADR-0007)`);
         failures++;

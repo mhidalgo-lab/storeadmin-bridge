@@ -1,0 +1,23 @@
+// The Worker's configuration for local development and tests. `pnpm cf:setup` writes the deployed one
+// (wrangler.deploy.jsonc, not in git) with your database and public address. The master key is a secret, never here.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "storeadmin-bridge",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // Outbound requests never reach the platform's own private routes.
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "storeadmin-bridge",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "triggers": { "crons": ["*/10 * * * *"] },
+  "vars": {
+    "SAB_PUBLIC_URL": "http://127.0.0.1:8787"
+  }
+}

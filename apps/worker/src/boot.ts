@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: Apache-2.0
+// The start of one isolate (ADR-0018): settings, key, migrations, app, made once and kept. Only finished values are
+// kept, never a pending promise, which another request cannot await on Workers. A request that arrives while another one
+// is starting the isolate looks at a plain field for a while, on its own timers, and then starts by itself. A failed
+// start is remembered with a growing pause, so a broken configuration costs one try a pause and not one a request.
+//
+// Unlike `serve`, the start does not open every secret or check every store address: a wrong key shows at the first
+// call, and addresses are checked at each request.
+import { KeyError, type Keyring, loadKeyring } from '@storeadmin-bridge/auth';
+import {
+  createLogger,
+  type Logger,
+  noRedirects,
+  redact,
+  systemClock,
+  webCryptoRandom,
+} from '@storeadmin-bridge/core';
+import { type AppDeps, createApp } from '@storeadmin-bridge/http-app';
+import { type D1DriverOptions, openD1Storage } from '@storeadmin-bridge/storage-d1';
+import { BUNDLED_EXTENSIONS } from './bundled-extensions.ts';
+import { parseWorkerEnv, type WorkerConfig, WorkerConfigError, type WorkerEnv } from './env.ts';
+import { gateOptions } from './plans.ts';
+
+export interface WorkerRuntime {
+  readonly config: WorkerConfig;
+  readonly deps: AppDeps;
+  readonly app: ReturnType<typeof createApp>;
+}
+
+/** Test hooks; production passes none. */
+export interface BootOptions {
+  /** Requests to stores; the platform's `fetch` by default. */
+  readonly fetch?: AppDeps['fetch'];
+  readonly onUsage?: D1DriverOptions['onUsage'];
+  readonly logger?: Logger;
+  readonly clock?: AppDeps['clock'];
+}
+
+export async function bootRuntime(env: WorkerEnv, options: BootOptions = {}): Promise<WorkerRuntime> {
+  const config = parseWorkerEnv(env);
+  const logger = options.logger ?? createLogger({ level: config.logLevel });
+  if (env.DB === undefined)
+    throw new WorkerConfigError('The D1 binding "DB" is missing. Bind a D1 database as DB.');
+  let keyring: Keyring;
+  try {
+    keyring = await loadKeyring({
+      ...(config.masterKey === undefined ? {} : { current: config.masterKey }),
+      ...(config.masterKeyPrevious === undefined ? {} : { previous: config.masterKeyPrevious }),
+    });
+  } catch (error) {
+    // The hint names variables; neither text holds key material.
+    if (error instanceof KeyError) throw new WorkerConfigError(`${error.message} ${error.hint}`);
+    throw error;
+  }
+  const storage = openD1Storage(env.DB, options.onUsage === undefined ? {} : { onUsage: options.onUsage });
+  await storage.migrate();
+
+  let warnedNoAddress = false;
+  const deps: AppDeps = {
+    storage,
+    keyring,
+    config: config.app,
+    // The platform's `fetch` is handed over to the wrapper that never follows a redirect (core outbound.ts).
+    fetch: options.fetch ?? noRedirects(fetch),
+    clock: options.clock ?? systemClock,
+    random: webCryptoRandom,
+    logger,
+    bundledExtensions: BUNDLED_EXTENSIONS,
+    // Cloudflare sets this on every request through its edge and overwrites a client's own. A Worker that calls this
+    // one through a service binding chooses its headers, and then the failed sign-in limit blocks nobody.
+    clientAddress: (request) => {
+      const address = request.headers.get('cf-connecting-ip')?.trim();
+      if (address) return address;
+      if (!warnedNoAddress) {
+        warnedNoAddress = true;
+        logger.warn(
+          'a request arrived without CF-Connecting-IP: failed sign-ins cannot be limited by address',
+        );
+      }
+      return undefined;
+    },
+    reportsPlainHttp: (request) => new URL(request.url).protocol === 'http:',
+    awaitsAcrossRequests: false,
+    gate: gateOptions(config.plan, config.app.limits),
+  };
+  if (config.app.testMode)
+    logger.warn('SAB_TEST_MODE is on: loopback stores are allowed. Never use this in production.');
+  return { config, deps, app: createApp(deps) };
+}
+
+/** First pause after a failed start, and the longest one. */
+export const BOOT_BACKOFF_MS = 1_000;
+export const BOOT_BACKOFF_MAX_MS = 60_000;
+/** How long a request waits for another request's start before starting by itself, and how often it looks. */
+export const BOOT_WAIT_MS = 2_000;
+const BOOT_POLL_MS = 25;
+
+type State =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'booting'; readonly since: number }
+  | { readonly kind: 'ready'; readonly runtime: WorkerRuntime }
+  | { readonly kind: 'failed'; readonly until: number; readonly pause: number };
+
+export type BootResult =
+  | { readonly ok: true; readonly runtime: WorkerRuntime }
+  | { readonly ok: false; readonly retryAfterMs: number };
+
+export interface BootClock {
+  readonly now?: () => number;
+  readonly sleep?: (ms: number) => Promise<void>;
+  readonly log?: (message: string) => void;
+}
+
+/** The start of one isolate: `get()` never hands a request a promise that another request made. */
+export class IsolateBoot {
+  #state: State = { kind: 'idle' };
+  /** Counts the tries: only the newest one may set the state. */
+  #tries = 0;
+  readonly #boot: (env: WorkerEnv) => Promise<WorkerRuntime>;
+  readonly #now: () => number;
+  readonly #sleep: (ms: number) => Promise<void>;
+  readonly #log: (message: string) => void;
+
+  constructor(boot: (env: WorkerEnv) => Promise<WorkerRuntime>, options: BootClock = {}) {
+    this.#boot = boot;
+    this.#now = options.now ?? (() => Date.now());
+    this.#sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.#log = options.log ?? ((message) => console.error(message));
+  }
+
+  async get(env: WorkerEnv): Promise<BootResult> {
+    // A start older than the wait counts as lost: its request may have been cancelled.
+    while (this.#state.kind === 'booting' && this.#now() < this.#state.since + BOOT_WAIT_MS)
+      await this.#sleep(BOOT_POLL_MS);
+    const state = this.#state;
+    if (state.kind === 'ready') return { ok: true, runtime: state.runtime };
+    const now = this.#now();
+    if (state.kind === 'failed' && now < state.until) return { ok: false, retryAfterMs: state.until - now };
+    const pause = state.kind === 'failed' ? Math.min(state.pause * 2, BOOT_BACKOFF_MAX_MS) : BOOT_BACKOFF_MS;
+    const mine = ++this.#tries;
+    this.#state = { kind: 'booting', since: now };
+    try {
+      const runtime = await this.#boot(env);
+      if (this.#tries === mine) this.#state = { kind: 'ready', runtime };
+      return { ok: true, runtime };
+    } catch (error) {
+      // A configuration message names settings only. Any other goes through the log redaction, cut short.
+      const why =
+        error instanceof WorkerConfigError
+          ? error.message
+          : `the Worker could not start (${error instanceof Error ? redact(error.message).slice(0, 300) : 'error'}); check the D1 binding and the deployment`;
+      if (this.#tries === mine) this.#state = { kind: 'failed', until: this.#now() + pause, pause };
+      this.#log(
+        JSON.stringify({ ts: new Date().toISOString(), level: 'error', msg: `start failed: ${why}` }),
+      );
+      return { ok: false, retryAfterMs: pause };
+    }
+  }
+}
