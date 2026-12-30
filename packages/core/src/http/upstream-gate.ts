@@ -5,24 +5,36 @@
 //   cu:<connectionKey>:<caller>  one person holds at most all but one of them, when there are several;
 //   cw:<connectionKey>           who waits now: a newcomer lets them try first, or busy people would keep them out;
 //   bo:<connectionKey>           everybody waits after the store asked for a pause.
+// All four are decided in one step of the store, because on some hosts each question to the database is counted.
 // Core does not depend on the storage package: `GateStore` repeats part of the shape of its `LimitStore`.
 import type { Clock, UpstreamGate } from '../context.ts';
 import { ErrorCode, SabError } from '../errors.ts';
 import { DEFAULT_CONCURRENCY, MAX_CONCURRENCY } from './limiter.ts';
 import { throwIfStopped, waitUnlessStopped } from './read.ts';
 
-export interface GateLease {
-  readonly acquired: boolean;
-  readonly leaseId?: string;
-  readonly held: number;
+export interface GateRequest {
+  readonly slots: ReadonlyArray<{ readonly key: string; readonly max: number }>;
+  readonly ttlMs: number;
+  readonly pauseKey: string;
+  readonly waitKey: string;
+  readonly ticket?: string;
+  readonly ticketTtlMs: number;
 }
+
+export type GateAnswer =
+  | { readonly taken: true; readonly leaseIds: readonly string[] }
+  | {
+      readonly taken: false;
+      readonly ticket: string;
+      readonly full?: string;
+      readonly pausedUntil?: number;
+    };
 
 /** Structurally a part of the storage package's `LimitStore`. */
 export interface GateStore {
-  acquire(key: string, max: number, ttlMs: number, now: number): Promise<GateLease>;
-  release(key: string, leaseId: string): Promise<void>;
+  take(request: GateRequest, now: number): Promise<GateAnswer>;
+  release(ids: readonly string[]): Promise<void>;
   setBackoff(key: string, until: number): Promise<void>;
-  backoffUntil(key: string, now: number): Promise<number | undefined>;
 }
 
 export interface GatePolicy {
@@ -36,6 +48,11 @@ export interface GatePolicy {
   readonly defaultBackoffMs?: number;
   /** Time between checks while waiting for a lease. Default 100 ms. */
   readonly pollMs?: number;
+  /**
+   * How often this gate may find no slot, all its requests together, before it refuses. For hosts where each question
+   * to the database is counted: such a host makes a gate for each call. Default: no such limit.
+   */
+  readonly maxRefusals?: number;
   /** Injected for tests; default is a timer. */
   readonly sleep?: (ms: number) => Promise<void>;
 }
@@ -47,8 +64,6 @@ export const DEFAULT_GATE_BACKOFF_MS = 2_000;
 /** Longest pause stored after the store asked for one; `enter` still never waits past `maxWaitMs`. */
 export const MAX_GATE_BACKOFF_MS = 120_000;
 const DEFAULT_POLL_MS = 100;
-/** Only counted, never a limit. */
-const MAX_WAITERS = 100_000;
 /** What to tell a caller when a lease is the limit: leases free up as soon as another request ends. */
 const LEASE_RETRY_HINT_MS = 1_000;
 
@@ -91,99 +106,77 @@ export function createUpstreamGate(store: GateStore, policy: GatePolicy, clock: 
   const pollMs = positiveInt('Gate poll interval', policy.pollMs ?? DEFAULT_POLL_MS, MAX_GATE_WAIT_MS);
   const sleep = policy.sleep ?? sleepTimer;
 
-  /** A lease that could not be given back expires by itself. */
-  const giveBack = async (key: string, leaseId: string) => {
+  let refusalsLeft = policy.maxRefusals ?? Number.POSITIVE_INFINITY;
+
+  /** What could not be given back expires by itself. */
+  const giveBack = async (ids: readonly string[]) => {
     try {
-      await store.release(key, leaseId);
+      await store.release(ids);
     } catch {
       // Best effort.
     }
   };
 
-  /** Both leases of one request, or which limit is in the way. Holds nothing when it does not return them. */
-  async function take(
-    connectionKey: string,
-    callerKey: string | undefined,
-  ): Promise<{ release: () => Promise<void> } | { full: 'concurrency' | 'share' }> {
-    const held: Array<readonly [string, string]> = [];
-    const giveAll = async () => {
-      for (const [key, id] of held.splice(0)) await giveBack(key, id);
-    };
-    const wanted: Array<readonly [string, number, 'concurrency' | 'share']> = [
-      ...(callerKey === undefined ? [] : [[`cu:${connectionKey}:${callerKey}`, perCaller, 'share'] as const]),
-      [`cc:${connectionKey}`, concurrency, 'concurrency'],
-    ];
-    try {
-      for (const [key, max, limit] of wanted) {
-        const lease = await store.acquire(key, max, leaseTtlMs, clock.now());
-        if (!lease.acquired || lease.leaseId === undefined) {
-          await giveAll();
-          return { full: limit };
-        }
-        held.push([key, lease.leaseId]);
-      }
-    } catch (error) {
-      await giveAll();
-      throw error;
-    }
-    return { release: giveAll };
-  }
-
-  /** Waits for its turn. `others`: how many were waiting already. */
-  async function wait(
-    connectionKey: string,
-    callerKey: string | undefined,
-    signal: AbortSignal | undefined,
-    others: boolean,
-  ): Promise<() => Promise<void>> {
-    const pause = (ms: number) => waitUnlessStopped(sleep, ms, signal);
-    const deadline = clock.now() + maxWaitMs;
-    // They look every `pollMs`, so each of them comes before this one.
-    if (others) await pause(pollMs);
-    // Each pass either returns, refuses, or sleeps a positive time; the pass cap protects against a still clock.
-    for (let pass = 0; pass < 10_000; pass++) {
-      throwIfStopped(signal);
-      const now = clock.now();
-      const pausedUntil = await store.backoffUntil(`bo:${connectionKey}`, now);
-      if (pausedUntil !== undefined && pausedUntil > now) {
-        if (pausedUntil > deadline)
-          throw refusal(
-            'the store recently asked for a pause and it has not ended',
-            'backoff',
-            pausedUntil - now,
-          );
-        await pause(pausedUntil - now);
-        continue;
-      }
-      const got = await take(connectionKey, callerKey);
-      if ('release' in got) {
-        // The time limit may have passed while the store was asked.
-        if (signal?.aborted) await got.release();
-        throwIfStopped(signal);
-        return got.release;
-      }
-      if (clock.now() + pollMs > deadline)
-        throw refusal(
-          got.full === 'share'
-            ? `you already have ${perCaller} requests in flight on this store`
-            : `the shared limit of ${concurrency} simultaneous requests on this store is reached`,
-          got.full,
-          LEASE_RETRY_HINT_MS,
-        );
-      await pause(pollMs);
-    }
-    throw refusal('the shared limits did not free up in time', 'concurrency', LEASE_RETRY_HINT_MS);
-  }
-
   return {
     async enter(connectionKey, callerKey, signal) {
-      throwIfStopped(signal);
-      const key = `cw:${connectionKey}`;
-      const ticket = await store.acquire(key, MAX_WAITERS, maxWaitMs + leaseTtlMs, clock.now());
+      const pause = (ms: number) => waitUnlessStopped(sleep, ms, signal);
+      const deadline = clock.now() + maxWaitMs;
+      const share = `cu:${connectionKey}:${callerKey}`;
+      const request: GateRequest = {
+        slots: [
+          ...(callerKey === undefined ? [] : [{ key: share, max: perCaller }]),
+          { key: `cc:${connectionKey}`, max: concurrency },
+        ],
+        ttlMs: leaseTtlMs,
+        pauseKey: `bo:${connectionKey}`,
+        waitKey: `cw:${connectionKey}`,
+        ticketTtlMs: maxWaitMs + leaseTtlMs,
+      };
+      let ticket: string | undefined;
       try {
-        return await wait(connectionKey, callerKey, signal, ticket.held > 1);
+        // Each pass either returns, refuses, or sleeps a positive time; the pass cap protects against a still clock.
+        for (let pass = 0; pass < 10_000; pass++) {
+          throwIfStopped(signal);
+          const got = await store.take(ticket === undefined ? request : { ...request, ticket }, clock.now());
+          if (got.taken) {
+            ticket = undefined;
+            let held: readonly string[] = got.leaseIds;
+            const release = async () => {
+              const ids = held;
+              held = [];
+              if (ids.length > 0) await giveBack(ids);
+            };
+            // The time limit may have passed while the store was asked.
+            if (signal?.aborted) await release();
+            throwIfStopped(signal);
+            return release;
+          }
+          ticket = got.ticket;
+          const now = clock.now();
+          const spent = --refusalsLeft < 0;
+          if (got.pausedUntil !== undefined && got.pausedUntil > now) {
+            if (spent || got.pausedUntil > deadline)
+              throw refusal(
+                'the store recently asked for a pause and it has not ended',
+                'backoff',
+                got.pausedUntil - now,
+              );
+            await pause(got.pausedUntil - now);
+            continue;
+          }
+          if (spent || now + pollMs > deadline)
+            throw refusal(
+              got.full === share
+                ? `you already have ${perCaller} requests in flight on this store`
+                : `the shared limit of ${concurrency} simultaneous requests on this store is reached`,
+              got.full === share ? 'share' : 'concurrency',
+              LEASE_RETRY_HINT_MS,
+            );
+          await pause(pollMs);
+        }
+        throw refusal('the shared limits did not free up in time', 'concurrency', LEASE_RETRY_HINT_MS);
       } finally {
-        if (ticket.leaseId !== undefined) await giveBack(key, ticket.leaseId);
+        if (ticket !== undefined) await giveBack([ticket]);
       }
     },
 
@@ -201,31 +194,35 @@ export function createUpstreamGate(store: GateStore, policy: GatePolicy, clock: 
 
 /** An in-memory store, for tests and single-process hosts. Same semantics as the SQL store. */
 export function memoryGateStore(): GateStore {
-  const leases = new Map<string, Map<string, number>>();
+  const leases = new Map<string, { key: string; expires: number }>();
   const pauses = new Map<string, number>();
   let counter = 0;
+  const add = (key: string, expires: number): string => {
+    const id = `lease-${++counter}`;
+    leases.set(id, { key, expires });
+    return id;
+  };
   return {
-    async acquire(key, max, ttlMs, now) {
-      const held = leases.get(key) ?? new Map<string, number>();
-      leases.set(key, held);
-      for (const [id, expires] of held) if (expires <= now) held.delete(id);
-      if (held.size >= max) return { acquired: false, held: held.size };
-      const leaseId = `lease-${++counter}`;
-      held.set(leaseId, now + ttlMs);
-      return { acquired: true, leaseId, held: held.size };
+    async take({ slots, ttlMs, pauseKey, waitKey, ticket, ticketTtlMs }, now) {
+      for (const [id, lease] of leases) if (lease.expires <= now) leases.delete(id);
+      const held = (key: string) => [...leases.values()].filter((l) => l.key === key).length;
+      const until = pauses.get(pauseKey) ?? 0;
+      const full = slots.find((s) => held(s.key) >= s.max)?.key;
+      if (until > now || full !== undefined || (ticket === undefined && held(waitKey) > 0))
+        return {
+          taken: false,
+          ticket: ticket ?? add(waitKey, now + ticketTtlMs),
+          ...(full === undefined ? {} : { full }),
+          ...(until > now ? { pausedUntil: until } : {}),
+        };
+      if (ticket !== undefined) leases.delete(ticket);
+      return { taken: true, leaseIds: slots.map((s) => add(s.key, now + ttlMs)) };
     },
-    async release(key, leaseId) {
-      const held = leases.get(key);
-      held?.delete(leaseId);
-      // Keys of callers would pile up.
-      if (held?.size === 0) leases.delete(key);
+    async release(ids) {
+      for (const id of ids) leases.delete(id);
     },
     async setBackoff(key, until) {
       if (until > (pauses.get(key) ?? 0)) pauses.set(key, until);
-    },
-    async backoffUntil(key, now) {
-      const until = pauses.get(key);
-      return until !== undefined && until > now ? until : undefined;
     },
   };
 }

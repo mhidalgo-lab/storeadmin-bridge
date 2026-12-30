@@ -45,6 +45,12 @@ export class SignInState {
   signingIn: Promise<Secret> | undefined;
 }
 
+/** Remembers refused passwords for every process of a host: a store locks a user after a few wrong ones. */
+export interface RefusedLogins {
+  has(connection: Connection): Promise<boolean>;
+  add(connection: Connection): Promise<void>;
+}
+
 export interface SessionOptions {
   readonly connection: Connection;
   readonly fetch: FetchLike;
@@ -53,6 +59,12 @@ export interface SessionOptions {
   readonly limiter?: Limiter;
   /** Shared by the sessions of one credential. Default: one of this session's own. */
   readonly signIn?: SignInState;
+  readonly refusedLogins?: RefusedLogins;
+  /**
+   * False: this session never waits for a sign-in that another one started, for hosts where a request cannot wait for a
+   * promise of another. Default true.
+   */
+  readonly awaitsOthers?: boolean;
   /** What a person does to sign in, such as a command. Ours, never upstream text. */
   readonly loginHint: string;
   /** What to do about a refused user name or password. Default: for a configuration file. */
@@ -79,11 +91,14 @@ export class StoreSession {
   readonly limiter: Limiter;
   readonly #o: SessionOptions;
   readonly #state: SignInState;
+  /** Where a sign-in in progress is kept: with the credential, or with this session alone. */
+  readonly #progress: Pick<SignInState, 'signingIn'>;
 
   constructor(options: SessionOptions) {
     this.connection = options.connection;
     this.limiter = options.limiter ?? UNQUEUED_LIMITERS.for(connectionKey(options.connection));
     this.#state = options.signIn ?? new SignInState();
+    this.#progress = options.awaitsOthers === false ? { signingIn: undefined } : this.#state;
     this.#o = options;
   }
 
@@ -214,13 +229,19 @@ export class StoreSession {
     if (this.#state.blocked !== undefined) throw this.#blockedError(this.#state.blocked);
     if (password === undefined) throw this.#blockedError('code-needed');
     // One sign-in at a time: calls that arrive meanwhile wait for the same one.
-    this.#state.signingIn ??= this.#signIn(username, password, ctx).finally(() => {
-      this.#state.signingIn = undefined;
+    this.#progress.signingIn ??= this.#signIn(username, password, ctx).finally(() => {
+      this.#progress.signingIn = undefined;
     });
-    return this.#state.signingIn;
+    return this.#progress.signingIn;
   }
 
   async #signIn(username: string, password: Secret, ctx: CallContext): Promise<Secret> {
+    const { refusedLogins } = this.#o;
+    // When this cannot be asked, the call fails: a password is not sent on a guess.
+    if (await refusedLogins?.has(this.connection)) {
+      this.#state.blocked = 'refused';
+      throw this.#blockedError('refused');
+    }
     ctx.budget.spend(1, 'signing in');
     // Not tied to this call's own time limit: other calls may be waiting for it.
     const r = await signInAdmin(
@@ -230,6 +251,7 @@ export class StoreSession {
     );
     if (r.kind !== 'token') {
       this.#state.blocked = r.kind;
+      if (r.kind === 'refused') await refusedLogins?.add(this.connection);
       throw this.#blockedError(r.kind);
     }
     this.#state.token = r.token;

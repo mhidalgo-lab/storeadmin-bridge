@@ -353,4 +353,40 @@ describe('profiles and tools', () => {
     await t.profiles.load();
     expect(t.names()).toEqual(['list_orders']);
   });
+
+  it('for one request: knows what the others know, but waits only for its own look', async () => {
+    const t = setup();
+    const [a, b] = [t.profiles.forRequest(), t.profiles.forRequest()];
+    let answer = (_: unknown): void => {};
+    const real = t.store.modules;
+    t.store.modules = new Promise((resolve) => {
+      answer = resolve;
+    }) as never;
+    a.touch('fake');
+    // The look of the first request has not ended, and the second neither repeats it nor waits for it.
+    b.touch('fake');
+    await b.settled();
+    expect(t.kept).toHaveLength(0);
+    answer(real);
+    await a.settled();
+    expect(t.kept).toHaveLength(1);
+    expect(b.get('fake')).toEqual(t.kept[0]);
+    expect(t.profiles.get('fake')).toEqual(t.kept[0]);
+    // Known now: nothing more to ask.
+    b.touch('fake');
+    await b.settled();
+    expect(t.asked('/rest/V1/modules')).toBe(1);
+  });
+
+  it('never reads the endpoints where they are too much, and keeps none of an older look', async () => {
+    const t = changing();
+    const before = await read(t.session);
+    const schemas = t.asked('/rest/all/schema');
+    now += 8 * 24 * HOUR;
+    const after = await readProfile(t.session, look(), before, true, undefined, false);
+    expect(t.asked('/rest/all/schema')).toBe(schemas);
+    expect(after.reads).toBeUndefined();
+    expect(after.modules).toEqual(before.modules);
+    expect(hasOperation(after, returns)).toBe(true);
+  });
 });

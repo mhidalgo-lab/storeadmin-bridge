@@ -305,7 +305,7 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
             callerKey,
             grantedTools: [],
             signal,
-            ...services.access.callExtras,
+            ...services.access.callExtras(),
           }),
           onToolCall: (event) => {
             const tool = offered.find((t) => t.name === event.tool);

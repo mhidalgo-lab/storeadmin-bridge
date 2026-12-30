@@ -214,7 +214,7 @@ describe('one credential for everybody', () => {
     const p = await t.person('harbor');
     const client = await t.connect('harbor', p.token);
     await say(client, 'whoami');
-    Object.assign(t.storage.limits, { acquire: () => Promise.reject(new Error('gone')) });
+    Object.assign(t.storage.limits, { take: () => Promise.reject(new Error('gone')) });
     const before = t.requests.filter((r) => r.path.endsWith('/orders')).length;
     expect((await say(client, 'search_orders')).text).toMatch(/SAB_RATE_LIMITED/);
     expect(t.requests.filter((r) => r.path.endsWith('/orders'))).toHaveLength(before);

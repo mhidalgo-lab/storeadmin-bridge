@@ -9,13 +9,6 @@ const posInt = (n: number, what: string): void => {
 };
 
 export function createLimitStore(driver: SqlDriver, newLeaseId: (prefix: string) => string): LimitStore {
-  const count = async (key: string, now: number): Promise<number> => {
-    const rows = await driver.all({
-      sql: 'SELECT COUNT(*) AS n FROM limit_leases WHERE key = ? AND expires_at > ?',
-      params: [key, now],
-    });
-    return Number(rows[0]?.['n'] ?? 0);
-  };
   return {
     async hit(key, limit, windowMs, now) {
       posInt(limit, 'limit');
@@ -39,24 +32,69 @@ export function createLimitStore(driver: SqlDriver, newLeaseId: (prefix: string)
         resetAt: Number(row['window_start']) + windowMs,
       };
     },
-    async acquire(key, max, ttlMs, now) {
-      posInt(max, 'max');
+    async take(request, now) {
+      const { slots, ttlMs, ticketTtlMs, pauseKey, waitKey } = request;
       posInt(ttlMs, 'ttlMs');
-      const leaseId = newLeaseId('lse');
-      // One batch (one write transaction): drop expired leases, then insert only while below the cap.
+      posInt(ticketTtlMs, 'ticketTtlMs');
+      if (slots.length < 1 || slots.length > 5) throw new StorageError('invalid', 'one to five slots');
+      for (const { max } of slots) posInt(max, 'max');
+      const leaseIds = slots.map(() => newLeaseId('lse'));
+      const first = leaseIds[0] as string;
+      const ticket = request.ticket ?? newLeaseId('lsw');
+      const keys = [...slots.map((s) => s.key), waitKey];
       const res = await driver.batch([
-        { sql: 'DELETE FROM limit_leases WHERE key = ? AND expires_at <= ?', params: [key, now] },
         {
-          sql: 'INSERT INTO limit_leases (id, key, expires_at) SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM limit_leases WHERE key = ?) < ?',
-          params: [leaseId, key, now + ttlMs, key, max],
+          sql: `DELETE FROM limit_leases WHERE expires_at <= ? AND key IN (${keys.map(() => '?').join(', ')})`,
+          params: [now, ...keys],
         },
+        {
+          // One statement: all of them or none.
+          sql: `INSERT INTO limit_leases (id, key, expires_at)
+            SELECT * FROM (VALUES ${slots.map(() => '(?, ?, ?)').join(', ')})
+            WHERE NOT EXISTS (SELECT 1 FROM limit_backoff WHERE key = ? AND until > ?)
+              ${slots.map(() => 'AND (SELECT COUNT(*) FROM limit_leases WHERE key = ?) < ?').join(' ')}
+              ${request.ticket === undefined ? 'AND NOT EXISTS (SELECT 1 FROM limit_leases WHERE key = ?)' : ''}`,
+          params: [
+            ...slots.flatMap((s, i) => [leaseIds[i] as string, s.key, now + ttlMs]),
+            pauseKey,
+            now,
+            ...slots.flatMap((s) => [s.key, s.max]),
+            ...(request.ticket === undefined ? [waitKey] : []),
+          ],
+        },
+        request.ticket === undefined
+          ? {
+              sql: 'INSERT INTO limit_leases (id, key, expires_at) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM limit_leases WHERE id = ?)',
+              params: [ticket, waitKey, now + ticketTtlMs, first],
+            }
+          : {
+              sql: 'DELETE FROM limit_leases WHERE id = ? AND EXISTS (SELECT 1 FROM limit_leases WHERE id = ?)',
+              params: [ticket, first],
+            },
       ]);
-      const acquired = (res[1]?.changes ?? 0) > 0;
-      const held = await count(key, now);
-      return acquired ? { acquired, leaseId, held } : { acquired, held };
+      if ((res[1]?.changes ?? 0) > 0) return { taken: true, leaseIds };
+      // Only to say why, so it may be a moment later than the refusal.
+      const rows = await driver.all({
+        sql: `SELECT (SELECT until FROM limit_backoff WHERE key = ? AND until > ?) AS paused${slots
+          .map((_, i) => `, (SELECT COUNT(*) FROM limit_leases WHERE key = ? AND expires_at > ?) AS n${i}`)
+          .join('')}`,
+        params: [pauseKey, now, ...slots.flatMap((s) => [s.key, now])],
+      });
+      const paused = rows[0]?.['paused'];
+      const full = slots.find((s, i) => Number(rows[0]?.[`n${i}`]) >= s.max)?.key;
+      return {
+        taken: false,
+        ticket,
+        ...(full === undefined ? {} : { full }),
+        ...(paused === null || paused === undefined ? {} : { pausedUntil: Number(paused) }),
+      };
     },
-    async release(key, leaseId) {
-      await driver.run({ sql: 'DELETE FROM limit_leases WHERE key = ? AND id = ?', params: [key, leaseId] });
+    async release(ids) {
+      if (ids.length === 0) return;
+      await driver.run({
+        sql: `DELETE FROM limit_leases WHERE id IN (${ids.map(() => '?').join(', ')})`,
+        params: ids,
+      });
     },
     async setBackoff(key, until) {
       if (!Number.isSafeInteger(until)) throw new StorageError('invalid', 'until must be an integer');

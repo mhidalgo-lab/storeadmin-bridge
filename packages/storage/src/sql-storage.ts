@@ -651,6 +651,15 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
         [digest],
         mapVersion,
       ),
+    async byDigests(digests) {
+      need(digests.length <= MAX_WORKSPACE_EXTENSIONS, 'extensions.digests');
+      if (digests.length === 0) return [];
+      const rows = await driver.all({
+        sql: `SELECT ${selectCols(VERSION_COLS)} FROM extension_versions WHERE digest IN (${marks(digests)})`,
+        params: digests,
+      });
+      return rows.map(mapVersion);
+    },
     list: (page) =>
       listPage({
         table: 'extension_versions',

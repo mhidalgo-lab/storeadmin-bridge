@@ -99,12 +99,13 @@ describe('the MCP endpoint', () => {
     const digest = await t.addExtension(CLAIMS);
     await t.enableExtension(workspace.id, digest);
     const p = await t.person(workspace, { extensions: ['acme-warranty'] });
-    const byDigest = t.storage.extensions.byDigest;
+    const { byDigests } = t.storage.extensions;
     Object.assign(t.storage.extensions, {
-      byDigest: async (d: string) => {
-        const record = await byDigest(d);
-        return record && { ...record, manifest: record.manifest.replace('Search claims', 'Changed') };
-      },
+      byDigests: async (digests: string[]) =>
+        (await byDigests(digests)).map((r) => ({
+          ...r,
+          manifest: r.manifest.replace('Search claims', 'Changed'),
+        })),
     });
     const listed = await names(await t.connect('harbor', p.token));
     expect(listed).toContain('search_orders');

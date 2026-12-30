@@ -262,20 +262,37 @@ export interface WindowHit {
   readonly resetAt: number;
 }
 
-export interface LeaseResult {
-  readonly acquired: boolean;
-  /** Lease id to release; present when acquired. */
-  readonly leaseId?: string;
-  /** Leases held for the key now. */
-  readonly held: number;
+export interface SlotRequest {
+  /** One slot of each key, or none at all. Each key has at most `max` at a time. */
+  readonly slots: ReadonlyArray<{ readonly key: string; readonly max: number }>;
+  /** A slot ends by itself after this time (crashed holders). */
+  readonly ttlMs: number;
+  /** Nothing is taken while the back-off of this key lasts. */
+  readonly pauseKey: string;
+  /** Who waits has a ticket under this key. */
+  readonly waitKey: string;
+  /** The ticket of an earlier try. Without one, those who wait go first, and a refusal gives a ticket. */
+  readonly ticket?: string;
+  readonly ticketTtlMs: number;
 }
+
+export type SlotResult =
+  | { readonly taken: true; readonly leaseIds: readonly string[] }
+  | {
+      readonly taken: false;
+      readonly ticket: string;
+      /** The first key without a free slot; none when others wait or a pause is on. */
+      readonly full?: string;
+      readonly pausedUntil?: number;
+    };
 
 export interface LimitStore {
   /** Fixed-window counter: counts one hit for `key` unless `limit` hits were already counted in the window. */
   hit(key: string, limit: number, windowMs: number, now: number): Promise<WindowHit>;
-  /** Concurrency lease: at most `max` live leases per key; a lease expires after `ttlMs` (crashed holders). */
-  acquire(key: string, max: number, ttlMs: number, now: number): Promise<LeaseResult>;
-  release(key: string, leaseId: string): Promise<void>;
+  /** Takes every slot of a request in one step. The ticket ends with success; otherwise `release` it. */
+  take(request: SlotRequest, now: number): Promise<SlotResult>;
+  /** Gives back slots and tickets. Unknown ids do nothing. */
+  release(ids: readonly string[]): Promise<void>;
   /** Shared back-off (a 429 for one caller pauses every caller of the key): set only ever moves later. */
   setBackoff(key: string, until: number): Promise<void>;
   /** The time callers of `key` must wait for; undefined or a past time when none. */
@@ -408,6 +425,8 @@ export interface Storage {
       opts?: MutationOptions,
     ): Promise<ExtensionVersionRecord>;
     byDigest(digest: string): Promise<ExtensionVersionRecord | undefined>;
+    /** Those that are installed, in any order: at most as many as one workspace may have on. */
+    byDigests(digests: readonly string[]): Promise<readonly ExtensionVersionRecord[]>;
     /** Without the text of the manifests. */
     list(
       page?: PageRequest & { extensionId?: string },
