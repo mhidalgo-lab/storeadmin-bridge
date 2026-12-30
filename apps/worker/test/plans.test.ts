@@ -129,8 +129,9 @@ describe('what one invocation costs in calls to D1', () => {
     const w = await world({ SAB_PLAN: 'free' });
     const token = await w.person();
     w.count.reset();
-    expect(await w.call(token, 'whoami')).not.toContain('"isError":true');
-    expect(w.count.store).toBe(0);
+    // Not whoami: a tool that uses the store has another place where a look could begin.
+    expect(await w.call(token, 'search_products')).not.toContain('"isError":true');
+    expect(w.count.store).toBe(1);
     w.count.reset();
     await w.list(token);
     expect(w.count.store).toBe(3);

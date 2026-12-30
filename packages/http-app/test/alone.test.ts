@@ -195,3 +195,39 @@ it('a test by the owner sends a refused password once more, and lifts the refusa
   expect(await test()).toContain('"ok"');
   expect(await search()).toContain('MUG-1');
 });
+
+it('requests of one call wait for each other, and not at the shared limit', async () => {
+  const shop = shopHandler(shopData());
+  let now = 0;
+  let most = 0;
+  t = await testApp({
+    deps: {
+      awaitsAcrossRequests: false,
+      gate: { pollMs: 20, maxWaitMs: 60, maxRefusals: 1 },
+      fetch: async (url, init) => {
+        most = Math.max(most, ++now);
+        // Longer than anybody may wait for a slot.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        now--;
+        const u = new URL(url);
+        const [status, body] = shop({
+          url,
+          method: init.method ?? 'GET',
+          path: u.pathname,
+          query: u.searchParams,
+          headers: new Headers(init.headers),
+          body: undefined,
+        }) ?? [404, {}];
+        return new Response(JSON.stringify(body), { status });
+      },
+    },
+    config: { look: { besideCalls: false } },
+  });
+  const p = await t.person();
+  for (const tool of ['get_stock', 'diagnose_product'])
+    expect(await (await t.post('harbor', p.token, call(tool, { sku: 'MUG-1' }))).text()).not.toContain(
+      'SAB_RATE_LIMITED',
+    );
+  // Side by side, as many as one person may have.
+  expect(most).toBe(2);
+});

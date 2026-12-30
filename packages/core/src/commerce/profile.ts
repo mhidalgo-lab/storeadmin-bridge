@@ -294,6 +294,8 @@ export class Profiles {
   readonly #running = new Map<string, Promise<StoreProfile | undefined>>();
   readonly #runningFull = new Set<string>();
   #alone = false;
+  /** False: only looks that a person asks for. */
+  #begins = true;
 
   constructor(options: ProfilesOptions, seen?: Seen) {
     this.#o = options;
@@ -305,10 +307,12 @@ export class Profiles {
   /**
    * One for a single request, for hosts where a request cannot wait for a promise of another. It knows what this one
    * knows and the other way round, but its looks are its own. A look that somebody began lately is not begun again.
+   * With `begins` false it looks only when a person asks.
    */
-  forRequest(): Profiles {
+  forRequest(begins = true): Profiles {
     const own = new Profiles(this.#o, this.#seen);
     own.#alone = true;
+    own.#begins = begins;
     return own;
   }
 
@@ -333,6 +337,7 @@ export class Profiles {
 
   /** On each use of a connection: looks in the background when nothing is known, or when it is a day old. */
   touch(name: string): void {
+    if (!this.#begins) return;
     const p = this.#known.get(name);
     const age = p === undefined ? Number.POSITIVE_INFINITY : this.#o.contextFor().clock.now() - p.checkedAt;
     const complete = p?.modules !== undefined || p?.reads !== undefined;
@@ -347,7 +352,7 @@ export class Profiles {
 
   /** The store does not have an endpoint its profile lists: it was changed since. */
   routeMissing(name: string): void {
-    if (this.#o.endpoints !== false && this.#known.get(name)?.reads !== undefined)
+    if (this.#begins && this.#o.endpoints !== false && this.#known.get(name)?.reads !== undefined)
       void this.#askAgain(name, AGAIN_MS);
   }
 

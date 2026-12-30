@@ -89,9 +89,10 @@ export function createWorkspaces(deps: AppDeps, access: StoreAccess): Workspaces
         state = kept.get(key) ?? { profiles, labels: new TtlCache({ ...LABELS, clock }) };
         kept.set(key, state);
       }
-      if (alone) state = { ...state, profiles: state.profiles.forRequest() };
+      const begins = !toolCall || config.look?.besideCalls !== false;
+      if (alone || !begins) state = { ...state, profiles: state.profiles.forRequest(begins) };
       // Looks in the background when nothing is known or what is known is old.
-      if (!toolCall || config.look?.besideCalls !== false) state.profiles.touch(connectionKey(connection));
+      state.profiles.touch(connectionKey(connection));
       return state;
     },
   };

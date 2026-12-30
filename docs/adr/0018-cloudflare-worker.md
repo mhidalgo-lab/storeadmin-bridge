@@ -70,7 +70,7 @@ Who can do that can already write to the database.
   would send it again, and a store locks an admin user after a few tries. For the same reason one request at a time signs in
   with a credential, over all processes; the others wait up to 5 s. When it was cancelled, its turn ends after the time limit
   of a request plus 10 s. A new secret, or a test by an owner that works, lifts the refusal.
-- `AppDeps.awaitsAcrossRequests` (default true) is false on the Worker: there is no queue in memory, and a request waits
+- `AppDeps.awaitsAcrossRequests` (default true) is false on the Worker: only the store requests of one call queue in memory, and a request waits
   neither for the sign-in nor for the look at a store of another request.
 - The versions of all extensions of a workspace are read in one query.
 

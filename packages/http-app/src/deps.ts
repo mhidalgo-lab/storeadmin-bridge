@@ -73,7 +73,7 @@ export interface AppDeps {
    */
   readonly clientAddress?: (request: Request, env: unknown) => string | undefined;
   /**
-   * False where a request cannot wait for a promise of another one (Workers): then nothing queues in memory, and each
+   * False where a request cannot wait for a promise of another one (Workers): then only the requests of one call queue in memory, and each
    * request signs in and looks at a store by itself. Default true.
    */
   readonly awaitsAcrossRequests?: boolean;
