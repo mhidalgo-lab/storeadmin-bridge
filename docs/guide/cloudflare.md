@@ -13,15 +13,16 @@ A Worker does not reach private networks, so every store needs a public `https` 
 
 | | Workers Free | Workers Paid |
 |---|---|---|
-| For | Trying it out, a small team | Regular use |
+| For | Trying it out | Regular use |
 | One call | 10 ms of CPU, 50 subrequests | 30 s of CPU, 10,000 subrequests |
 | Tools | All built-in ones. Of an extension, those that need at most 8 requests | All |
 | Requests to a store in one call (`SAB_CALL_BUDGET`) | 8, or fewer | 20, up to 100 |
 | What the store can run | Read when a client asks for its tools, without the list of endpoints: a tool the store cannot run may be listed, and says so when called | Read with the list of endpoints |
 | One answer of a store | 1 MB | 4 MB |
 
-On Free, D1 also allows 100,000 rows written a day for the whole account, and Workers 100,000 requests a day. Over the
-CPU limit a call fails (`exceededCpu` in the log). Figures of Cloudflare:
+On Free, D1 also allows 100,000 rows written a day for the whole account, and Workers 100,000 requests a day. **Most calls
+use 8 to 27 ms of CPU, more than the 10 ms of Free** ([measured](../reference/performance.md)). Cloudflare let them pass when we
+measured, but may stop them (`exceededCpu` in the log), so use Paid for anything people rely on. Figures of Cloudflare:
 [Workers limits](https://developers.cloudflare.com/workers/platform/limits/),
 [D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/).
 
