@@ -2,7 +2,7 @@
 // Keeps what is known about each store between sessions, so that a new session does not read it all again. One file
 // per address and credential: another credential may see other endpoints. The credential itself is not in it.
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Connection, ProfileCache, StoreProfile } from '@storeadmin-bridge/core';
 import { writePrivate } from './private-file.ts';
@@ -30,9 +30,14 @@ export class ProfileFile implements ProfileCache {
   }
 
   async read(connection: Connection): Promise<unknown> {
-    const file = join(this.#dir, fileName(connection));
-    if (statSync(file).size > MAX_BYTES) return undefined;
-    return JSON.parse(readFileSync(file, 'utf8'));
+    // Opened once: the file that is measured is the one that is read.
+    const file = openSync(join(this.#dir, fileName(connection)), 'r');
+    try {
+      if (fstatSync(file).size > MAX_BYTES) return undefined;
+      return JSON.parse(readFileSync(file, 'utf8'));
+    } finally {
+      closeSync(file);
+    }
   }
 
   async write(connection: Connection, profile: StoreProfile): Promise<void> {

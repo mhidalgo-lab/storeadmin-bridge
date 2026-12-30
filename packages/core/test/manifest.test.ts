@@ -309,3 +309,13 @@ it('does not let a parameter choose what kind of record is read', () => {
   expect(op('GET /V1/{a}', ['a'])).toThrow();
   expect(op('GET /V1/acme/{a}/{b}', ['a', 'b'])).not.toThrow();
 });
+
+it('reads the head of a long GraphQL document in one pass', () => {
+  const spaces = '\t'.repeat(200_000);
+  const before = performance.now();
+  expect(graphqlProblem(`query${spaces}! { a }`, [])).toBe('must be exactly one query');
+  expect(
+    graphqlProblem(`${spaces}query${spaces}Named${spaces}($id: Int)${spaces}{ a }`, ['id']),
+  ).toBeUndefined();
+  expect(performance.now() - before).toBeLessThan(2_000);
+});
