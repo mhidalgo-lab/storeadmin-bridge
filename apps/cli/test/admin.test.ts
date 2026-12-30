@@ -178,6 +178,13 @@ describe('admin on the database', () => {
       SAB_MASTER_KEY_PREVIOUS: env['SAB_MASTER_KEY'] as string,
     };
     expect(await ok(rotated, 'key rotate')).toContain('Wrapped 2 secret(s) with key version 2');
+    expect(await json(rotated, 'key status')).toMatchObject({
+      state: 'complete',
+      currentVersion: 2,
+      previousVersions: [1],
+      canRemovePreviousKeys: true,
+    });
+    expect(await ok(rotated, 'key status')).toContain('canRemovePreviousKeys  true');
     expect(printed.join('\n')).not.toContain('invented-token-9999');
   });
 });

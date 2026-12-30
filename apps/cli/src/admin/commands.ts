@@ -740,6 +740,22 @@ const audit: Command[] = [
   },
 ];
 
+const keys: Command[] = [
+  {
+    words: 'key status',
+    usage: '',
+    async run(c) {
+      const status = await call(c, 'GET', '/key-rotation');
+      if (json(c)) return print(c, status);
+      const { failed, ...rest } = status;
+      print(c, rest);
+      const rows = (failed ?? []) as Row[];
+      if (rows.length > 0) c.out(table(['id', 'name', 'code'], rows));
+      return 0;
+    },
+  },
+];
+
 export const COMMANDS: readonly Command[] = [
   ...users,
   ...stores,
@@ -749,4 +765,5 @@ export const COMMANDS: readonly Command[] = [
   ...grants,
   ...tokens,
   ...audit,
+  ...keys,
 ];

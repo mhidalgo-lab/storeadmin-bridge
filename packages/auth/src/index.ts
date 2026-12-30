@@ -11,6 +11,12 @@ export {
 } from './keyring.ts';
 export { type ResolvedAccess, ResolveError, type ResolveErrorCode, resolveAccess } from './resolver.ts';
 export { type RotateFailure, type RotateOptions, type RotateResult, rotateCredentials } from './rotate.ts';
+export {
+  parseRotationStatus,
+  ROTATION_STATUS_KEY,
+  type RotationStatus,
+  rotationStatus,
+} from './rotation-status.ts';
 export { rewrap, seal, sealedVersion, unseal } from './seal.ts';
 export {
   type CredentialBinding,

@@ -9,6 +9,7 @@ import type { AppServices } from '../services.ts';
 import { auditRoutes } from './audit.ts';
 import { extensionRoutes } from './extensions.ts';
 import { createRouter } from './frame.ts';
+import { keyRotationRoutes } from './key-rotation.ts';
 import { storeRoutes } from './stores.ts';
 import { tokenRoutes } from './tokens.ts';
 import { userRoutes } from './users.ts';
@@ -25,6 +26,7 @@ export function adminApi(deps: AppDeps, services: AppServices): Hono {
   extensionRoutes(route);
   tokenRoutes(route);
   auditRoutes(route);
+  keyRotationRoutes(route);
   app.all('*', () => errorResponse(404, 'SAB_NOT_FOUND', 'There is no such admin API route.'));
   return app;
 }

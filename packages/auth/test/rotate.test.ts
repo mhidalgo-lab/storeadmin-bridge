@@ -64,6 +64,17 @@ async function populate(n: number) {
 }
 
 describe('rotateCredentials', () => {
+  it('runs in bounded steps that go on where the last one stopped', async () => {
+    const ring = await loadKeyring({ current: K2, previous: K1 });
+    const { storage } = fakeCredentials(await populate(5));
+    const first = await rotateCredentials(storage, ring, { maxRows: 2 });
+    expect(first).toMatchObject({ rewrapped: 2, complete: false });
+    const second = await rotateCredentials(storage, ring, { maxRows: 2, after: first.next as string });
+    expect(second).toMatchObject({ rewrapped: 2, complete: false });
+    const last = await rotateCredentials(storage, ring, { maxRows: 2, after: second.next as string });
+    expect(last).toEqual({ rewrapped: 1, failed: [], complete: true });
+  });
+
   it('re-wraps every row across pages and is idempotent', async () => {
     const rows = await populate(7);
     const ring = await loadKeyring({ current: K2, previous: K1 });
