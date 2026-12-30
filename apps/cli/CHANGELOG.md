@@ -1,5 +1,21 @@
 # storeadmin-bridge
 
+## 0.3.0
+
+### Minor Changes
+
+- 56783bf: People can be limited to some websites or store views, on the team server. Every built-in tool and extension keeps to the limit, and each row is checked.
+- 7f1afa6: Add `storeadmin-bridge admin`: manage the users, stores, credentials, workspaces, extensions, grants and tokens of a
+  team server, on its database or through its admin API.
+- 7f1afa6: New command `storeadmin-bridge serve`: one server for a team over HTTP, with the credentials of the stores in one place and a personal token for each person. Settings are the `SAB_*` names of ADR-0016.
+
+### Patch Changes
+
+- Dependency updates since 0.2.0:
+  
+  - `hono` 4.13.28: new
+- 56783bf: A value of `.` or `..`, such as an SKU, is refused. It made the store answer for another address than the one of the tool.
+
 ## 0.2.0
 
 ### Minor Changes
