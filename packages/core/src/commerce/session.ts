@@ -45,6 +45,19 @@ export class SignInState {
   signingIn: Promise<Secret> | undefined;
 }
 
+/**
+ * Lets one password be sent at a time, and never a refused one again, across the processes of a host: a store locks a
+ * user after a few wrong ones. Without turns, a session remembers a refusal in its `SignInState` alone.
+ */
+export interface LoginTurns {
+  /** `busy`: another sign-in with this credential did not end in time. */
+  begin(connection: Connection): Promise<LoginTurn | 'refused' | 'busy'>;
+}
+export interface LoginTurn {
+  /** `refused`: remember it. When that fails the turn is not given back, so nobody sends the password meanwhile. */
+  end(refused: boolean): Promise<void>;
+}
+
 export interface SessionOptions {
   readonly connection: Connection;
   readonly fetch: FetchLike;
@@ -53,6 +66,12 @@ export interface SessionOptions {
   readonly limiter?: Limiter;
   /** Shared by the sessions of one credential. Default: one of this session's own. */
   readonly signIn?: SignInState;
+  readonly loginTurns?: LoginTurns;
+  /**
+   * False: this session never waits for a sign-in that another one started, for hosts where a request cannot wait for a
+   * promise of another. Default true.
+   */
+  readonly awaitsOthers?: boolean;
   /** What a person does to sign in, such as a command. Ours, never upstream text. */
   readonly loginHint: string;
   /** What to do about a refused user name or password. Default: for a configuration file. */
@@ -79,11 +98,14 @@ export class StoreSession {
   readonly limiter: Limiter;
   readonly #o: SessionOptions;
   readonly #state: SignInState;
+  /** Where a sign-in in progress is kept: with the credential, or with this session alone. */
+  readonly #progress: Pick<SignInState, 'signingIn'>;
 
   constructor(options: SessionOptions) {
     this.connection = options.connection;
     this.limiter = options.limiter ?? UNQUEUED_LIMITERS.for(connectionKey(options.connection));
     this.#state = options.signIn ?? new SignInState();
+    this.#progress = options.awaitsOthers === false ? { signingIn: undefined } : this.#state;
     this.#o = options;
   }
 
@@ -214,26 +236,47 @@ export class StoreSession {
     if (this.#state.blocked !== undefined) throw this.#blockedError(this.#state.blocked);
     if (password === undefined) throw this.#blockedError('code-needed');
     // One sign-in at a time: calls that arrive meanwhile wait for the same one.
-    this.#state.signingIn ??= this.#signIn(username, password, ctx).finally(() => {
-      this.#state.signingIn = undefined;
+    this.#progress.signingIn ??= this.#signIn(username, password, ctx).finally(() => {
+      this.#progress.signingIn = undefined;
     });
-    return this.#state.signingIn;
+    return this.#progress.signingIn;
   }
 
   async #signIn(username: string, password: Secret, ctx: CallContext): Promise<Secret> {
-    ctx.budget.spend(1, 'signing in');
-    // Not tied to this call's own time limit: other calls may be waiting for it.
-    const r = await signInAdmin(
-      this.connection,
-      { username, password },
-      { fetch: this.#o.fetch, timeoutMs: ctx.limits.requestTimeoutMs },
-    );
-    if (r.kind !== 'token') {
-      this.#state.blocked = r.kind;
+    // When there is no answer, the call fails: a password is not sent on a guess.
+    const turn = await this.#o.loginTurns?.begin(this.connection);
+    if (turn === 'refused') throw this.#blockedError('refused');
+    if (turn === 'busy')
+      throw new SabError(ErrorCode.RateLimited, 'Another request is signing in to this store.', {
+        hint: 'Try again in a few seconds.',
+      });
+    let refused = false;
+    try {
+      // Another request may have signed in while this one waited for its turn.
+      if (this.#usable(this.#state.token, ctx)) return this.#state.token;
+      ctx.budget.spend(1, 'signing in');
+      // Not tied to this call's own time limit: other calls may be waiting for it.
+      const r = await signInAdmin(
+        this.connection,
+        { username, password },
+        { fetch: this.#o.fetch, timeoutMs: ctx.limits.requestTimeoutMs },
+      );
+      if (r.kind === 'token') {
+        this.#state.token = r.token;
+        return r.token;
+      }
+      refused = r.kind === 'refused';
+      // With turns, a refusal is asked for each time, because another process can lift it.
+      if (!refused || turn === undefined) this.#state.blocked = r.kind;
       throw this.#blockedError(r.kind);
+    } finally {
+      try {
+        await turn?.end(refused);
+      } catch {
+        // The answer of the store still counts, and this process at least remembers a refusal.
+        if (refused) this.#state.blocked = 'refused';
+      }
     }
-    this.#state.token = r.token;
-    return r.token;
   }
 
   #blockedError(kind: Blocked): SabError {

@@ -9,7 +9,7 @@ import {
   type ToolRegistry,
   TtlCache,
 } from '@storeadmin-bridge/core';
-import type { WorkspaceExtensionRecord } from '@storeadmin-bridge/storage';
+import type { ExtensionVersionRecord, WorkspaceExtensionRecord } from '@storeadmin-bridge/storage';
 import type { AppDeps } from './deps.ts';
 import { createLineThrottle, suppressedField } from './line-throttle.ts';
 
@@ -37,10 +37,14 @@ export function createRegistries(deps: Pick<AppDeps, 'storage' | 'logger' | 'clo
     return undefined;
   };
 
-  const load = async (e: Pinned): Promise<Extension | undefined> => {
-    let extension = parsed.get(e.digest);
+  const load = async (
+    e: Pinned,
+    known: ReadonlyMap<string, Extension>,
+    records: ReadonlyMap<string, ExtensionVersionRecord>,
+  ): Promise<Extension | undefined> => {
+    let extension = known.get(e.digest);
     if (extension === undefined) {
-      const record = await storage.extensions.byDigest(e.digest);
+      const record = records.get(e.digest);
       if (record === undefined) return unusable(e.extensionId, 'its version is not installed');
       const read = (await parseExtension(record.manifest)).extension;
       if (read === undefined) return unusable(e.extensionId, 'its manifest is not accepted any more');
@@ -56,7 +60,21 @@ export function createRegistries(deps: Pick<AppDeps, 'storage' | 'logger' | 'clo
 
   return {
     async for(extensions) {
-      const loaded = (await Promise.all(extensions.map(load))).filter((e) => e !== undefined);
+      // Held here: the cache may drop one while the others are read.
+      const known = new Map<string, Extension>();
+      for (const { digest } of extensions) {
+        const kept = parsed.get(digest);
+        if (kept !== undefined) known.set(digest, kept);
+      }
+      const missing = extensions.map((e) => e.digest).filter((digest) => !known.has(digest));
+      const records = new Map(
+        missing.length === 0
+          ? []
+          : (await storage.extensions.byDigests(missing)).map((r) => [r.digest, r] as const),
+      );
+      const loaded = (await Promise.all(extensions.map((e) => load(e, known, records)))).filter(
+        (e) => e !== undefined,
+      );
       loaded.sort((a, b) => (a.digest < b.digest ? -1 : 1));
       const key = loaded.map((e) => e.digest).join();
       const kept = composed.get(key);

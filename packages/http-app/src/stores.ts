@@ -6,7 +6,9 @@ import {
   createStores,
   createUpstreamGate,
   DEFAULT_LEASE_TTL_MS,
+  type GatePolicy,
   LimiterPool,
+  type LoginTurns,
   MAX_GATE_WAIT_MS,
   noRedirects,
   SignInState,
@@ -15,29 +17,41 @@ import {
   type Stores,
   type ToolContext,
   TtlCache,
+  UNQUEUED_LIMITERS,
 } from '@storeadmin-bridge/core';
 import type { AppDeps } from './deps.ts';
 
 export interface StoreAccess {
   /** The sessions of one connection, made for one request or for looking at the store. `caller`: who waits in line. */
   storesFor(connection: Connection, caller?: string): Stores;
-  /** What every tool call gets besides its stores: the same for everybody. */
-  readonly callExtras: Partial<ToolContext>;
+  /** For trying a secret: it is sent once, whatever is remembered, and nothing is remembered of it. */
+  probe(connection: Connection): Stores;
+  /** The password of this revision may be sent again: a try has worked, or the revision is gone. */
+  forgetRefusal(credential: { readonly id: string; readonly revision: number }): Promise<void>;
+  /** What a tool call gets besides its stores. Made for each call, because its gate may count what the call spends. */
+  callExtras(): Pick<ToolContext, 'gate' | 'structures'>;
 }
 
 /** More credentials than this at a time, and the oldest sign-in is forgotten. */
 const MAX_CREDENTIALS = 5_000;
 /** One request with an ended token: refused, checked, signed in again, repeated. */
 const SENDS_PER_REQUEST = 5;
+const TEN_YEARS_MS = 10 * 365 * 86_400_000;
+/** How long a request waits while another one signs in, and how often it looks. */
+const LOGIN_WAIT_MS = 5_000;
+const LOGIN_POLL_MS = 250;
 
 const loginHint = () => 'Tell the administrator of this server: its credential must be entered again.';
+const REFUSED_HINT =
+  'Tell the administrator of this server: enter the credential again, or test it once the store accepts it.';
 
 export function createStoreAccess(deps: AppDeps): StoreAccess {
   const { clock, config } = deps;
   const fetch = noRedirects(deps.fetch);
   // Each person queues for themselves, for as many slots as the gate gives one person. In one queue for all, those who
   // wait at the gate would keep the others from reaching it.
-  const queues = new LimiterPool(Math.max(1, config.concurrency - 1));
+  const alone = deps.awaitsAcrossRequests === false;
+  const queues = alone ? undefined : new LimiterPool(Math.max(1, config.concurrency - 1));
   // By credential and revision: a refused password is not sent again until somebody enters a new one.
   const signIns = new TtlCache<SignInState>({
     max: MAX_CREDENTIALS,
@@ -50,27 +64,81 @@ export function createStoreAccess(deps: AppDeps): StoreAccess {
     signIns.set(key, state);
     return state;
   };
+  // A back-off that does not end: a new secret has a new revision, and so another key.
+  const refusedKey = (connection: Connection) => `lr:${connectionKey(connection)}`;
+  const { limits } = deps.storage;
+  const loginPollMs = deps.gate?.pollMs ?? LOGIN_POLL_MS;
+  const loginTries = Math.min(
+    deps.gate?.maxRefusals ?? Number.POSITIVE_INFINITY,
+    Math.ceil(Math.min(LOGIN_WAIT_MS, deps.gate?.maxWaitMs ?? LOGIN_WAIT_MS) / loginPollMs),
+  );
+  // One slot for each credential, and the remembered refusal as its pause: both are decided in one step.
+  const loginTurns: LoginTurns = {
+    async begin(connection) {
+      const key = connectionKey(connection);
+      let ticket: string | undefined;
+      try {
+        for (let left = loginTries; ; left--) {
+          const got = await limits.take(
+            {
+              slots: [{ key: `ls:${key}`, max: 1 }],
+              // Longer than a sign-in can take, or a second one would start beside it.
+              ttlMs: config.limits.requestTimeoutMs + 10_000,
+              pauseKey: refusedKey(connection),
+              waitKey: `lw:${key}`,
+              ticketTtlMs: LOGIN_WAIT_MS + 2_000,
+              ...(ticket === undefined ? {} : { ticket }),
+            },
+            clock.now(),
+          );
+          if (got.taken) {
+            ticket = undefined;
+            return {
+              async end(refused) {
+                if (refused) await limits.setBackoff(refusedKey(connection), clock.now() + TEN_YEARS_MS);
+                await limits.release(got.leaseIds);
+              },
+            };
+          }
+          ticket = got.ticket;
+          if (got.pausedUntil !== undefined) return 'refused';
+          if (left <= 0) return 'busy';
+          await new Promise((resolve) => setTimeout(resolve, loginPollMs));
+        }
+      } finally {
+        if (ticket !== undefined) await limits.release([ticket]).catch(() => undefined);
+      }
+    },
+  };
+  const gatePolicy: GatePolicy = {
+    // A slot that ends early would let one request too many through.
+    leaseTtlMs: Math.max(DEFAULT_LEASE_TTL_MS, SENDS_PER_REQUEST * config.limits.requestTimeoutMs),
+    maxWaitMs: MAX_GATE_WAIT_MS,
+    ...deps.gate,
+    concurrency: config.concurrency,
+  };
+  const structures = new TtlCache<StoreStructure>({ max: 500, ttlMs: STRUCTURE_TTL_MS, clock });
   return {
     storesFor: (connection, caller = '') =>
       createStores([connection], connection.name, {
         fetch,
-        limiters: { for: (key) => queues.for(JSON.stringify([key, caller])) },
+        limiters:
+          queues === undefined
+            ? UNQUEUED_LIMITERS
+            : { for: (key) => queues.for(JSON.stringify([key, caller])) },
+        awaitsOthers: !alone,
+        loginTurns,
         signIn,
         loginHint,
-        refusedHint: loginHint(),
+        refusedHint: REFUSED_HINT,
       }),
-    callExtras: Object.freeze({
-      gate: createUpstreamGate(
-        deps.storage.limits,
-        {
-          concurrency: config.concurrency,
-          // A slot that ends early would let one request too many through.
-          leaseTtlMs: Math.max(DEFAULT_LEASE_TTL_MS, SENDS_PER_REQUEST * config.limits.requestTimeoutMs),
-          maxWaitMs: MAX_GATE_WAIT_MS,
-        },
-        clock,
-      ),
-      structures: new TtlCache<StoreStructure>({ max: 500, ttlMs: STRUCTURE_TTL_MS, clock }),
-    }),
+    probe: (connection) =>
+      createStores([connection], connection.name, { fetch, awaitsOthers: !alone, loginHint }),
+    async forgetRefusal({ id, revision }) {
+      const key = `${id}:${revision}`;
+      signIns.set(key, new SignInState());
+      await limits.clearBackoff(`lr:${key}`);
+    },
+    callExtras: () => ({ gate: createUpstreamGate(deps.storage.limits, gatePolicy, clock), structures }),
   };
 }

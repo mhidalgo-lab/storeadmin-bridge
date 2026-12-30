@@ -177,6 +177,8 @@ export async function readProfile(
   full = false,
   /** Takes a slot of the shared limits, for one request at a time. When it refuses, there was no look. */
   slot?: () => Promise<() => Promise<void>>,
+  /** False: the list of endpoints is never read, and none is kept. */
+  endpoints = true,
 ): Promise<StoreProfile> {
   const now = ctx.clock.now();
   const problems: StoreProfile['problems'] = {};
@@ -204,10 +206,12 @@ export async function readProfile(
     (version === undefined || version.version === previous?.version) &&
     (modules === undefined || same(modules, previous?.modules));
   const old = now - (previous?.endpointsAt ?? 0) > WEEK_MS;
-  let reads = looksSame ? previous?.reads : undefined;
-  let endpointsAt = looksSame ? previous?.endpointsAt : undefined;
+  let reads = looksSame && endpoints ? previous?.reads : undefined;
+  let endpointsAt = looksSame && endpoints ? previous?.endpointsAt : undefined;
   // With a refused credential every other answer would be the same refusal.
-  if (problems.modules === ErrorCode.UpstreamAuth || problems.modules === ErrorCode.SignInRequired)
+  if (!endpoints) {
+    // Megabytes of JSON: too much for some hosts.
+  } else if (problems.modules === ErrorCode.UpstreamAuth || problems.modules === ErrorCode.SignInRequired)
     problems.endpoints = problems.modules;
   else if (full || old || reads === undefined) {
     const fresh = await ask('endpoints', () => readEndpoints(session, ctx));
@@ -258,8 +262,10 @@ export interface ProfilesOptions {
   /** A context of its own for each look: it never spends the budget of a tool call. */
   readonly contextFor: () => CallContext;
   readonly cache?: ProfileCache;
-  /** Shared limits: each request of a look takes a slot, and none is sent while the store wants a pause. */
-  readonly gate?: UpstreamGate;
+  /** Shared limits for one look: each of its requests takes a slot, and none is sent while the store wants a pause. */
+  readonly gate?: () => UpstreamGate | undefined;
+  /** False: the list of endpoints is not read. Default true. */
+  readonly endpoints?: boolean;
   /** Between two looks that a person asks for. Default 30 s. */
   readonly askedMs?: number;
   /** The profile of a connection is new or different. */
@@ -271,16 +277,39 @@ const AGAIN_MS = 600_000;
 /** Between two looks that a person asks for, on their own computer. */
 const ASKED_MS = 30_000;
 
+/** What several `Profiles` of one host share: finished values only. */
+interface Seen {
+  readonly known: Map<string, StoreProfile>;
+  readonly lastFull: Map<string, number>;
+  /** When one of them last began a look by itself. */
+  readonly started: Map<string, number>;
+}
+
 /** The profiles of the connections of one host, by their key (the name where a connection has none). */
 export class Profiles {
   readonly #o: ProfilesOptions;
-  readonly #known = new Map<string, StoreProfile>();
+  readonly #seen: Seen;
+  readonly #known: Map<string, StoreProfile>;
+  readonly #lastFull: Map<string, number>;
   readonly #running = new Map<string, Promise<StoreProfile | undefined>>();
   readonly #runningFull = new Set<string>();
-  readonly #lastFull = new Map<string, number>();
+  #alone = false;
 
-  constructor(options: ProfilesOptions) {
+  constructor(options: ProfilesOptions, seen?: Seen) {
     this.#o = options;
+    this.#seen = seen ?? { known: new Map(), lastFull: new Map(), started: new Map() };
+    this.#known = this.#seen.known;
+    this.#lastFull = this.#seen.lastFull;
+  }
+
+  /**
+   * One for a single request, for hosts where a request cannot wait for a promise of another. It knows what this one
+   * knows and the other way round, but its looks are its own. A look that somebody began lately is not begun again.
+   */
+  forRequest(): Profiles {
+    const own = new Profiles(this.#o, this.#seen);
+    own.#alone = true;
+    return own;
   }
 
   get(name: string): StoreProfile | undefined {
@@ -307,7 +336,13 @@ export class Profiles {
     const p = this.#known.get(name);
     const age = p === undefined ? Number.POSITIVE_INFINITY : this.#o.contextFor().clock.now() - p.checkedAt;
     const complete = p?.modules !== undefined || p?.reads !== undefined;
-    if (age > (complete ? DAY_MS : AGAIN_MS)) void this.#look(name, false);
+    if (age <= (complete ? DAY_MS : AGAIN_MS)) return;
+    if (this.#alone && !this.#running.has(name)) {
+      const now = this.#o.contextFor().clock.now();
+      if (now - (this.#seen.started.get(name) ?? Number.NEGATIVE_INFINITY) < AGAIN_MS) return;
+      this.#seen.started.set(name, now);
+    }
+    void this.#look(name, false);
   }
 
   /** The store does not have an endpoint its profile lists: it was changed since. */
@@ -353,7 +388,7 @@ export class Profiles {
     const session = this.#o.sessions().find((s) => connectionKey(s.connection) === name);
     if (session === undefined || !canConnect(session.connection)) return undefined;
     const before = this.#known.get(name);
-    const { gate } = this.#o;
+    const gate = this.#o.gate?.();
     const ctx = this.#o.contextFor();
     let next: StoreProfile;
     try {
@@ -363,12 +398,14 @@ export class Profiles {
         before,
         full,
         gate === undefined ? undefined : () => gate.enter(name, undefined, ctx.signal),
+        this.#o.endpoints,
       );
       // Cut off at the end of the process: what failed says nothing about the store.
       if (ctx.signal?.aborted) return undefined;
     } catch (error) {
       // Refused by the shared limits: nobody looked, so the next person who asks need not wait.
       if (full) this.#lastFull.delete(name);
+      this.#seen.started.delete(name);
       throw error;
     }
     this.#known.set(name, next);

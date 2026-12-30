@@ -102,14 +102,21 @@ describe('two connections on one file (two processes)', () => {
     expect(r.map((x) => x.allowed)).toEqual([true, true, true, true, false, false]);
   });
 
-  it('shares leases, releases and expiry', async () => {
-    const l1 = await a.limits.acquire('lease', 2, 1000, T);
-    const l2 = await b.limits.acquire('lease', 2, 1000, T);
-    expect(await a.limits.acquire('lease', 2, 1000, T)).toMatchObject({ acquired: false, held: 2 });
-    await b.limits.release('lease', l1.leaseId as string);
-    expect(await a.limits.acquire('lease', 2, 1000, T)).toMatchObject({ acquired: true, held: 2 });
-    expect(l2.acquired).toBe(true);
-    expect(await b.limits.acquire('lease', 2, 1000, T + 10_000)).toMatchObject({ acquired: true, held: 1 });
+  it('shares slots, releases and expiry', async () => {
+    const slot = {
+      slots: [{ key: 'lease', max: 2 }],
+      ttlMs: 1000,
+      pauseKey: 'bo',
+      waitKey: 'cw',
+      ticketTtlMs: 1000,
+    };
+    const l1 = await a.limits.take(slot, T);
+    expect((await b.limits.take(slot, T)).taken).toBe(true);
+    const refused = await a.limits.take(slot, T);
+    if (!l1.taken || refused.taken) throw new Error('two slots');
+    await b.limits.release(l1.leaseIds);
+    expect((await a.limits.take({ ...slot, ticket: refused.ticket }, T)).taken).toBe(true);
+    expect((await b.limits.take(slot, T + 10_000)).taken).toBe(true);
   });
 
   it('lets one connection win a change of an extension, and keeps a removed one out of grants', async () => {

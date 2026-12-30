@@ -1,6 +1,6 @@
 # ADR-0016: Team server contracts
 
-- Status: accepted (2026-12-30)
+- Status: accepted (2026-12-30); how slots are taken and refused passwords remembered: ADR-0018
 - Date: 2026-12-30
 
 ## Context

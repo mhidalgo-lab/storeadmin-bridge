@@ -2,7 +2,15 @@
 // What the host hands the app. The app keeps no module state: everything a request needs comes from here or from
 // storage (AGENTS.md rule 4).
 import type { Keyring } from '@storeadmin-bridge/auth';
-import type { Clock, ExtensionInfo, FetchLike, Limits, Logger, Random } from '@storeadmin-bridge/core';
+import type {
+  Clock,
+  ExtensionInfo,
+  FetchLike,
+  GatePolicy,
+  Limits,
+  Logger,
+  Random,
+} from '@storeadmin-bridge/core';
 import type { Storage } from '@storeadmin-bridge/storage';
 import type { StoreUrlPolicy } from './addresses.ts';
 
@@ -36,6 +44,8 @@ export interface AppConfig extends StoreUrlPolicy {
   readonly requestTimeoutMs: number;
   readonly rateLimits: RateLimits;
   readonly auditRetentionDays: number;
+  /** How a store is looked at. Default: everything, in answers of up to 16 MiB. */
+  readonly look?: { readonly endpoints?: boolean; readonly maxResponseBytes?: number };
 }
 
 export interface AppDeps {
@@ -57,6 +67,13 @@ export interface AppDeps {
    * blocked, because a shared address would let one client lock everybody out.
    */
   readonly clientAddress?: (request: Request, env: unknown) => string | undefined;
+  /**
+   * False where a request cannot wait for a promise of another one (Workers): then nothing queues in memory, and each
+   * request signs in and looks at a store by itself. Default true.
+   */
+  readonly awaitsAcrossRequests?: boolean;
+  /** How a request waits for a slot of its store. Default: as in ADR-0016. */
+  readonly gate?: Pick<GatePolicy, 'pollMs' | 'maxWaitMs' | 'leaseTtlMs' | 'maxRefusals'>;
   /** The host is closing: stops looks at a store that no request waits for. */
   readonly stopping?: AbortSignal;
   /** A trusted proxy says the client used plain http. */

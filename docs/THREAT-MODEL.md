@@ -26,7 +26,7 @@ from a store, and the assistant that acts on it.
 | T12 | The database is changed | A sealed secret is bound to its store, address, kind and user name: it cannot be moved to another address | Whoever can write to it can change grants |
 | T13 | The master key is lost or leaks | Only in the environment. It can be rotated without entering the credentials again | Lost: enter them again. Leaked together with a database: replace them in the stores too |
 | T14 | One person uses up the store | Limits a person, a device and a credential, across processes; nobody holds every slot; a pause the store asks for is for everybody. What cannot be checked is refused | People who share a credential share its speed |
-| T15 | A wrong password locks the admin user of the store | A refused one is not sent again until a new one is entered or the server restarts | |
+| T15 | A wrong password locks the admin user of the store | A refused one is not sent again until a new one is entered. A team server remembers it in the database and lets one request at a time send a password, over all processes. A test by an owner sends it once | |
 | T16 | A web page calls the server through a browser | Only the `Host` and `Origin` of `SAB_PUBLIC_URL`; a token is always needed | |
 | T17 | An action is denied, or its trace removed | An audit row for each call, change and refused sign-in, with names of arguments and never values | The operator can change the database. Rows of calls are written after the call |
 | T18 | Personal data reaches people who do not need it | Hidden unless workspace and grant both allow it; never stored; not in the log | What the assistant's provider does with an answer |

@@ -26,7 +26,14 @@ export interface Workspaces {
 
 export function createWorkspaces(deps: AppDeps, access: StoreAccess): Workspaces {
   const { storage, clock, random, config } = deps;
-  const kept = new TtlCache<{ state: WorkspaceState; ready: Promise<void> }>({
+  const alone = deps.awaitsAcrossRequests === false;
+  const look = {
+    ...LOOK,
+    ...(config.look?.maxResponseBytes === undefined
+      ? {}
+      : { maxResponseBytes: config.look.maxResponseBytes }),
+  };
+  const kept = new TtlCache<WorkspaceState>({
     max: MAX_WORKSPACES,
     ttlMs: Number.POSITIVE_INFINITY,
     clock,
@@ -41,21 +48,22 @@ export function createWorkspaces(deps: AppDeps, access: StoreAccess): Workspaces
         connection.url,
         connection.storeView ?? '',
       ]);
-      let entry = kept.get(key);
-      if (entry === undefined) {
+      let state = kept.get(key);
+      if (state === undefined) {
         // Nothing of one person stays in what everybody of the workspace shares.
         const { packs: _p, extensions: _e, storeLimit: _l, ...rest } = connection;
-        const stores = access.storesFor({ ...rest, customerData: false });
-        const { gate } = access.callExtras;
+        const shared = { ...rest, customerData: false };
         const profiles = new Profiles({
-          ...(gate === undefined ? {} : { gate }),
+          gate: () => access.callExtras().gate,
+          ...(config.look?.endpoints === undefined ? {} : { endpoints: config.look.endpoints }),
           askedMs: ASKED_MS,
-          sessions: () => [stores.session()],
+          // A new one each time: a session may hold a sign-in in progress.
+          sessions: () => [access.storesFor(shared).session()],
           contextFor: () => ({
             clock,
             random,
-            budget: createBudget(LOOK.callBudget),
-            limits: { ...config.limits, ...LOOK },
+            budget: createBudget(look.callBudget),
+            limits: { ...config.limits, ...look },
             ...(deps.stopping === undefined ? {} : { signal: deps.stopping }),
           }),
           cache: {
@@ -76,16 +84,15 @@ export function createWorkspaces(deps: AppDeps, access: StoreAccess): Workspaces
             },
           },
         });
-        entry = {
-          state: { profiles, labels: new TtlCache({ ...LABELS, clock }) },
-          ready: profiles.load(),
-        };
-        kept.set(key, entry);
+        await profiles.load();
+        // Another request may have been faster: everybody then uses the same one. Only a finished one is kept.
+        state = kept.get(key) ?? { profiles, labels: new TtlCache({ ...LABELS, clock }) };
+        kept.set(key, state);
       }
-      await entry.ready;
+      if (alone) state = { ...state, profiles: state.profiles.forRequest() };
       // Looks in the background when nothing is known or what is known is old.
-      entry.state.profiles.touch(connectionKey(connection));
-      return entry.state;
+      state.profiles.touch(connectionKey(connection));
+      return state;
     },
   };
 }

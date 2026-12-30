@@ -10,6 +10,7 @@ import {
   type NewAuditRecord,
   newId,
   type SealedSecret,
+  type SlotRequest,
   type Storage,
   StorageError,
   type StoreRecord,
@@ -58,6 +59,14 @@ async function rejects(p: Promise<unknown>, code: StorageError['code']): Promise
   }
   throw new Error(`expected StorageError(${code}), but the call succeeded`);
 }
+
+const slot = (key: string, max: number): SlotRequest => ({
+  slots: [{ key, max }],
+  ttlMs: 1000,
+  pauseKey: `bo:${key}`,
+  waitKey: `cw:${key}`,
+  ticketTtlMs: 5000,
+});
 
 export function describeStorageContract(name: string, make: () => Promise<StorageHandle>): void {
   describe(`storage contract: ${name}`, () => {
@@ -1212,28 +1221,77 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
         expect(res.filter((x) => x.allowed)).toHaveLength(5);
       });
 
-      it('holds at most max leases, frees them on release and expires crashed holders', async () => {
-        const a = await s.limits.acquire('c', 2, 1000, T0);
-        const b = await s.limits.acquire('c', 2, 1000, T0 + 1);
-        expect(a).toMatchObject({ acquired: true, held: 1 });
-        expect(b).toMatchObject({ acquired: true, held: 2 });
-        expect(a.leaseId).not.toBe(b.leaseId);
-        expect(await s.limits.acquire('c', 2, 1000, T0 + 2)).toEqual({ acquired: false, held: 2 });
-        expect(await s.limits.acquire('d', 2, 1000, T0 + 2)).toMatchObject({ acquired: true, held: 1 }); // other key
-        await s.limits.release('c', a.leaseId as string);
-        expect(await s.limits.acquire('c', 2, 1000, T0 + 3)).toMatchObject({ acquired: true, held: 2 });
-        await s.limits.release('c', 'lse_unknown'); // no-op
-        // b (from T0+1) expires at T0+1001; the lease from T0+3 lives until T0+1003.
-        expect(await s.limits.acquire('c', 2, 1000, T0 + 1001)).toMatchObject({ acquired: true, held: 2 });
-        expect(await s.limits.acquire('c', 2, 1000, T0 + 5000)).toMatchObject({ acquired: true, held: 1 });
-        await rejects(s.limits.acquire('c', 0, 1000, T0), 'invalid');
+      it('takes at most max slots, frees them on release and ends those of crashed holders', async () => {
+        const a = await s.limits.take(slot('c', 2), T0);
+        const b = await s.limits.take(slot('c', 2), T0 + 1);
+        if (!a.taken || !b.taken) throw new Error('both fit');
+        expect(a.leaseIds).not.toEqual(b.leaseIds);
+        const refused = await s.limits.take(slot('c', 2), T0 + 2);
+        expect(refused).toEqual({ taken: false, ticket: expect.any(String), full: 'c' });
+        expect(await s.limits.take(slot('d', 2), T0 + 2)).toMatchObject({ taken: true }); // other key
+        await s.limits.release([...a.leaseIds, 'lse_unknown']);
+        await s.limits.release([]);
+        if (refused.taken) throw new Error('was full');
+        expect(await s.limits.take({ ...slot('c', 2), ticket: refused.ticket }, T0 + 3)).toMatchObject({
+          taken: true,
+        });
+        // b (from T0+1) ends at T0+1001; the slot from T0+3 lives until T0+1003.
+        expect(await s.limits.take(slot('c', 2), T0 + 1000)).toMatchObject({ taken: false });
+        // The tickets of those who gave up without a word end too.
+        expect(await s.limits.take(slot('c', 2), T0 + 9000)).toMatchObject({ taken: true });
+        for (const bad of [slot('c', 0), { ...slot('c', 1), ttlMs: 0 }, { ...slot('c', 1), slots: [] }])
+          await rejects(s.limits.take(bad, T0), 'invalid');
       });
 
-      it('never over-grants leases under concurrency', async () => {
+      it('takes every slot of a request or none, and names the first that is full', async () => {
+        const mine = { key: 'mine', max: 1 };
+        const all = { key: 'all', max: 2 };
+        const both = { ...slot('x', 1), slots: [mine, all] };
+        const first = await s.limits.take(both, T0);
+        if (!first.taken) throw new Error('free');
+        expect(first.leaseIds).toHaveLength(2);
+        const again = await s.limits.take({ ...both, waitKey: 'w1' }, T0);
+        expect(again).toMatchObject({ taken: false, full: 'mine' });
+        // Nothing of the refused one stays: "all" has room for one more, and only for one.
+        const rest = { ...slot('all', 2), waitKey: 'w2' };
+        expect(await s.limits.take(rest, T0)).toMatchObject({ taken: true });
+        expect(await s.limits.take(rest, T0)).toMatchObject({ taken: false, full: 'all' });
+        expect(await s.limits.take({ ...both, waitKey: 'w3' }, T0)).toMatchObject({ full: 'mine' });
+      });
+
+      it('lets those who wait go first', async () => {
+        const held = await s.limits.take(slot('q', 1), T0);
+        const waiting = await s.limits.take(slot('q', 1), T0);
+        if (!held.taken || waiting.taken) throw new Error('one slot');
+        await s.limits.release(held.leaseIds);
+        const newcomer = await s.limits.take(slot('q', 1), T0);
+        expect(newcomer).toEqual({ taken: false, ticket: expect.any(String) });
+        const again = await s.limits.take({ ...slot('q', 1), waited: true }, T0);
+        if (!again.taken) throw new Error('one who let others go first before does not do so again');
+        await s.limits.release(again.leaseIds);
+        const got = await s.limits.take({ ...slot('q', 1), ticket: waiting.ticket }, T0);
+        if (!got.taken || newcomer.taken) throw new Error('the one who waited has it');
+        await s.limits.release([...got.leaseIds, newcomer.ticket]);
+        expect(await s.limits.take(slot('q', 1), T0)).toMatchObject({ taken: true }); // no ticket is left
+      });
+
+      it('takes nothing while a back-off lasts', async () => {
+        await s.limits.setBackoff('bo:p', T0 + 500);
+        expect(await s.limits.take(slot('p', 1), T0)).toEqual({
+          taken: false,
+          ticket: expect.any(String),
+          pausedUntil: T0 + 500,
+        });
+        expect(await s.limits.take({ ...slot('p', 1), waitKey: 'other' }, T0 + 500)).toMatchObject({
+          taken: true,
+        });
+      });
+
+      it('never gives out too many slots at the same time', async () => {
         const res = await Promise.all(
-          Array.from({ length: 12 }, () => s.limits.acquire('race', 3, 60_000, T0)),
+          Array.from({ length: 12 }, () => s.limits.take({ ...slot('race', 3), ticket: 'lsw_none' }, T0)),
         );
-        expect(res.filter((x) => x.acquired)).toHaveLength(3);
+        expect(res.filter((x) => x.taken)).toHaveLength(3);
       });
 
       it('moves the back-off only later', async () => {
@@ -1245,6 +1303,8 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
         expect(await s.limits.backoffUntil('b', T0)).toBe(T0 + 900);
         expect(await s.limits.backoffUntil('b', T0 + 900)).toBeUndefined(); // over
         expect(await s.limits.backoffUntil('other', T0)).toBeUndefined();
+        await s.limits.clearBackoff('b');
+        expect(await s.limits.backoffUntil('b', T0)).toBeUndefined();
       });
     });
 
@@ -1355,8 +1415,8 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
       it('purges only expired windows, leases and back-offs, in bounded batches', async () => {
         await s.limits.hit('w-old', 5, 1000, T0);
         await s.limits.hit('w-live', 5, 60_000, T0);
-        await s.limits.acquire('l', 5, 1000, T0);
-        await s.limits.acquire('l', 5, 100_000, T0);
+        await s.limits.take(slot('l', 5), T0);
+        await s.limits.take({ ...slot('l', 5), ttlMs: 100_000 }, T0);
         await s.limits.setBackoff('b-old', T0 + 500);
         await s.limits.setBackoff('b-live', T0 + 90_000);
         const now = T0 + 2000;
@@ -1364,7 +1424,7 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
         expect(await s.limits.purge(now, 10)).toBe(0);
         expect(await s.limits.hit('w-live', 5, 60_000, now)).toMatchObject({ count: 2 });
         expect(await s.limits.backoffUntil('b-live', now)).toBe(T0 + 90_000);
-        expect(await s.limits.acquire('l', 2, 1000, now)).toMatchObject({ acquired: true, held: 2 }); // the live lease stayed
+        expect(await s.limits.take(slot('l', 1), now)).toMatchObject({ taken: false, full: 'l' }); // the live one stayed
         await rejects(s.limits.purge(now, 0), 'invalid');
       });
     });
