@@ -1266,6 +1266,9 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
         await s.limits.release(held.leaseIds);
         const newcomer = await s.limits.take(slot('q', 1), T0);
         expect(newcomer).toEqual({ taken: false, ticket: expect.any(String) });
+        const again = await s.limits.take({ ...slot('q', 1), waited: true }, T0);
+        if (!again.taken) throw new Error('one who let others go first before does not do so again');
+        await s.limits.release(again.leaseIds);
         const got = await s.limits.take({ ...slot('q', 1), ticket: waiting.ticket }, T0);
         if (!got.taken || newcomer.taken) throw new Error('the one who waited has it');
         await s.limits.release([...got.leaseIds, newcomer.ticket]);
@@ -1300,6 +1303,8 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
         expect(await s.limits.backoffUntil('b', T0)).toBe(T0 + 900);
         expect(await s.limits.backoffUntil('b', T0 + 900)).toBeUndefined(); // over
         expect(await s.limits.backoffUntil('other', T0)).toBeUndefined();
+        await s.limits.clearBackoff('b');
+        expect(await s.limits.backoffUntil('b', T0)).toBeUndefined();
       });
     });
 

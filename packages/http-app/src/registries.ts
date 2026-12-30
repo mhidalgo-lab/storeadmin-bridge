@@ -39,9 +39,10 @@ export function createRegistries(deps: Pick<AppDeps, 'storage' | 'logger' | 'clo
 
   const load = async (
     e: Pinned,
+    known: ReadonlyMap<string, Extension>,
     records: ReadonlyMap<string, ExtensionVersionRecord>,
   ): Promise<Extension | undefined> => {
-    let extension = parsed.get(e.digest);
+    let extension = known.get(e.digest);
     if (extension === undefined) {
       const record = records.get(e.digest);
       if (record === undefined) return unusable(e.extensionId, 'its version is not installed');
@@ -59,13 +60,19 @@ export function createRegistries(deps: Pick<AppDeps, 'storage' | 'logger' | 'clo
 
   return {
     async for(extensions) {
-      const missing = extensions.map((e) => e.digest).filter((digest) => parsed.get(digest) === undefined);
+      // Held here: the cache may drop one while the others are read.
+      const known = new Map<string, Extension>();
+      for (const { digest } of extensions) {
+        const kept = parsed.get(digest);
+        if (kept !== undefined) known.set(digest, kept);
+      }
+      const missing = extensions.map((e) => e.digest).filter((digest) => !known.has(digest));
       const records = new Map(
         missing.length === 0
           ? []
           : (await storage.extensions.byDigests(missing)).map((r) => [r.digest, r] as const),
       );
-      const loaded = (await Promise.all(extensions.map((e) => load(e, records)))).filter(
+      const loaded = (await Promise.all(extensions.map((e) => load(e, known, records)))).filter(
         (e) => e !== undefined,
       );
       loaded.sort((a, b) => (a.digest < b.digest ? -1 : 1));

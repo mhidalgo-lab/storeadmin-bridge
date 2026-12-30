@@ -129,6 +129,36 @@ describe('the shared gate', () => {
     await (await g.enter('k1'))();
   });
 
+  it('does not count letting others go first, and does it once', async () => {
+    const w = world();
+    // Left by a request that was cancelled while it waited.
+    await w.store.take(
+      {
+        slots: [{ key: 'other', max: 1 }],
+        ttlMs: 1,
+        pauseKey: 'p',
+        waitKey: 'cw:k1',
+        ticketTtlMs: 1,
+      },
+      w.clock.now(),
+    );
+    await w.store.setBackoff('p', w.clock.now() + 60_000);
+    await w.store.take(
+      {
+        slots: [{ key: 'other', max: 1 }],
+        ttlMs: 60_000,
+        pauseKey: 'p',
+        waitKey: 'cw:k1',
+        ticketTtlMs: 60_000,
+      },
+      w.clock.now(),
+    );
+    const before = w.clock.now();
+    const g = w.gate({ maxRefusals: 1 });
+    for (let i = 0; i < 6; i++) await (await g.enter('k1'))();
+    expect(w.clock.now() - before).toBe(100);
+  });
+
   it('stops waiting at the time limit without keeping a slot', async () => {
     const w = world();
     const g = createUpstreamGate(
@@ -249,9 +279,11 @@ describe('sessions of one credential', () => {
           return new Response(JSON.stringify({ message: 'no' }), { status: 401 });
         },
         loginHint: () => '',
-        refusedLogins: {
-          has: async (c) => known.has(c.key as string),
-          add: async (c) => void known.add(c.key as string),
+        loginTurns: {
+          begin: async (c) =>
+            known.has(c.key as string)
+              ? 'refused'
+              : { end: async (refused) => void (refused && known.add(c.key as string)) },
         },
       }).session();
     // Each session has a memory of its own, like another isolate.
@@ -263,6 +295,29 @@ describe('sessions of one credential', () => {
     // A new secret has another key.
     await expect(session('k1:2').get({ path: '/V1/orders' }, testContext())).rejects.toThrow();
     expect(logins).toBe(2);
+  });
+
+  it('say what the store answered when the refusal cannot be kept, and do not send it again', async () => {
+    let logins = 0;
+    const session = createStores([admin], 'shop', {
+      fetch: async () => {
+        logins++;
+        return new Response(JSON.stringify({ message: 'no' }), { status: 401 });
+      },
+      loginHint: () => '',
+      loginTurns: {
+        begin: async () => ({
+          end: async () => {
+            throw new TypeError('database gone');
+          },
+        }),
+      },
+    }).session();
+    for (let i = 0; i < 2; i++)
+      await expect(session.get({ path: '/V1/orders' }, testContext())).rejects.toMatchObject({
+        code: 'SAB_UPSTREAM_AUTH',
+      });
+    expect(logins).toBe(1);
   });
 
   it('do not wait for the sign-in of another one where the host forbids it', async () => {

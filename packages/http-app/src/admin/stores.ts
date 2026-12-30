@@ -64,7 +64,7 @@ async function credentialOf(q: Req): Promise<CredentialRecord> {
 /** Tries a new secret and seals it for exactly this record. */
 async function sealNew(q: Req, id: string, store: StoreRecord, given: Given) {
   const { secrets, credential, username } = secretsOf(given);
-  const validation = await tryCredential(q, store, credential, `${id}:${q.requestId}`);
+  const validation = await tryCredential(q, store, credential);
   // The store may have taken a minute.
   await q.confirm();
   const binding = { id, storeId: store.id, storeUrl: store.url, ...(username ? { username } : {}) };
@@ -134,6 +134,7 @@ export function storeRoutes(route: Route): void {
     const store = await storeOf(q, current.storeId);
     const { authKind: _kind, ...next } = await sealNew(q, current.id, store, body);
     const updated = await q.deps.storage.credentials.replace(current.id, next, { audit: q.audit() });
+    await q.services.access.forgetRefusal(current).catch(() => undefined);
     return { body: credentialView(updated) };
   });
 
@@ -150,7 +151,8 @@ export function storeRoutes(route: Route): void {
     }
     let validation: CredentialRecord['validation'];
     try {
-      validation = await tryCredential(q, store, credential, `${current.id}:${current.revision}`);
+      validation = await tryCredential(q, store, credential);
+      if (validation.status === 'ok') await q.services.access.forgetRefusal(current);
     } catch (e) {
       // For a stored one a refusal is the finding, not a refused request.
       if (!(e instanceof CredentialRefused)) throw e;
@@ -170,8 +172,9 @@ export function storeRoutes(route: Route): void {
   });
 
   route('DELETE', '/credentials/:id', { action: 'credential.delete', ownerOnly: true }, async (q) => {
-    const { id } = await credentialOf(q);
-    await q.deps.storage.credentials.delete(id, { audit: q.audit() });
+    const current = await credentialOf(q);
+    await q.deps.storage.credentials.delete(current.id, { audit: q.audit() });
+    await q.services.access.forgetRefusal(current).catch(() => undefined);
     return {};
   });
 }

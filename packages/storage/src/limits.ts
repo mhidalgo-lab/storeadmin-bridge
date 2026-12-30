@@ -42,6 +42,7 @@ export function createLimitStore(driver: SqlDriver, newLeaseId: (prefix: string)
       const first = leaseIds[0] as string;
       const ticket = request.ticket ?? newLeaseId('lsw');
       const keys = [...slots.map((s) => s.key), waitKey];
+      const newcomer = request.ticket === undefined && request.waited !== true;
       const res = await driver.batch([
         {
           sql: `DELETE FROM limit_leases WHERE expires_at <= ? AND key IN (${keys.map(() => '?').join(', ')})`,
@@ -53,13 +54,13 @@ export function createLimitStore(driver: SqlDriver, newLeaseId: (prefix: string)
             SELECT * FROM (VALUES ${slots.map(() => '(?, ?, ?)').join(', ')})
             WHERE NOT EXISTS (SELECT 1 FROM limit_backoff WHERE key = ? AND until > ?)
               ${slots.map(() => 'AND (SELECT COUNT(*) FROM limit_leases WHERE key = ?) < ?').join(' ')}
-              ${request.ticket === undefined ? 'AND NOT EXISTS (SELECT 1 FROM limit_leases WHERE key = ?)' : ''}`,
+              ${newcomer ? 'AND NOT EXISTS (SELECT 1 FROM limit_leases WHERE key = ?)' : ''}`,
           params: [
             ...slots.flatMap((s, i) => [leaseIds[i] as string, s.key, now + ttlMs]),
             pauseKey,
             now,
             ...slots.flatMap((s) => [s.key, s.max]),
-            ...(request.ticket === undefined ? [waitKey] : []),
+            ...(newcomer ? [waitKey] : []),
           ],
         },
         request.ticket === undefined
@@ -73,13 +74,15 @@ export function createLimitStore(driver: SqlDriver, newLeaseId: (prefix: string)
             },
       ]);
       if ((res[1]?.changes ?? 0) > 0) return { taken: true, leaseIds };
-      // Only to say why, so it may be a moment later than the refusal.
-      const rows = await driver.all({
+      // Only to say why, so it may be a moment later than the refusal. When it fails, the caller must still learn its
+      // ticket, to give it back.
+      const why = driver.all({
         sql: `SELECT (SELECT until FROM limit_backoff WHERE key = ? AND until > ?) AS paused${slots
           .map((_, i) => `, (SELECT COUNT(*) FROM limit_leases WHERE key = ? AND expires_at > ?) AS n${i}`)
           .join('')}`,
         params: [pauseKey, now, ...slots.flatMap((s) => [s.key, now])],
       });
+      const rows = await why.catch(() => []);
       const paused = rows[0]?.['paused'];
       const full = slots.find((s, i) => Number(rows[0]?.[`n${i}`]) >= s.max)?.key;
       return {
@@ -102,6 +105,9 @@ export function createLimitStore(driver: SqlDriver, newLeaseId: (prefix: string)
         sql: 'INSERT INTO limit_backoff (key, until) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET until = MAX(until, excluded.until)',
         params: [key, until],
       });
+    },
+    async clearBackoff(key) {
+      await driver.run({ sql: 'DELETE FROM limit_backoff WHERE key = ?', params: [key] });
     },
     async purge(now, max) {
       posInt(max, 'max');

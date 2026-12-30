@@ -18,6 +18,7 @@ export interface GateRequest {
   readonly pauseKey: string;
   readonly waitKey: string;
   readonly ticket?: string;
+  readonly waited?: boolean;
   readonly ticketTtlMs: number;
 }
 
@@ -50,7 +51,8 @@ export interface GatePolicy {
   readonly pollMs?: number;
   /**
    * How often this gate may find no slot, all its requests together, before it refuses. For hosts where each question
-   * to the database is counted: such a host makes a gate for each call. Default: no such limit.
+   * to the database is counted: such a host makes a gate for each call. Letting others go first is not counted, and
+   * such a gate does it once. Default: no such limit.
    */
   readonly maxRefusals?: number;
   /** Injected for tests; default is a timer. */
@@ -64,6 +66,8 @@ export const DEFAULT_GATE_BACKOFF_MS = 2_000;
 /** Longest pause stored after the store asked for one; `enter` still never waits past `maxWaitMs`. */
 export const MAX_GATE_BACKOFF_MS = 120_000;
 const DEFAULT_POLL_MS = 100;
+/** A ticket outlives the wait by this much. One left by a cancelled request holds newcomers back until it ends. */
+const TICKET_MARGIN_MS = 2_000;
 /** What to tell a caller when a lease is the limit: leases free up as soon as another request ends. */
 const LEASE_RETRY_HINT_MS = 1_000;
 
@@ -107,6 +111,8 @@ export function createUpstreamGate(store: GateStore, policy: GatePolicy, clock: 
   const sleep = policy.sleep ?? sleepTimer;
 
   let refusalsLeft = policy.maxRefusals ?? Number.POSITIVE_INFINITY;
+  /** Only a gate that counts stops letting others go first. */
+  let waited = false;
 
   /** What could not be given back expires by itself. */
   const giveBack = async (ids: readonly string[]) => {
@@ -130,14 +136,17 @@ export function createUpstreamGate(store: GateStore, policy: GatePolicy, clock: 
         ttlMs: leaseTtlMs,
         pauseKey: `bo:${connectionKey}`,
         waitKey: `cw:${connectionKey}`,
-        ticketTtlMs: maxWaitMs + leaseTtlMs,
+        ticketTtlMs: maxWaitMs + TICKET_MARGIN_MS,
       };
       let ticket: string | undefined;
       try {
         // Each pass either returns, refuses, or sleeps a positive time; the pass cap protects against a still clock.
         for (let pass = 0; pass < 10_000; pass++) {
           throwIfStopped(signal);
-          const got = await store.take(ticket === undefined ? request : { ...request, ticket }, clock.now());
+          const got = await store.take(
+            { ...request, waited, ...(ticket === undefined ? {} : { ticket }) },
+            clock.now(),
+          );
           if (got.taken) {
             ticket = undefined;
             let held: readonly string[] = got.leaseIds;
@@ -153,7 +162,9 @@ export function createUpstreamGate(store: GateStore, policy: GatePolicy, clock: 
           }
           ticket = got.ticket;
           const now = clock.now();
-          const spent = --refusalsLeft < 0;
+          const behind = got.full === undefined && got.pausedUntil === undefined;
+          const spent = (!behind || waited) && --refusalsLeft < 0;
+          if (behind && policy.maxRefusals !== undefined) waited = true;
           if (got.pausedUntil !== undefined && got.pausedUntil > now) {
             if (spent || got.pausedUntil > deadline)
               throw refusal(
@@ -168,7 +179,9 @@ export function createUpstreamGate(store: GateStore, policy: GatePolicy, clock: 
             throw refusal(
               got.full === share
                 ? `you already have ${perCaller} requests in flight on this store`
-                : `the shared limit of ${concurrency} simultaneous requests on this store is reached`,
+                : got.full === undefined
+                  ? 'others are waiting for this store'
+                  : `the shared limit of ${concurrency} simultaneous requests on this store is reached`,
               got.full === share ? 'share' : 'concurrency',
               LEASE_RETRY_HINT_MS,
             );
@@ -203,12 +216,12 @@ export function memoryGateStore(): GateStore {
     return id;
   };
   return {
-    async take({ slots, ttlMs, pauseKey, waitKey, ticket, ticketTtlMs }, now) {
+    async take({ slots, ttlMs, pauseKey, waitKey, ticket, waited, ticketTtlMs }, now) {
       for (const [id, lease] of leases) if (lease.expires <= now) leases.delete(id);
       const held = (key: string) => [...leases.values()].filter((l) => l.key === key).length;
       const until = pauses.get(pauseKey) ?? 0;
       const full = slots.find((s) => held(s.key) >= s.max)?.key;
-      if (until > now || full !== undefined || (ticket === undefined && held(waitKey) > 0))
+      if (until > now || full !== undefined || (ticket === undefined && !waited && held(waitKey) > 0))
         return {
           taken: false,
           ticket: ticket ?? add(waitKey, now + ticketTtlMs),

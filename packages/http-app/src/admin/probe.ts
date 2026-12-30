@@ -44,13 +44,12 @@ function refusal(error: SabError, kind: Credential['kind']): ApiError | undefine
 
 /**
  * What a try found: `ok`, or `unknown` when the store could not be reached or did not answer as a store does.
- * A refusal is a `CredentialRefused`. `key` names this secret for what the client remembers of a sign-in.
+ * A refusal is a `CredentialRefused`.
  */
 export async function tryCredential(
   q: Req,
   store: StoreRecord,
   credential: Credential,
-  key: string,
 ): Promise<CredentialValidation> {
   const { config, clock, random } = q.deps;
   // The policy, or what the host resolves to, may have changed since the address was saved.
@@ -60,7 +59,6 @@ export async function tryCredential(
     throw invalid('storeId', problem ?? 'the store address is not valid');
   const connection: Connection = {
     name: 'credential-check',
-    key,
     url: url.url,
     platform: 'self-managed',
     credential,
@@ -78,7 +76,7 @@ export async function tryCredential(
     limits: config.limits,
   };
   try {
-    const session = q.services.access.storesFor(connection).session();
+    const session = q.services.access.probe(connection).session();
     const res = await session.get({ path: '/V1/modules' }, ctx);
     if (res.status !== 200) {
       await res.body?.cancel().catch(() => undefined);

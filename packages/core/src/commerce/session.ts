@@ -45,10 +45,17 @@ export class SignInState {
   signingIn: Promise<Secret> | undefined;
 }
 
-/** Remembers refused passwords for every process of a host: a store locks a user after a few wrong ones. */
-export interface RefusedLogins {
-  has(connection: Connection): Promise<boolean>;
-  add(connection: Connection): Promise<void>;
+/**
+ * Lets one password be sent at a time, and never a refused one again, across the processes of a host: a store locks a
+ * user after a few wrong ones. Without turns, a session remembers a refusal in its `SignInState` alone.
+ */
+export interface LoginTurns {
+  /** `busy`: another sign-in with this credential did not end in time. */
+  begin(connection: Connection): Promise<LoginTurn | 'refused' | 'busy'>;
+}
+export interface LoginTurn {
+  /** `refused`: remember it. When that fails the turn is not given back, so nobody sends the password meanwhile. */
+  end(refused: boolean): Promise<void>;
 }
 
 export interface SessionOptions {
@@ -59,7 +66,7 @@ export interface SessionOptions {
   readonly limiter?: Limiter;
   /** Shared by the sessions of one credential. Default: one of this session's own. */
   readonly signIn?: SignInState;
-  readonly refusedLogins?: RefusedLogins;
+  readonly loginTurns?: LoginTurns;
   /**
    * False: this session never waits for a sign-in that another one started, for hosts where a request cannot wait for a
    * promise of another. Default true.
@@ -236,26 +243,40 @@ export class StoreSession {
   }
 
   async #signIn(username: string, password: Secret, ctx: CallContext): Promise<Secret> {
-    const { refusedLogins } = this.#o;
-    // When this cannot be asked, the call fails: a password is not sent on a guess.
-    if (await refusedLogins?.has(this.connection)) {
-      this.#state.blocked = 'refused';
-      throw this.#blockedError('refused');
-    }
-    ctx.budget.spend(1, 'signing in');
-    // Not tied to this call's own time limit: other calls may be waiting for it.
-    const r = await signInAdmin(
-      this.connection,
-      { username, password },
-      { fetch: this.#o.fetch, timeoutMs: ctx.limits.requestTimeoutMs },
-    );
-    if (r.kind !== 'token') {
-      this.#state.blocked = r.kind;
-      if (r.kind === 'refused') await refusedLogins?.add(this.connection);
+    // When there is no answer, the call fails: a password is not sent on a guess.
+    const turn = await this.#o.loginTurns?.begin(this.connection);
+    if (turn === 'refused') throw this.#blockedError('refused');
+    if (turn === 'busy')
+      throw new SabError(ErrorCode.RateLimited, 'Another request is signing in to this store.', {
+        hint: 'Try again in a few seconds.',
+      });
+    let refused = false;
+    try {
+      // Another request may have signed in while this one waited for its turn.
+      if (this.#usable(this.#state.token, ctx)) return this.#state.token;
+      ctx.budget.spend(1, 'signing in');
+      // Not tied to this call's own time limit: other calls may be waiting for it.
+      const r = await signInAdmin(
+        this.connection,
+        { username, password },
+        { fetch: this.#o.fetch, timeoutMs: ctx.limits.requestTimeoutMs },
+      );
+      if (r.kind === 'token') {
+        this.#state.token = r.token;
+        return r.token;
+      }
+      refused = r.kind === 'refused';
+      // With turns, a refusal is asked for each time, because another process can lift it.
+      if (!refused || turn === undefined) this.#state.blocked = r.kind;
       throw this.#blockedError(r.kind);
+    } finally {
+      try {
+        await turn?.end(refused);
+      } catch {
+        // The answer of the store still counts, and this process at least remembers a refusal.
+        if (refused) this.#state.blocked = 'refused';
+      }
     }
-    this.#state.token = r.token;
-    return r.token;
   }
 
   #blockedError(kind: Blocked): SabError {

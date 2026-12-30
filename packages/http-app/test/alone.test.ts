@@ -11,16 +11,19 @@ afterEach(() => t.close());
 const never = new Promise<never>(() => undefined);
 
 describe('a request that was cancelled', () => {
-  it('holds back nobody at the store, at the sign-in or in a queue', async () => {
+  it('holds back nobody at the sign-in once its turn has ended', async () => {
     const shop = shopHandler(shopData());
     let stuck = true;
     let sent = 0;
+    let logins = 0;
     t = await testApp({
       config: { concurrency: 3, requestTimeoutMs: 60_000 },
       deps: {
         awaitsAcrossRequests: false,
+        gate: { pollMs: 20, maxWaitMs: 100 },
         fetch: async (url, init) => {
           sent++;
+          if (url.endsWith('/token')) logins++;
           if (stuck) return never;
           const u = new URL(url);
           if (u.pathname.endsWith('/integration/admin/token')) return new Response('"token-of-the-admin"');
@@ -42,6 +45,44 @@ describe('a request that was cancelled', () => {
     void t.post('harbor', p.token, call('search_products'));
     await expect.poll(() => sent).toBeGreaterThan(0);
     stuck = false;
+    // Nobody knows whether the store has counted that password, so it is not sent beside it.
+    const early = await t.post('harbor', p.token, call('search_products'));
+    expect(await early.text()).toContain('SAB_RATE_LIMITED');
+    expect(logins).toBe(1);
+    t.advance(6 * 60_000);
+    const res = await t.post('harbor', p.token, call('search_products'));
+    expect(await res.text()).toContain('MUG-1');
+  });
+
+  it('holds back nobody in a queue once its slots have ended', async () => {
+    const shop = shopHandler(shopData());
+    let stuck = true;
+    let sent = 0;
+    t = await testApp({
+      deps: {
+        awaitsAcrossRequests: false,
+        fetch: async (url, init) => {
+          sent++;
+          if (stuck) return never;
+          const u = new URL(url);
+          const [status, body] = shop({
+            url,
+            method: init.method ?? 'GET',
+            path: u.pathname,
+            query: u.searchParams,
+            headers: new Headers(init.headers),
+            body: undefined,
+          }) ?? [404, {}];
+          return new Response(JSON.stringify(body), { status });
+        },
+      },
+    });
+    const p = await t.person();
+    // As many as one person may have in flight.
+    for (let i = 0; i < 2; i++) void t.post('harbor', p.token, call('search_products'));
+    await expect.poll(() => sent).toBeGreaterThanOrEqual(2);
+    stuck = false;
+    t.advance(6 * 60_000);
     const res = await t.post('harbor', p.token, call('search_products'));
     expect(await res.text()).toContain('MUG-1');
   });
@@ -93,4 +134,64 @@ it('a refused password is not sent again by another process', async () => {
     expect(await res.text()).toContain('SAB_UPSTREAM_AUTH');
   }
   expect(logins()).toBe(1);
+});
+
+it('a wrong password is sent once, however many requests arrive together', async () => {
+  let logins = 0;
+  t = await testApp({
+    config: { concurrency: 8 },
+    deps: {
+      awaitsAcrossRequests: false,
+      gate: { pollMs: 20 },
+      fetch: async (url) => {
+        if (url.endsWith('/token')) logins++;
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        return new Response('{"message":"no"}', { status: 401 });
+      },
+    },
+  });
+  const storeId = await t.addStore();
+  const credentialId = await t.addCredential(storeId, { kind: 'admin', password: 'wrong' }, 'jane');
+  const workspace = await t.addWorkspace('harbor', { storeId, credentialId });
+  const people = [await t.person(workspace), await t.person(workspace), await t.person(workspace)];
+  const answers = await Promise.all(
+    Array.from({ length: 12 }, async (_, i) =>
+      (await t.post('harbor', people[i % 3]?.token, call('search_products'))).text(),
+    ),
+  );
+  for (const text of answers) expect(text).toMatch(/SAB_UPSTREAM_AUTH|SAB_RATE_LIMITED/);
+  expect(logins).toBe(1);
+});
+
+it('a test by the owner sends a refused password once more, and lifts the refusal when it works', async () => {
+  let locked = true;
+  let logins = 0;
+  t = await testApp({
+    handler: (r) => {
+      if (!r.path.endsWith('/token')) return undefined;
+      logins++;
+      return locked ? [401, { message: 'no' }] : [200, 'token-of-the-admin'];
+    },
+  });
+  const storeId = await t.addStore();
+  const credentialId = await t.addCredential(storeId, { kind: 'admin', password: 'right' }, 'jane');
+  const p = await t.person(await t.addWorkspace('harbor', { storeId, credentialId }));
+  const owner = await t.addToken(await t.addUser('Olga', 'owner'), undefined, 'admin');
+  const search = async () => (await t.post('harbor', p.token, call('search_products'))).text();
+  const test = async () =>
+    (
+      await t.app.request(`https://bridge.example.com/admin/api/v1/credentials/${credentialId}/test`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${owner.token}` },
+      })
+    ).text();
+  expect(await search()).toContain('SAB_UPSTREAM_AUTH');
+  expect(await test()).toContain('"failed"');
+  expect(await search()).toContain('SAB_UPSTREAM_AUTH');
+  expect(logins).toBe(2);
+  locked = false;
+  expect(await search()).toContain('SAB_UPSTREAM_AUTH');
+  expect(logins).toBe(2);
+  expect(await test()).toContain('"ok"');
+  expect(await search()).toContain('MUG-1');
 });

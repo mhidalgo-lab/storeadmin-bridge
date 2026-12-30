@@ -273,6 +273,8 @@ export interface SlotRequest {
   readonly waitKey: string;
   /** The ticket of an earlier try. Without one, those who wait go first, and a refusal gives a ticket. */
   readonly ticket?: string;
+  /** True: does not let those who wait go first, because this caller did so before. */
+  readonly waited?: boolean;
   readonly ticketTtlMs: number;
 }
 
@@ -295,6 +297,7 @@ export interface LimitStore {
   release(ids: readonly string[]): Promise<void>;
   /** Shared back-off (a 429 for one caller pauses every caller of the key): set only ever moves later. */
   setBackoff(key: string, until: number): Promise<void>;
+  clearBackoff(key: string): Promise<void>;
   /** The time callers of `key` must wait for; undefined or a past time when none. */
   backoffUntil(key: string, now: number): Promise<number | undefined>;
   /** Deletes windows whose reset has passed, expired leases and past back-offs, at most `max` of each per call;
