@@ -45,7 +45,8 @@ With more than one Cloudflare account, set `CLOUDFLARE_ACCOUNT_ID` first. Setup:
 5. asks for your name and email, makes you the first owner and shows your **admin token once**.
 
 **Copy the master key into a password manager.** Without it the stored credentials cannot be read. Both files stay out of
-git. On another computer there is no configuration: give the same `--public-url`, `--plan` and names again.
+git. On another computer, copy `wrangler.deploy.jsonc` there first. Without it setup stops when it finds the Worker or the
+database, so that it does not take over those of somebody else. One person at a time runs setup.
 
 Run it again whenever it stops halfway, or to apply a change: it keeps the database, the key, the names and what you added
 to the configuration. Options: `pnpm cf:setup --help`.
@@ -82,7 +83,8 @@ claude mcp add --transport http staging https://<your address>/w/staging/mcp --h
 
 ## Your own domain
 
-The domain has to be a zone of your Cloudflare account, and the host name without a `CNAME` record:
+The domain has to be a zone of your Cloudflare account. **DNS records the host name has now are replaced**, also when another
+Worker or website uses it, so setup asks first:
 
 ```sh
 pnpm cf:setup --public-url https://bridge.example.com
@@ -99,7 +101,8 @@ zone needs it.
 
 ## Settings
 
-Settings that are not secrets go in `vars` of `apps/worker/wrangler.deploy.jsonc`; then run `pnpm cf:setup` again. Names:
+Settings that are not secrets go in `vars` of `apps/worker/wrangler.deploy.jsonc`; then run `pnpm cf:setup` again. It keeps `vars`, `ratelimits`,
+`observability`, `placement`, `limits`, `logpush`, `tail_consumers` and `account_id`; the rest comes from the release. Names:
 [configuration](../reference/configuration.md#on-cloudflare).
 
 ### Limit requests at the edge (optional)
@@ -129,30 +132,22 @@ before you update: see Backups.
 
 ## Change the master key
 
-The Worker must hold the key a secret is sealed with for as long as that secret exists. So give it the new key and the old
-one together, let it re-seal, and only then drop the old one. The new version is one more than the present one (`v1:` at
-first):
-
 ```sh
-NEW_KEY="$(storeadmin-bridge admin key generate --version 2)"
-OLD_KEY="$(sed -n 's/^SAB_MASTER_KEY=//p' apps/worker/.sab-master-key.env)"
-printf '{"SAB_MASTER_KEY":"%s","SAB_MASTER_KEY_PREVIOUS":"%s"}' "$NEW_KEY" "$OLD_KEY" |
-  pnpm --filter @storeadmin-bridge/worker exec wrangler secret bulk --config wrangler.deploy.jsonc
-printf 'SAB_MASTER_KEY=%s\n' "$NEW_KEY" > apps/worker/.sab-master-key.env
-unset NEW_KEY OLD_KEY
+pnpm cf:setup --rotate-key
 ```
 
-Put the new key in your password manager, and keep the old one there while old backups may be needed. The Worker re-seals a
-few credentials every ten minutes:
+This makes a new key, saves both in the key file (the old one also in a file of its own), and gives the Worker both. Put the
+new key in your password manager, and keep the old one there while old backups may be needed. When the command stops halfway,
+run it again. The Worker re-seals a few credentials every ten minutes:
 
 ```sh
 storeadmin-bridge admin key status
 ```
 
-When it says the rotation is complete, and not before:
+When it says the rotation is complete:
 
 ```sh
-pnpm --filter @storeadmin-bridge/worker exec wrangler secret delete SAB_MASTER_KEY_PREVIOUS --config wrangler.deploy.jsonc
+pnpm cf:setup --finish-rotation
 ```
 
 If a key leaked together with the database, make new integrations in the stores too.
@@ -182,8 +177,8 @@ the configuration. Who called what is in `storeadmin-bridge admin audit list`.
 
 ```sh
 pnpm --filter @storeadmin-bridge/worker exec wrangler delete --config wrangler.deploy.jsonc
-pnpm --filter @storeadmin-bridge/worker exec wrangler d1 delete storeadmin-bridge
-rm apps/worker/wrangler.deploy.jsonc apps/worker/.sab-master-key.env
+pnpm --filter @storeadmin-bridge/worker exec wrangler d1 delete storeadmin-bridge --config wrangler.deploy.jsonc &&
+  rm apps/worker/wrangler.deploy.jsonc apps/worker/.sab-master-key.env*
 ```
 
 The database cannot be used without the key, but delete the integrations in your stores as well.
@@ -197,6 +192,7 @@ The database cannot be used without the key, but delete the integrations in your
 | `no Cron Trigger left` | Free allows 5 per account: remove one elsewhere, or move to Paid |
 | `does not answer at .../healthz` | A new address or certificate takes some minutes: run setup again |
 | `the database holds credentials` | The Worker lost its secret. Give the key it had with `--key-file` |
+| `This account already has` | See the message: other names, the missing file, or `--adopt` |
 | `does not have the database` | Another Cloudflare account: set `CLOUDFLARE_ACCOUNT_ID` |
 | 503 `SAB_SERVER_BUSY` on every request | The Worker could not start: `wrangler tail` names the setting |
 | 421 `SAB_HOST_REFUSED` | The address is not `SAB_PUBLIC_URL`: use that one, or change it with `--public-url` |

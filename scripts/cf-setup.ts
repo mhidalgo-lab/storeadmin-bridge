@@ -16,6 +16,10 @@ const USAGE = `Usage: pnpm cf:setup [options]
   --owner-email EMAIL
   --skip-owner              make no owner
   --admin-token-for EMAIL   only make a new admin token for this owner
+  --rotate-key              only give the Worker a new master key beside the old one
+  --finish-rotation         only take the old key away, once every credential is sealed with the new one
+  --replace-dns             do not ask before the DNS records of a new --public-url are replaced
+  --adopt                   take over the Worker and database of these names when no configuration is here
 Safe to run again: it keeps the names and settings of the last run, the database and the master key.`;
 
 async function main(): Promise<number> {
@@ -30,6 +34,10 @@ async function main(): Promise<number> {
       'owner-email': { type: 'string' },
       'skip-owner': { type: 'boolean' },
       'admin-token-for': { type: 'string' },
+      'rotate-key': { type: 'boolean' },
+      'finish-rotation': { type: 'boolean' },
+      'replace-dns': { type: 'boolean' },
+      adopt: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -48,6 +56,10 @@ async function main(): Promise<number> {
       ownerEmail: values['owner-email'],
       skipOwner: values['skip-owner'],
       adminTokenFor: values['admin-token-for'],
+      rotateKey: values['rotate-key'],
+      finishRotation: values['finish-rotation'],
+      replaceDns: values['replace-dns'],
+      adopt: values.adopt,
     },
     {
       wrangler: localWrangler(),

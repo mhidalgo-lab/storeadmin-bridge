@@ -7,7 +7,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SCHEDULE_CRON } from '../../apps/worker/src/crons.ts';
-import { generateMasterKey, hashToken, loadKeyring } from '../../packages/auth/src/index.ts';
+import {
+  generateMasterKey,
+  hashToken,
+  loadKeyring,
+  rotateCredentials,
+  sealCredential,
+} from '../../packages/auth/src/index.ts';
 import { createLogger, DEFAULT_LIMITS, webCryptoRandom } from '../../packages/core/src/index.ts';
 import { bootstrapOwner } from '../../packages/http-app/src/admin/bootstrap.ts';
 import { createApp, createAppServices, DEFAULT_RATE_LIMITS } from '../../packages/http-app/src/index.ts';
@@ -31,6 +37,8 @@ let account: Account;
 class Account {
   calls: Array<{ args: readonly string[]; stdin?: string | undefined }> = [];
   databases: Array<{ name: string; uuid: string }> = [];
+  /** Workers of other projects. */
+  workers = new Set<string>();
   secrets = new Map<string, string>();
   sqlFiles: string[] = [];
   /** A command that fails, by its first two words. */
@@ -49,6 +57,18 @@ class Account {
     if (command === 'd1 create') {
       this.databases.push({ name: args[2] as string, uuid: DB_ID });
       return ok('created');
+    }
+    if (command === 'deployments list')
+      return this.workers.has(args[3] as string)
+        ? ok('[]')
+        : bad('This Worker does not exist on your account. [code: 10007]');
+    if (command === 'secret bulk') {
+      for (const [k, v] of Object.entries(JSON.parse(stdin ?? ''))) this.secrets.set(k, v as string);
+      return ok();
+    }
+    if (command === 'secret delete') {
+      this.secrets.delete(args[2] as string);
+      return ok();
     }
     if (args[0] === 'deploy') {
       if (this.cronLimit) return bad('limit of 5 cron triggers per account. [code: 10072]\nlast line');
@@ -237,7 +257,12 @@ describe('first run', () => {
   });
 
   it('uses --public-url as a custom domain, with one deploy', async () => {
-    await setup({ publicUrl: 'https://mcp.harbor-lane.example/', plan: 'paid', skipOwner: true });
+    await setup({
+      publicUrl: 'https://mcp.harbor-lane.example/',
+      plan: 'paid',
+      skipOwner: true,
+      replaceDns: true,
+    });
     expect(config()).toMatchObject({
       workers_dev: false,
       routes: [{ pattern: 'mcp.harbor-lane.example', custom_domain: true }],
@@ -270,7 +295,8 @@ describe('run again', () => {
       ...config(),
       ratelimits: [{ name: 'EDGE_RATE_LIMIT' }],
       placement: { region: 'aws:us-east-1' },
-      compatibility_flags: ['mine'],
+      compatibility_flags: ['old'],
+      triggers: { crons: [] },
       compatibility_date: '2020-01-01',
       vars: { ...config().vars, SAB_LOG_LEVEL: 'debug' },
     };
@@ -280,7 +306,8 @@ describe('run again', () => {
     expect(config()).toEqual({
       ...added,
       compatibility_date: '2026-12-01',
-      compatibility_flags: ['mine', 'global_fetch_strictly_public'],
+      compatibility_flags: ['global_fetch_strictly_public'],
+      triggers: { crons: [SCHEDULE_CRON] },
     });
     expect(account.databases).toHaveLength(1);
     expect(calls('secret', 'put')).toHaveLength(1);
@@ -350,23 +377,27 @@ describe('run again', () => {
     expect(rows('SELECT * FROM audit')).toEqual([]);
   });
 
-  it('never makes a key when the database holds credentials another key sealed', async () => {
+  it('never uses a key that does not open the stored credentials, also one of the same version', async () => {
     await setup({ skipOwner: true });
-    const db = new DatabaseSync(dbFile);
-    db.exec(`INSERT INTO stores VALUES ('sto_a', 'a', 'https://a.example', 1);
-      INSERT INTO credentials VALUES ('crd_a', 'sto_a', 'a', 'bearer', NULL, '{}', 2, 'x', 1, NULL, 1)`);
-    db.close();
+    const right = keyFile();
+    await store(account.secrets.get('SAB_MASTER_KEY') as string);
     account.secrets.clear();
-    // The file holds version 1.
-    await expect(setup()).rejects.toThrow(/did not seal/);
-    rmSync(join(dir, '.sab-master-key.env'));
+    const path = join(dir, '.sab-master-key.env');
+    writeFileSync(path, `SAB_MASTER_KEY=${generateMasterKey(1)}\n`);
+    await expect(setup()).rejects.toThrow(/does not open/);
+    rmSync(path);
     await expect(setup()).rejects.toThrow(/--key-file/);
-    expect(existsSync(join(dir, '.sab-master-key.env'))).toBe(false);
-    expect(calls('secret', 'put')).toHaveLength(1);
-    const other = generateMasterKey(2);
-    writeFileSync(join(dir, '.sab-master-key.env'), `SAB_MASTER_KEY=${other}\n`);
+    expect(existsSync(path)).toBe(false);
+    expect(account.secrets.size).toBe(0);
+    writeFileSync(path, right);
     await setup();
-    expect(account.secrets.get('SAB_MASTER_KEY')).toBe(other);
+    expect(`SAB_MASTER_KEY=${account.secrets.get('SAB_MASTER_KEY')}\n`).toBe(right);
+  });
+
+  it('refuses another Worker name', async () => {
+    await setup();
+    await expect(setup({ name: 'second' })).rejects.toThrow(/go on running/);
+    expect(calls('deploy')).toHaveLength(2);
   });
 
   it('refuses another database, and an account without the one configured', async () => {
@@ -382,6 +413,123 @@ describe('run again', () => {
     await expect(setup()).rejects.toThrow(/no Cron Trigger left/);
     account.signedIn = false;
     await expect(setup()).rejects.toThrow(/not signed in/);
+  });
+});
+
+describe('what belongs to somebody else', () => {
+  it('does not take over a Worker or a database without --adopt', async () => {
+    account.workers.add('storeadmin-bridge');
+    await expect(setup()).rejects.toThrow(/already has a Worker "storeadmin-bridge",/);
+    account.workers.clear();
+    account.databases = [{ name: 'storeadmin-bridge', uuid: DB_ID }];
+    await expect(setup()).rejects.toThrow(/already has a database/);
+    expect(calls('deploy')).toEqual([]);
+    expect(calls('d1', 'create')).toEqual([]);
+    await setup({ adopt: true });
+    expect(shown()).toHaveLength(1);
+  });
+
+  it('does not deploy when it cannot tell', async () => {
+    account.broken = 'deployments list';
+    await expect(setup()).rejects.toThrow(/network down/);
+    expect(calls('deploy')).toEqual([]);
+  });
+
+  it('asks before it takes a host name, once', async () => {
+    const publicUrl = 'https://www.harbor-lane.example';
+    await expect(setup({ publicUrl })).rejects.toThrow(/--replace-dns/);
+    await expect(setup({ publicUrl }, { ask: async () => 'yes' })).rejects.toThrow(/Nothing was changed/);
+    expect(account.calls.filter((c) => c.args[0] !== 'whoami')).toEqual([]);
+    await setup({ publicUrl }, { ask: async () => 'www.harbor-lane.example' });
+    await setup();
+    expect(config().routes).toEqual([{ pattern: 'www.harbor-lane.example', custom_domain: true }]);
+  });
+});
+
+/** Seals one credential in the fake D1. */
+async function store(current: string): Promise<void> {
+  const storage = openSqliteStorage(dbFile);
+  const { id: storeId, url } = await storage.stores.create({ name: 'a', url: 'https://a.example' }, NOW);
+  const id = 'crd_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const sealed = await sealCredential(
+    await loadKeyring({ current }),
+    { id, storeId, storeUrl: url },
+    { kind: 'bearer', token: 'token-of-the-test' },
+  );
+  await storage.credentials.create({ id, storeId, name: 'a', ...sealed }, NOW);
+  await storage.close();
+}
+
+describe('changing the master key', () => {
+  const file = (suffix = '') => readFileSync(join(dir, `.sab-master-key.env${suffix}`), 'utf8');
+  const worker = () => Object.fromEntries(account.secrets);
+  /** What the cron of the Worker does. */
+  const reseal = async () => {
+    const storage = openSqliteStorage(dbFile);
+    const keyring = await loadKeyring({
+      current: account.secrets.get('SAB_MASTER_KEY') as string,
+      previous: account.secrets.get('SAB_MASTER_KEY_PREVIOUS') as string,
+    });
+    await rotateCredentials(storage, keyring);
+    await storage.close();
+  };
+
+  it('keeps every key until nothing needs it', async () => {
+    await setup();
+    const v1 = account.secrets.get('SAB_MASTER_KEY') as string;
+    await store(v1);
+    account.calls = [];
+    await setup({ rotateKey: true });
+    const v2 = account.secrets.get('SAB_MASTER_KEY') as string;
+    expect(v2).toMatch(/^v2:/);
+    expect(worker()).toEqual({ SAB_MASTER_KEY: v2, SAB_MASTER_KEY_PREVIOUS: v1 });
+    expect(file()).toBe(`SAB_MASTER_KEY=${v2}\nSAB_MASTER_KEY_PREVIOUS=${v1}\n`);
+    expect(file('.v1')).toBe(`SAB_MASTER_KEY=${v1}\n`);
+    if (process.platform !== 'win32')
+      for (const s of ['', '.v1'])
+        expect(statSync(join(dir, `.sab-master-key.env${s}`)).mode & 0o777).toBe(0o600);
+    const visible = JSON.stringify(account.calls.map((c) => c.args)) + printed();
+    for (const key of [v1, v2]) expect(visible).not.toContain(key.slice(3));
+
+    await expect(setup({ finishRotation: true })).rejects.toThrow(/not sealed with version 2 yet/);
+    expect(worker()['SAB_MASTER_KEY_PREVIOUS']).toBe(v1);
+    await reseal();
+    await setup({ finishRotation: true });
+    expect(worker()).toEqual({ SAB_MASTER_KEY: v2 });
+    expect(file()).toBe(`SAB_MASTER_KEY=${v2}\n`);
+    expect(file('.v1')).toContain(v1);
+    // And once more.
+    await setup({ rotateKey: true });
+    expect(worker()).toEqual({ SAB_MASTER_KEY: expect.stringMatching(/^v3:/), SAB_MASTER_KEY_PREVIOUS: v2 });
+  });
+
+  it('goes on with the same keys after an upload that failed', async () => {
+    await setup();
+    const v1 = account.secrets.get('SAB_MASTER_KEY') as string;
+    await store(v1);
+    account.broken = 'secret bulk';
+    await expect(setup({ rotateKey: true })).rejects.toThrow(/network down/);
+    expect(worker()).toEqual({ SAB_MASTER_KEY: v1 });
+    const saved = file();
+    expect(saved).toContain(v1);
+    account.broken = undefined;
+    await setup({ rotateKey: true });
+    expect(file()).toBe(saved);
+    expect(worker()['SAB_MASTER_KEY_PREVIOUS']).toBe(v1);
+  });
+
+  it('changes nothing without the present key', async () => {
+    await setup();
+    await store(account.secrets.get('SAB_MASTER_KEY') as string);
+    const before = worker();
+    const path = join(dir, '.sab-master-key.env');
+    rmSync(path);
+    await expect(setup({ rotateKey: true })).rejects.toThrow(/is missing/);
+    const wrong = `SAB_MASTER_KEY=${generateMasterKey(1)}\n`;
+    writeFileSync(path, wrong);
+    await expect(setup({ rotateKey: true })).rejects.toThrow(/does not open/);
+    expect(file()).toBe(wrong);
+    expect(worker()).toEqual(before);
   });
 });
 

@@ -55,7 +55,8 @@ first; a Worker does not reach private networks.
 
 **Setup.** `pnpm cf:setup` makes the database, the configuration (`apps/worker/wrangler.deploy.jsonc`, not in git), the master
 key (`apps/worker/.sab-master-key.env`, mode 0600, not in git) and the deployment. It can be run again: it never makes a second
-database and never replaces a key.
+database, and replaces a key only with `--rotate-key`, which keeps the old one. It asks before it takes a host name, and does not
+take over a Worker or a database it did not make unless told to (`--adopt`).
 
 **First owner.** The setup script writes the owner and the hash of an admin token to D1 with `wrangler` and shows the token once,
 as `admin init` does. The Worker has no route for it. `--admin-token-for EMAIL` makes a new token for an owner who lost theirs.

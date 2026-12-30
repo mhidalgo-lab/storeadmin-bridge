@@ -9,16 +9,25 @@
 //   4. waits for the Worker, which creates its tables at its first request;
 //   5. writes the first owner and the hash of their admin token to the database, and shows the token once.
 // The token is the only secret this prints.
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Ask } from '../../apps/cli/src/prompt.ts';
-import { generateMasterKey, parseMasterKey } from '../../packages/auth/src/keyring.ts';
+import { generateMasterKey } from '../../packages/auth/src/keyring.ts';
 import { hashToken, newToken } from '../../packages/auth/src/tokens.ts';
 import { email as emailRules, userName as nameRules } from '../../packages/http-app/src/admin/schemas.ts';
 import { newId } from '../../packages/storage/src/ids.ts';
 import { buildConfig, databasesOf, type Json, readJsonc, SetupError, varsOf } from './config.ts';
+import {
+  finishRotation,
+  opens,
+  readKeys,
+  rotateKey,
+  SEALED_SQL,
+  type SealedRow,
+  writeNewKeys,
+} from './keys.ts';
 import { firstOwnerSql, literal, ownerTokenSql } from './owner.ts';
 import type { Wrangler, WranglerResult } from './wrangler.ts';
 
@@ -39,6 +48,13 @@ export interface SetupOptions {
   /** Only make a new admin token for this owner. */
   readonly adminTokenFor?: string | undefined;
   readonly skipOwner?: boolean | undefined;
+  /** Only give the Worker a new master key beside the old one, or take the old one away. */
+  readonly rotateKey?: boolean | undefined;
+  readonly finishRotation?: boolean | undefined;
+  /** Without a configuration here: take over the Worker and the database that have these names. */
+  readonly adopt?: boolean | undefined;
+  /** Let Cloudflare replace the DNS records of the host in `publicUrl`. */
+  readonly replaceDns?: boolean | undefined;
   /** Where the configurations are; tests use a folder of their own. */
   readonly workerDir?: string | undefined;
 }
@@ -174,55 +190,58 @@ function keyPath(option: string | undefined, workerDir: string): string {
   return path;
 }
 
-function savedKey(path: string): { key: string; version: number } | undefined {
-  if (!existsSync(path)) return undefined;
-  const key = /^SAB_MASTER_KEY=(.*)$/m.exec(readFileSync(path, 'utf8'))?.[1]?.trim();
-  try {
-    return { key: key as string, version: parseMasterKey(key ?? '').version };
-  } catch {
-    throw new SetupError(
-      `${path} exists but holds no SAB_MASTER_KEY=v<N>:... line. Move it away (keep it if it matters) and run setup again.`,
-    );
-  }
+/** The secrets of the Worker and the credentials they seal. */
+function vault(wrangler: Wrangler, db: D1, config: string) {
+  const done = (what: string, r: WranglerResult): void => {
+    if (r.code !== 0) throw failed(what, r);
+  };
+  return {
+    async secrets(): Promise<string[]> {
+      const r = await wrangler(['secret', 'list', '--format', 'json', '--config', config]);
+      return json<Array<{ name: string }>>('Listing the secrets of the Worker', r).map((s) => s.name);
+    },
+    async sealed(): Promise<SealedRow[]> {
+      const r = await db.query(SEALED_SQL);
+      // A database the Worker has not used yet has no tables.
+      if (/no such table/i.test(r.stdout + r.stderr)) return [];
+      return json<Array<{ results: SealedRow[] }>>('Looking for stored credentials', r)[0]?.results ?? [];
+    },
+    async put(key: string): Promise<void> {
+      const r = await wrangler(['secret', 'put', 'SAB_MASTER_KEY', '--config', config], key);
+      done('Storing SAB_MASTER_KEY', r);
+    },
+    async upload(keys: { current: string; previous: string }): Promise<void> {
+      const both = JSON.stringify({ SAB_MASTER_KEY: keys.current, SAB_MASTER_KEY_PREVIOUS: keys.previous });
+      done('Storing the two keys', await wrangler(['secret', 'bulk', '--config', config], both));
+    },
+    async removePrevious(): Promise<void> {
+      const r = await wrangler(['secret', 'delete', 'SAB_MASTER_KEY_PREVIOUS', '--config', config]);
+      done('Removing SAB_MASTER_KEY_PREVIOUS', r);
+    },
+  };
 }
+type Vault = ReturnType<typeof vault>;
 
-async function masterKey(
-  wrangler: Wrangler,
-  db: D1,
-  config: string,
-  path: string,
-  out: (line: string) => void,
-): Promise<void> {
-  const listed = await wrangler(['secret', 'list', '--format', 'json', '--config', config]);
-  if (
-    json<Array<{ name: string }>>('Listing the secrets of the Worker', listed).some(
-      (s) => s.name === 'SAB_MASTER_KEY',
-    )
-  ) {
+async function masterKey(v: Vault, path: string, out: (line: string) => void): Promise<void> {
+  if ((await v.secrets()).includes('SAB_MASTER_KEY')) {
     out('The Worker already has its master key.');
     return;
   }
-  let saved = savedKey(path);
-  // A key other than the one that sealed the stored credentials would leave them unreadable.
-  const probe = await db.query(`SELECT COUNT(*) AS n FROM credentials WHERE kv <> ${saved?.version ?? -1}`);
-  // A database the Worker has not used yet has no tables.
-  if (!/no such table/i.test(probe.stdout + probe.stderr)) {
-    const rows = json<Array<{ results: Array<{ n: number }> }>>('Looking for stored credentials', probe);
-    if (rows[0]?.results[0]?.n !== 0)
-      throw new SetupError(
-        `The Worker has no SAB_MASTER_KEY, but the database holds credentials that ${saved ? `the key in ${path} did not seal` : 'another key sealed'}. Put their key in a file as SAB_MASTER_KEY=v<N>:... and give it with --key-file.`,
-      );
-  }
+  const sealed = await v.sealed();
+  let saved = readKeys(path);
+  // Another key than the one that sealed the stored credentials would leave them unreadable.
+  if (sealed.length > 0 && (saved === undefined || !(await opens(saved, sealed))))
+    throw new SetupError(
+      `The Worker has no SAB_MASTER_KEY, but the database holds credentials that ${saved ? `the key in ${path} does not open` : 'another key sealed'}. Put their key in a file as SAB_MASTER_KEY=v<N>:... and give it with --key-file.`,
+    );
   if (saved === undefined) {
-    saved = { key: generateMasterKey(1), version: 1 };
-    // `wx`: never over another file.
-    writeFileSync(path, `SAB_MASTER_KEY=${saved.key}\n`, { mode: 0o600, flag: 'wx' });
-    chmodSync(path, 0o600);
+    saved = { current: generateMasterKey(1), version: 1 };
+    writeNewKeys(path, saved);
     out(`A new master key is in ${path}.`);
     out('COPY IT INTO A PASSWORD MANAGER NOW. Without it the stored credentials cannot be recovered.');
   } else out(`Using the master key in ${path}.`);
-  const put = await wrangler(['secret', 'put', 'SAB_MASTER_KEY', '--config', config], saved.key);
-  if (put.code !== 0) throw failed('Storing SAB_MASTER_KEY', put);
+  if (saved.previous === undefined) await v.put(saved.current);
+  else await v.upload({ current: saved.current, previous: saved.previous });
 }
 
 function publicOrigin(text: string): string {
@@ -230,6 +249,24 @@ function publicOrigin(text: string): string {
   if (u === null || u.protocol !== 'https:' || u.port !== '' || u.href !== `${u.origin}/`)
     throw new SetupError('--public-url must be an https address without a port or a path.');
   return u.origin;
+}
+
+/** Whether the account has a Worker of this name, of whatever project. */
+async function workerExists(wrangler: Wrangler, name: string): Promise<boolean> {
+  const r = await wrangler(['deployments', 'list', '--name', name, '--json']);
+  if (r.code === 0) return true;
+  if (/code: 10007\b|does not exist/i.test(r.stdout + r.stderr)) return false;
+  throw failed('Looking for a Worker of that name', r);
+}
+
+/** wrangler replaces the records of a host, or takes it from another Worker, without a question when nobody can answer. */
+async function confirmHost(host: string, options: SetupOptions, deps: SetupDeps): Promise<void> {
+  if (options.replaceDns === true) return;
+  const what = `${host} will point to this Worker. DNS records it has now are replaced, and a website there stops working.`;
+  if (deps.ask === undefined) throw new SetupError(`${what} If that is right, add --replace-dns.`);
+  deps.out(what);
+  if ((await deps.ask('Type the host name to go on: ')).trim().toLowerCase() !== host)
+    throw new SetupError('Nothing was changed.');
 }
 
 async function healthy(url: string, deps: SetupDeps): Promise<boolean> {
@@ -265,11 +302,14 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
       'wrangler is not signed in. Run `pnpm --filter @storeadmin-bridge/worker exec wrangler login` first.',
     );
 
-  if (tokenFor !== undefined) {
+  const rotating = options.rotateKey === true || options.finishRotation === true;
+  if (tokenFor !== undefined || rotating) {
     if (bound === undefined)
       throw new SetupError(`There is no ${DEPLOY} here: run \`pnpm cf:setup\` once first.`);
-    await newAdminToken(tokenFor, d1(wrangler, bound.database_name, configPath), deps);
-    return;
+    const db = d1(wrangler, bound.database_name, configPath);
+    if (tokenFor !== undefined) return newAdminToken(tokenFor, db, deps);
+    const change = { ...vault(wrangler, db, configPath), path: keyPath(options.keyFile, workerDir), out };
+    return options.rotateKey === true ? rotateKey(change) : finishRotation(change);
   }
 
   const base = readJsonc(join(workerDir, 'wrangler.jsonc'));
@@ -289,7 +329,17 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     throw new SetupError(
       `${DEPLOY} uses the database "${bound.database_name}". To start another deployment, move that file away first.`,
     );
+  if (existing !== undefined && existing['name'] !== name)
+    throw new SetupError(
+      `${DEPLOY} is of the Worker "${String(existing['name'])}", which would go on running. To start another deployment, move that file away first.`,
+    );
   const keyFile = keyPath(options.keyFile, workerDir);
+  const host = publicUrl === undefined ? undefined : new URL(publicUrl).hostname;
+  const routed = ((existing?.['routes'] as Array<{ pattern?: string }> | undefined) ?? []).map(
+    (x) => x.pattern,
+  );
+  if (host !== undefined && !host.endsWith('.workers.dev') && !routed.includes(host))
+    await confirmHost(host, options, deps);
 
   // 1. The database.
   const find = async () =>
@@ -302,6 +352,16 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     throw new SetupError(
       `This account does not have the database that ${DEPLOY} names. Check the account (CLOUDFLARE_ACCOUNT_ID); to start over, move that file away.`,
     );
+  if (existing === undefined && options.adopt !== true) {
+    const there = [
+      ...((await workerExists(wrangler, name)) ? [`a Worker "${name}"`] : []),
+      ...(databaseId === undefined ? [] : [`a database "${database}"`]),
+    ];
+    if (there.length > 0)
+      throw new SetupError(
+        `This account already has ${there.join(' and ')}, and there is no ${DEPLOY} here. If they are of another project or deployment, choose other names with --name and --database. If they are of this one, bring ${DEPLOY} back from the computer that has it, or add --adopt: settings you added to it, such as SAB_ALLOWED_STORE_DOMAINS or a rate limit, are then gone until you add them again.`,
+      );
+  }
   if (databaseId === undefined) {
     out(`Creating the database "${database}".`);
     const made = await wrangler(['d1', 'create', database]);
@@ -341,7 +401,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
 
   // 3. and 4.
   const db = d1(wrangler, database, configPath);
-  await masterKey(wrangler, db, configPath, keyFile, out);
+  await masterKey(vault(wrangler, db, configPath), keyFile, out);
   out(`Waiting for ${publicUrl}/healthz.`);
   if (!(await healthy(publicUrl, deps)))
     throw new SetupError(

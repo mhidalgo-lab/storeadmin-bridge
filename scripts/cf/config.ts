@@ -72,12 +72,22 @@ export interface ConfigInput {
   readonly publicUrl: string | undefined;
 }
 
+/** What an operator may change in the file, besides `vars`. Everything else comes from the release each time. */
+const OPERATOR_KEYS = [
+  'account_id',
+  'limits',
+  'logpush',
+  'observability',
+  'placement',
+  'ratelimits',
+  'tail_consumers',
+];
+
 export function buildConfig(i: ConfigInput): Json {
-  const config: Json = { ...i.base, ...i.existing };
+  const config: Json = { ...i.base };
   delete config['$schema'];
-  // These belong to the code, so a new release brings its own.
-  for (const key of ['main', 'compatibility_date']) if (i.base[key] !== undefined) config[key] = i.base[key];
-  const flags = [i.base, i.existing].flatMap((c) => (c?.['compatibility_flags'] as string[]) ?? []);
+  for (const key of OPERATOR_KEYS) if (i.existing?.[key] !== undefined) config[key] = i.existing[key];
+  const flags = (i.base['compatibility_flags'] as string[] | undefined) ?? [];
   config['compatibility_flags'] = [...new Set([...flags, PUBLIC_FETCH])];
   config['name'] = i.name;
   config['d1_databases'] = [
