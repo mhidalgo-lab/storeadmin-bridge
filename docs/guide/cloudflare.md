@@ -146,7 +146,7 @@ run it again. The Worker re-seals a few credentials every ten minutes:
 storeadmin-bridge admin key status
 ```
 
-When it says the rotation is complete:
+When it says `complete` for the new version (for a minute it may still tell of the old one):
 
 ```sh
 pnpm cf:setup --finish-rotation

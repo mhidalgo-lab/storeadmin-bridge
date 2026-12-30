@@ -131,7 +131,9 @@ export async function rotateKey(c: KeyChange): Promise<void> {
   } else c.out(`Going on with the change to version ${keys.version}.`);
   await c.upload({ current: keys.current, previous: keys.previous as string });
   c.out('The Worker has both keys and re-seals a few credentials every ten minutes.');
-  c.out('When `storeadmin-bridge admin key status` says it is done: pnpm cf:setup --finish-rotation');
+  c.out(
+    `When \`storeadmin-bridge admin key status\` says "complete" for version ${keys.version}: pnpm cf:setup --finish-rotation`,
+  );
 }
 
 /** Takes the old key from the Worker, once nothing needs it. */
