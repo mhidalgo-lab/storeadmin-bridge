@@ -12,9 +12,11 @@ hold everywhere lives in the database (L-202). And one invocation has hard limit
 | Per invocation | Free | Paid |
 |---|---|---|
 | CPU | 10 ms | 30 s |
-| Subrequests: requests to a store and calls to D1, counted together | 50 | 10,000 |
+| Subrequests: requests to a store and calls to D1 | 50 | 10,000 |
 
-A `batch()` is one query for D1, and a statement takes at most 100 parameters. Work goes on for at most 30 s after the answer.
+The documentation counts calls to D1 as subrequests, and also names a limit of 1,000 for "internal services" on Free without
+saying which they are. We count both kinds together against the 50: at worst a tool is missing, and no call breaks off half
+way. A `batch()` is one query for D1, and a statement takes at most 100 parameters. Work goes on for at most 30 s after the answer.
 The owner decided on 2026-12-30 how the first owner is made.
 
 ## Decision
