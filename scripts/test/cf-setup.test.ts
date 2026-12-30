@@ -18,7 +18,7 @@ import { createLogger, DEFAULT_LIMITS, webCryptoRandom } from '../../packages/co
 import { bootstrapOwner } from '../../packages/http-app/src/admin/bootstrap.ts';
 import { createApp, createAppServices, DEFAULT_RATE_LIMITS } from '../../packages/http-app/src/index.ts';
 import { openSqliteStorage } from '../../packages/storage-sqlite/src/index.ts';
-import { parseJsonc, SetupError } from '../cf/config.ts';
+import { buildConfig, parseJsonc, SetupError } from '../cf/config.ts';
 import { firstOwnerSql, literal } from '../cf/owner.ts';
 import { runSetup, type SetupDeps, type SetupOptions } from '../cf/setup.ts';
 import { localWrangler, type WranglerResult } from '../cf/wrangler.ts';
@@ -315,6 +315,41 @@ describe('run again', () => {
     expect(shown()).toEqual([]);
     expect(printed()).toContain('--admin-token-for');
     expect(rows('SELECT * FROM users')).toHaveLength(1);
+  });
+
+  it('limits requests at the edge, with a number of its own that stays the same', async () => {
+    await setup({ name: 'bridge' });
+    const [limit] = config().ratelimits;
+    expect(limit).toEqual({
+      name: 'EDGE_RATE_LIMIT',
+      namespace_id: expect.stringMatching(/^[1-9]\d{5}$/),
+      simple: { limit: 600, period: 60 },
+    });
+    await setup();
+    expect(config().ratelimits).toEqual([limit]);
+    const of = (name: string) =>
+      buildConfig({
+        base: {},
+        existing: undefined,
+        name,
+        database: 'd',
+        databaseId: 'i',
+        plan: 'free',
+        publicUrl: undefined,
+      })['ratelimits'];
+    expect(of('bridge')).toEqual([limit]);
+    expect(of('bridge-staging')).not.toEqual([limit]);
+  });
+
+  it('adds the limit at the edge to an older deployment, and leaves it off when the operator turned it off', async () => {
+    await setup();
+    const { ratelimits, ...older } = config();
+    writeFileSync(join(dir, 'wrangler.deploy.jsonc'), JSON.stringify(older));
+    await setup();
+    expect(config().ratelimits).toEqual(ratelimits);
+    writeFileSync(join(dir, 'wrangler.deploy.jsonc'), JSON.stringify({ ...older, ratelimits: [] }));
+    await setup();
+    expect(config().ratelimits).toEqual([]);
   });
 
   it.each(['d1 list', 'd1 create', 'secret list', 'secret put', 'd1 execute'])(

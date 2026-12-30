@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The deployment configuration, apps/worker/wrangler.deploy.jsonc: what the release says, what the operator added and
 // what setup knows.
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { CRONS } from '../../apps/worker/src/crons.ts';
 
@@ -83,6 +84,22 @@ const OPERATOR_KEYS = [
   'tail_consumers',
 ];
 
+/** Requests a minute from one address, in each location of Cloudflare: room for an office behind one address. */
+const EDGE_LIMIT = 600;
+
+/**
+ * The limit that keeps a flood away from the database. Limits with the same number share their counters in the whole
+ * account, so the number comes from the name of the Worker, which is unique there, and stays the same in every run.
+ */
+function edgeLimit(worker: string): Json {
+  const hash = createHash('sha256').update(worker).digest().readUInt32BE(0);
+  return {
+    name: 'EDGE_RATE_LIMIT',
+    namespace_id: String(100_000 + (hash % 900_000)),
+    simple: { limit: EDGE_LIMIT, period: 60 },
+  };
+}
+
 export function buildConfig(i: ConfigInput): Json {
   const config: Json = { ...i.base };
   delete config['$schema'];
@@ -97,6 +114,8 @@ export function buildConfig(i: ConfigInput): Json {
   config['triggers'] = { crons: [...CRONS] };
   // A call makes several trips to the database and the store: running near them saves more than it costs.
   config['placement'] ??= { mode: 'smart' };
+  // An empty list of the operator stays empty: that turns the limit off.
+  config['ratelimits'] ??= [edgeLimit(i.name)];
   const vars: Record<string, string | undefined> = {
     ...varsOf(i.base),
     ...varsOf(i.existing),

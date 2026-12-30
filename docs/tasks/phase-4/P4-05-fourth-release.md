@@ -1,7 +1,7 @@
 ---
 id: P4-05
 title: Review, staging check, release 0.4.0
-status: in-progress
+status: done
 priority: high
 depends: [P4-01, P4-02, P4-03, P4-04]
 adr: [0018]
@@ -11,7 +11,7 @@ adr: [0018]
 
 - [x] Code review and security audit; findings fixed
 - [x] Staging check on Cloudflare against a real store
-- [ ] 0.4.0 released (the owner merges the version pull request)
+- [x] 0.4.0 released (the owner merges the version pull request)
 
 ## Staging check, 2026-12-30
 
