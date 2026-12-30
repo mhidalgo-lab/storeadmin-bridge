@@ -1,0 +1,204 @@
+# The team server on Cloudflare
+
+Unofficial and not affiliated with Adobe. The server only reads.
+
+The same team server as [`storeadmin-bridge serve`](self-hosting.md), on a Cloudflare Worker with a D1 database: nothing
+of yours has to run or to be updated at night. Words, roles, grants and tokens are as in the
+[self-hosting guide](self-hosting.md); this page says what differs. Contracts:
+[ADR-0018](../adr/0018-cloudflare-worker.md). Its commands are not run by `pnpm check:guide`, which would need an account.
+
+A Worker does not reach private networks, so every store needs a public `https` address.
+
+## Free or Paid
+
+| | Workers Free | Workers Paid |
+|---|---|---|
+| For | Trying it out, a small team | Regular use |
+| One call | 10 ms of CPU, 50 subrequests | 30 s of CPU, 10,000 subrequests |
+| Tools | Fewer: TODO-LIMITS | All |
+| Requests to a store in one call (`SAB_CALL_BUDGET`) | TODO-LIMITS | TODO-LIMITS |
+| The list of endpoints of a store | Not read: a tool the store cannot run may be listed, and says so when called | Read |
+
+On Free, D1 also allows 100,000 rows written a day for the whole account, and Workers 100,000 requests a day. Over the
+CPU limit a call fails (`exceededCpu` in the log). Figures of Cloudflare:
+[Workers limits](https://developers.cloudflare.com/workers/platform/limits/),
+[D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/).
+
+## 1. Set up
+
+You need a Cloudflare account, Node 24 or later, pnpm, and a checkout of a
+[release](https://github.com/mhidalgo-lab/storeadmin-bridge/releases) of this repository.
+
+```sh
+pnpm install
+pnpm --filter @storeadmin-bridge/worker exec wrangler login
+pnpm cf:setup                # on Workers Paid: pnpm cf:setup --plan paid
+```
+
+With more than one Cloudflare account, set `CLOUDFLARE_ACCOUNT_ID` first. Setup:
+
+1. creates the D1 database, or uses the one it made before;
+2. writes `apps/worker/wrangler.deploy.jsonc` and deploys;
+3. makes the master key, puts it in `apps/worker/.sab-master-key.env` (readable by you only) and stores it as a secret of
+   the Worker;
+4. waits for `/healthz`;
+5. asks for your name and email, makes you the first owner and shows your **admin token once**.
+
+**Copy the master key into a password manager.** Without it the stored credentials cannot be read. Both files stay out of
+git. On another computer there is no configuration: give the same `--public-url`, `--plan` and names again.
+
+Run it again whenever it stops halfway, or to apply a change: it keeps the database, the key, the names and what you added
+to the configuration. Options: `pnpm cf:setup --help`.
+
+**Lost the admin token?** `pnpm cf:setup --admin-token-for you@example.com` makes a new one, for owners only. There is no
+page or route for this: whoever can write to the database can do it.
+
+## 2. Stores, workspaces and people
+
+Manage the server from your computer with the CLI (`npm install -g storeadmin-bridge`):
+
+```sh
+export SAB_ADMIN_URL=https://storeadmin-bridge.<your-subdomain>.workers.dev
+export SAB_ADMIN_TOKEN=...     # keep it out of your shell history
+storeadmin-bridge admin store add --name staging --url https://staging.example.com
+storeadmin-bridge admin credential add --store staging --name staging-read --kind oauth --secret-stdin
+storeadmin-bridge admin workspace add --slug staging --name "Staging" --credential staging-read --packs catalog,orders,stock
+storeadmin-bridge admin user add --name "Grace Example" --email grace@example.com
+storeadmin-bridge admin grant add --workspace staging --user grace@example.com --packs catalog,orders
+storeadmin-bridge admin token create --user grace@example.com --workspace staging --name laptop --token-only
+```
+
+Store limits, customer data, extensions, the audit log and people who leave are as in the
+[self-hosting guide](self-hosting.md#4-a-workspace-and-its-people).
+
+## 3. Connect
+
+Each person adds `https://<your address>/w/staging/mcp` with their token as a header. In Claude Code, with the token in
+`BRIDGE_TOKEN`:
+
+```sh
+claude mcp add --transport http staging https://<your address>/w/staging/mcp --header "Authorization: Bearer $BRIDGE_TOKEN"
+```
+
+## Your own domain
+
+The domain has to be a zone of your Cloudflare account, and the host name without a `CNAME` record:
+
+```sh
+pnpm cf:setup --public-url https://bridge.example.com
+```
+
+Cloudflare makes the DNS record and the certificate, and the `workers.dev` address is turned off. Then give people the new
+address; their tokens stay. See [Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).
+
+The Worker refuses plain `http` by itself. The zone setting
+[Always Use HTTPS](https://developers.cloudflare.com/ssl/edge-certificates/additional-options/always-use-https/)
+(SSL/TLS, Edge Certificates) redirects instead, for every host of the zone. With it, a client set up with `http` by mistake
+keeps working and keeps sending its token unencrypted first; without it, the mistake shows. Turn it on if the rest of the
+zone needs it.
+
+## Settings
+
+Settings that are not secrets go in `vars` of `apps/worker/wrangler.deploy.jsonc`; then run `pnpm cf:setup` again. Names:
+[configuration](../reference/configuration.md#on-cloudflare).
+
+### Limit requests at the edge (optional)
+
+Every request, also one with a wrong token, costs database work. A
+[rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) named
+`EDGE_RATE_LIMIT` is checked first, by client address. Add it to `apps/worker/wrangler.deploy.jsonc`:
+
+```jsonc
+"ratelimits": [
+  { "name": "EDGE_RATE_LIMIT", "namespace_id": "1001", "simple": { "limit": 600, "period": 60 } }
+]
+```
+
+`namespace_id` is a number of your choice, not used by another limit of your account; `period` is 10 or 60 seconds. An
+office behind one address shares the limit, so leave room. Cloudflare counts in each of its locations apart.
+
+## Update to a new release
+
+```sh
+git fetch --tags && git checkout <new release tag>
+pnpm install && pnpm cf:setup
+```
+
+The Worker brings the database up to date at its next request. An older release may then refuse it, so note the time
+before you update: see Backups.
+
+## Change the master key
+
+The Worker must hold the key a secret is sealed with for as long as that secret exists. So give it the new key and the old
+one together, let it re-seal, and only then drop the old one. The new version is one more than the present one (`v1:` at
+first):
+
+```sh
+NEW_KEY="$(storeadmin-bridge admin key generate --version 2)"
+OLD_KEY="$(sed -n 's/^SAB_MASTER_KEY=//p' apps/worker/.sab-master-key.env)"
+printf '{"SAB_MASTER_KEY":"%s","SAB_MASTER_KEY_PREVIOUS":"%s"}' "$NEW_KEY" "$OLD_KEY" |
+  pnpm --filter @storeadmin-bridge/worker exec wrangler secret bulk --config wrangler.deploy.jsonc
+printf 'SAB_MASTER_KEY=%s\n' "$NEW_KEY" > apps/worker/.sab-master-key.env
+unset NEW_KEY OLD_KEY
+```
+
+Put the new key in your password manager, and keep the old one there while old backups may be needed. The Worker re-seals a
+few credentials every ten minutes:
+
+```sh
+storeadmin-bridge admin key status
+```
+
+When it says the rotation is complete, and not before:
+
+```sh
+pnpm --filter @storeadmin-bridge/worker exec wrangler secret delete SAB_MASTER_KEY_PREVIOUS --config wrangler.deploy.jsonc
+```
+
+If a key leaked together with the database, make new integrations in the stores too.
+
+## Backups
+
+D1 keeps its own history ([Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)): any minute of the
+last 7 days on Free, 30 on Paid. Restoring overwrites the database:
+
+```sh
+pnpm --filter @storeadmin-bridge/worker exec wrangler d1 time-travel restore storeadmin-bridge \
+  --timestamp=2026-12-30T12:00:00Z --config wrangler.deploy.jsonc
+```
+
+The master key is not in it: keep it apart. A database restored to before a key change needs the old key.
+
+## Logs
+
+```sh
+pnpm --filter @storeadmin-bridge/worker exec wrangler tail --config wrangler.deploy.jsonc
+```
+
+This shows what happens from now on. The stored ones are in the dashboard, under the Worker, when `observability` is on in
+the configuration. Who called what is in `storeadmin-bridge admin audit list`.
+
+## Remove everything
+
+```sh
+pnpm --filter @storeadmin-bridge/worker exec wrangler delete --config wrangler.deploy.jsonc
+pnpm --filter @storeadmin-bridge/worker exec wrangler d1 delete storeadmin-bridge
+rm apps/worker/wrangler.deploy.jsonc apps/worker/.sab-master-key.env
+```
+
+The database cannot be used without the key, but delete the integrations in your stores as well.
+
+## When something does not work
+
+| It says | What to do |
+|---|---|
+| `wrangler is not signed in` | Run the `wrangler login` command of step 1 |
+| A deploy asks for a `workers.dev` subdomain | Open Workers & Pages in the dashboard once, then run setup again |
+| `no Cron Trigger left` | Free allows 5 per account: remove one elsewhere, or move to Paid |
+| `does not answer at .../healthz` | A new address or certificate takes some minutes: run setup again |
+| `the database holds credentials` | The Worker lost its secret. Give the key it had with `--key-file` |
+| `does not have the database` | Another Cloudflare account: set `CLOUDFLARE_ACCOUNT_ID` |
+| 503 `SAB_SERVER_BUSY` on every request | The Worker could not start: `wrangler tail` names the setting |
+| 421 `SAB_HOST_REFUSED` | The address is not `SAB_PUBLIC_URL`: use that one, or change it with `--public-url` |
+| `exceededCpu`, or errors about daily D1 limits | The Free plan is too small for your use: move to Paid, `pnpm cf:setup --plan paid` |
+| 401 `SAB_UNAUTHENTICATED` and the other tool errors | As in the [self-hosting guide](self-hosting.md#when-something-does-not-work) |

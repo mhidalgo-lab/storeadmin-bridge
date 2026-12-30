@@ -17,6 +17,8 @@ it protects, and what not: [threat model](../THREAT-MODEL.md). All settings:
 Roles: an **owner** manages everything; an **admin** manages members, their grants and tokens, and the packs and extensions
 of workspaces; a **member** only uses workspaces.
 
+Instead of a server of your own it can run on [Cloudflare](cloudflare.md).
+
 You need Node 24 or later (`npm install -g storeadmin-bridge`) or Docker, a name with https in front of the server, and an
 integration in each store: [how to make one](getting-started.md#1-create-an-integration-in-the-store).
 
