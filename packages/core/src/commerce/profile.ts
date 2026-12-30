@@ -175,22 +175,31 @@ export async function readProfile(
   ctx: CallContext,
   previous?: StoreProfile,
   full = false,
+  /** Takes a slot of the shared limits, for one request at a time. When it refuses, there was no look. */
+  slot?: () => Promise<() => Promise<void>>,
 ): Promise<StoreProfile> {
   const now = ctx.clock.now();
   const problems: StoreProfile['problems'] = {};
   const ask = async <T>(source: ProfileSource, read: () => Promise<T>): Promise<T | undefined> => {
+    const release = await slot?.();
     try {
       return await read();
     } catch (error) {
       problems[source] = isSabError(error) ? error.code : ErrorCode.UpstreamUnavailable;
       return undefined;
+    } finally {
+      await release?.();
     }
   };
-  const [version, modules, graphql] = await Promise.all([
-    ask('version', () => readVersion(session, ctx)),
-    ask('modules', () => readModules(session, ctx)),
-    ask('graphql', () => readGraphql(session, ctx)),
-  ]);
+  const readers = [
+    () => ask('version', () => readVersion(session, ctx)),
+    () => ask('modules', () => readModules(session, ctx)),
+    () => ask('graphql', () => readGraphql(session, ctx)),
+  ] as const;
+  const [version, modules, graphql] =
+    slot === undefined
+      ? await Promise.all([readers[0](), readers[1](), readers[2]()])
+      : [await readers[0](), await readers[1](), await readers[2]()];
   const looksSame =
     (version === undefined || version.version === previous?.version) &&
     (modules === undefined || same(modules, previous?.modules));
@@ -249,7 +258,7 @@ export interface ProfilesOptions {
   /** A context of its own for each look: it never spends the budget of a tool call. */
   readonly contextFor: () => CallContext;
   readonly cache?: ProfileCache;
-  /** Shared limits: a look takes one slot, and does not start while the store wants a pause. */
+  /** Shared limits: each request of a look takes a slot, and none is sent while the store wants a pause. */
   readonly gate?: UpstreamGate;
   /** Between two looks that a person asks for. Default 30 s. */
   readonly askedMs?: number;
@@ -311,6 +320,11 @@ export class Profiles {
     return (await this.#askAgain(name, this.#o.askedMs ?? ASKED_MS)) ?? this.#known.get(name);
   }
 
+  /** When every look that runs now has ended. Never fails. */
+  async settled(): Promise<void> {
+    await Promise.allSettled([...this.#running.values()]);
+  }
+
   #askAgain(name: string, atLeast: number): Promise<StoreProfile | undefined> {
     const now = this.#o.contextFor().clock.now();
     if (now - (this.#lastFull.get(name) ?? Number.NEGATIVE_INFINITY) < atLeast)
@@ -339,12 +353,23 @@ export class Profiles {
     const session = this.#o.sessions().find((s) => connectionKey(s.connection) === name);
     if (session === undefined || !canConnect(session.connection)) return undefined;
     const before = this.#known.get(name);
-    const release = await this.#o.gate?.enter(name);
+    const { gate } = this.#o;
+    const ctx = this.#o.contextFor();
     let next: StoreProfile;
     try {
-      next = await readProfile(session, this.#o.contextFor(), before, full);
-    } finally {
-      await release?.();
+      next = await readProfile(
+        session,
+        ctx,
+        before,
+        full,
+        gate === undefined ? undefined : () => gate.enter(name, undefined, ctx.signal),
+      );
+      // Cut off at the end of the process: what failed says nothing about the store.
+      if (ctx.signal?.aborted) return undefined;
+    } catch (error) {
+      // Refused by the shared limits: nobody looked, so the next person who asks need not wait.
+      if (full) this.#lastFull.delete(name);
+      throw error;
     }
     this.#known.set(name, next);
     await this.#o.cache?.write(session.connection, next).catch(() => undefined);

@@ -106,7 +106,7 @@ tool codes where they fit.
 - In one process each person queues for themselves in front of the shared limits; between processes a request waits up to
   10 s for a slot and is then refused with a time to try again.
 - What a server knows of a store is looked at once a day, and at most every ten minutes when somebody asks with `whoami`. A
-  look takes one slot of the shared limits and is not counted in the audit row of the call.
+  look sends one request at a time, each in a slot of the shared limits, and is not counted in the audit row of the call.
 
 ## Alternatives
 
