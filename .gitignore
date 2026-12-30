@@ -30,8 +30,8 @@ eval-report*.json
 # Worktrees of coding agents
 .claude/worktrees/
 
-# Cloudflare Worker: local state, local secrets and what `pnpm cf:setup` writes.
-.wrangler/
-.dev.vars
+# The Cloudflare deployment of one operator (pnpm cf:setup): configuration, master key, local state.
 apps/worker/wrangler.deploy.jsonc
-apps/worker/.sab-master-key.env
+.sab-master-key*
+.wrangler/
+.dev.vars*

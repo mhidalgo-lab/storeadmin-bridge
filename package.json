@@ -13,6 +13,7 @@
     "typecheck": "tsc -p scripts && pnpm -r run typecheck",
     "test": "vitest run",
     "lint": "biome check . && node scripts/check-runtime-imports.ts && node scripts/check-spdx.ts && node scripts/check-leftovers.ts && node scripts/check-denylist.ts && node scripts/check-workflows.ts && node scripts/extension-schema.ts --check && node scripts/bundled-extensions.ts --check && node scripts/release.ts sync-version --check",
+    "cf:setup": "pnpm -r --filter \"./packages/*\" run build && node scripts/cf-setup.ts",
     "eval:router": "node scripts/evals/run-router.ts",
     "lint:fix": "biome check --write .",
     "changeset": "changeset",
