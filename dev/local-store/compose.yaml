@@ -4,7 +4,7 @@ name: ${PROJECT:-storeadmin-local}
 
 services:
   db:
-    image: mysql:8.4
+    image: mysql:8.4@sha256:2eefa37102820b382a2655dd5f0d3c237dc9e7101881cf8606f0552b134676ac
     command: --log-bin-trust-function-creators=1 --innodb-buffer-pool-size=512M
     environment:
       MYSQL_DATABASE: store
@@ -19,7 +19,7 @@ services:
       retries: 60
 
   search:
-    image: opensearchproject/opensearch:2.15.0
+    image: opensearchproject/opensearch:2.15.0@sha256:1963b3ece46dfe1a17cd633fb2e9cea22bd20753a295f39c2f513ce0070cad42
     environment:
       discovery.type: single-node
       DISABLE_SECURITY_PLUGIN: 'true'
@@ -47,7 +47,7 @@ services:
     mem_limit: 3g
 
   web:
-    image: nginx:1.29-alpine
+    image: nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
     depends_on: [php]
     ports: ['127.0.0.1:${STORE_PORT:-8480}:80']
     volumes:
