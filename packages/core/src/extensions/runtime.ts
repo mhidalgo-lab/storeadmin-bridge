@@ -3,7 +3,10 @@
 // and envelope as built-in tools. A manifest only chooses among what is written here.
 import { z } from 'zod';
 import type { Row } from '../commerce/answer.ts';
+import { connectionKey } from '../commerce/connection.ts';
 import type { Filter } from '../commerce/request.ts';
+import { noSuchRecord } from '../commerce/run.ts';
+import { outsideLimit } from '../commerce/store-limit.ts';
 import { ErrorCode, SabError } from '../errors.ts';
 import { DEFAULT_OUTPUT_CAPS } from '../output/format.ts';
 import { type Block, shapeResult } from '../output/result.ts';
@@ -12,7 +15,7 @@ import type { ExtensionInfo, Pack } from '../registry.ts';
 import { defineStoreTool, type StoreCall } from '../store-tool.ts';
 import type { ToolDefinition, ToolOutput } from '../tool.ts';
 import { facts } from '../tools/catalog.ts';
-import { attempt, PAGE, pageResult, storeViewId } from '../tools/shared.ts';
+import { attempt, oneOf, PAGE, pageResult, storeViewId } from '../tools/shared.ts';
 import {
   argumentPlan,
   isIdentity,
@@ -158,13 +161,21 @@ async function readLabels(
   fields: readonly string[],
   view: number | undefined,
 ): Promise<Labels> {
+  // With a limit a list that takes a store view is never read for all of them: it could name other stores' records.
+  const paramView = view ?? call.visible?.readIn.id;
   const of = new Map<string, ReadonlyMap<string, string>>();
   const notes: string[] = [];
   await Promise.all(
     fields.map(async (field) => {
       const l = manifest.lookups?.[field];
       if (l === undefined) return;
-      const key = JSON.stringify([call.connection.name, call.storeView ?? '', digest, field]);
+      const key = JSON.stringify([
+        connectionKey(call.connection),
+        call.visible?.readIn.code ?? call.storeView ?? '',
+        paramView ?? '',
+        digest,
+        field,
+      ]);
       const kept = call.ctx.labels?.get(key);
       if (kept !== undefined) {
         of.set(field, kept);
@@ -174,7 +185,7 @@ async function readLabels(
         call.run(operationOf(manifest, l.operation), {
           fields: [l.key, l.label],
           limit: MAX_ROWS,
-          ...(view === undefined ? {} : { storeViewId: view }),
+          ...(paramView === undefined ? {} : { storeViewId: paramView }),
         }),
       );
       if ('failed' in got || got.value.kind !== 'list') {
@@ -207,14 +218,21 @@ const operationOf = (m: Manifest, name: string): Operation => {
 const takesView = (op: Operation): boolean =>
   Object.values(op.params ?? {}).some((p) => 'use' in p && p.use === 'store_view');
 
-/** Whether a value names this store view. Some modules keep a list of them. 0, all of them, does not count. */
-const inView = (value: unknown, view: number): boolean =>
-  (Array.isArray(value) ? value : [value]).some((v) => isPlain(v) && String(v) === String(view));
+/** Whether a value names one of these store views. Some modules keep a list. 0, all of them, does not count. */
+const inViews = (value: unknown, views: readonly number[]): boolean =>
+  (Array.isArray(value) ? value : [value]).some((v) => isPlain(v) && oneOf(views, v));
 
-const noSuchRecord = () =>
-  new SabError(ErrorCode.NotFound, 'The store has no such record.', {
-    hint: 'Check the id or number, and the store view.',
-  });
+/**
+ * For a person with a limit: a path through a list names the store view of each entry, and every entry is shown, so every
+ * one must be theirs. A list at the end is one record that is in several store views.
+ */
+function wholly(value: unknown, keys: readonly string[], views: readonly number[]): boolean {
+  const [key, ...rest] = keys;
+  if (key === undefined) return inViews(value, views);
+  if (Array.isArray(value)) return value.length > 0 && value.every((v) => wholly(v, keys, views));
+  if (value === null || typeof value !== 'object' || !Object.hasOwn(value, key)) return false;
+  return wholly((value as Row)[key], rest, views);
+}
 
 /** A description names its neighbours as the manifest does; the model only knows the names they are served under. */
 export const servedDescription = (m: Manifest, text: string): string =>
@@ -265,6 +283,8 @@ function toolOf(extension: Extension, name: string, tool: ManifestTool): ToolDef
     pack: manifest.id,
     storeScope: typeof scope !== 'object' ? scope : 'check' in scope ? 'check' : 'filter',
     views: byId ? 'filter' : 'read',
+    // A parameter that takes a store view takes one, never 0 for all of them.
+    limitView: !byId || takesView(op) ? 'one' : 'any',
     cost: 1 + lookups.length + (needsViewId ? 1 : 0),
     needs: [op],
     input: input as z.ZodRawShape,
@@ -284,6 +304,10 @@ function toolOf(extension: Extension, name: string, tool: ManifestTool): ToolDef
           hint: 'The owner of the connection can allow it: see docs/reference/configuration.md.',
         });
       const view = needsViewId ? await storeViewId(call) : undefined;
+      const { visible } = call;
+      // The store views whose records may be shown; undefined: all.
+      const allowed = view !== undefined ? [view] : visible?.viewIds;
+      const paramView = view ?? visible?.readIn.id;
       const labels = await readLabels(
         call,
         extension,
@@ -299,13 +323,13 @@ function toolOf(extension: Extension, name: string, tool: ManifestTool): ToolDef
         if ('param' in target) params[target.param] = value as string | number;
         else filters.push({ ...target, value: value as Filter['value'] });
       }
-      if (view !== undefined && typeof scope === 'object' && 'filter' in scope)
-        filters.push({ field: scope.filter, condition: 'in', value: [view] });
+      if (allowed !== undefined && typeof scope === 'object' && 'filter' in scope)
+        filters.push({ field: scope.filter, condition: 'in', value: allowed });
       const request = {
         fields: [...new Set([...fields, ...(viewField === undefined ? [] : [viewField])])],
         params,
         ...(filters.length === 0 ? {} : { filters }),
-        ...(view === undefined ? {} : { storeViewId: view }),
+        ...(paramView === undefined ? {} : { storeViewId: paramView }),
       };
       const hidden = tool.fields.length - fields.length;
       const notes = (shown: Shown): string[] => [
@@ -317,7 +341,11 @@ function toolOf(extension: Extension, name: string, tool: ManifestTool): ToolDef
       const read = (row: Row, shown: Shown): Row => {
         const out: Row = {};
         for (const f of fields) {
-          const v = shown.value(f, valueAt(row, f.split('.')));
+          let raw = valueAt(row, f.split('.'));
+          // Ids of other stores are left out of a list of them.
+          if (f === viewField && visible !== undefined && Array.isArray(raw))
+            raw = raw.flat(3).filter((x) => isPlain(x) && oneOf(visible.viewIds, x));
+          const v = shown.value(f, raw);
           out[shownName(f)] = v;
           if (!lookups.includes(f)) continue;
           const of = labels.of.get(f);
@@ -326,8 +354,18 @@ function toolOf(extension: Extension, name: string, tool: ManifestTool): ToolDef
         }
         return out;
       };
-      const here = (row: Row): boolean =>
-        view === undefined || viewField === undefined || inView(valueAt(row, viewField.split('.')), view);
+      const here = (row: Row): boolean => {
+        if (allowed === undefined || viewField === undefined) return true;
+        const path = viewField.split('.');
+        return visible === undefined ? inViews(valueAt(row, path), allowed) : wholly(row, path, allowed);
+      };
+      // A module that ignores the filter would show another store view as this one.
+      const notKept = () =>
+        visible === undefined
+          ? new SabError(ErrorCode.UpstreamError, 'The store did not keep to the store view.', {
+              hint: 'Its module does not filter by store view, so this tool cannot be used with store_view.',
+            })
+          : outsideLimit();
 
       if (isList(op)) {
         const shown = new Shown(ROW_TEXT);
@@ -339,14 +377,8 @@ function toolOf(extension: Extension, name: string, tool: ManifestTool): ToolDef
           args,
           input: request,
           columns,
-          row: (row) => {
-            // A module that ignores the filter would show another store view as this one.
-            if (!here(row))
-              throw new SabError(ErrorCode.UpstreamError, 'The store did not keep to the store view.', {
-                hint: 'Its module does not filter by store view, so this tool cannot be used with store_view.',
-              });
-            return read(row, shown);
-          },
+          inside: { row: here, error: notKept },
+          row: (row) => read(row, shown),
           notes: () => notes(shown),
         });
       }
@@ -362,13 +394,18 @@ function toolOf(extension: Extension, name: string, tool: ManifestTool): ToolDef
               hint: 'storeScope.check of this extension is only for a single record.',
             },
           );
+        if (!got.rows.every(here)) throw notKept();
         const shown = new Shown(ROW_TEXT);
         const rows = got.rows.map((r) => read(r, shown));
         return shapeResult(call.ctx, {
           summary: (n) =>
             rows.length === 0 ? `No rows found ${call.where}.` : `${n(rows)} rows shown, ${call.where}.`,
           notes: [
-            ...(got.hasMore ? [`Only the first ${MAX_ROWS} of ${got.total} rows were read.`] : []),
+            ...(got.hasMore
+              ? [
+                  `Only the first ${MAX_ROWS}${visible === undefined ? ` of ${got.total}` : ''} rows were read.`,
+                ]
+              : []),
             ...notes(shown),
           ],
           blocks: [{ source: served, rows, columns }],

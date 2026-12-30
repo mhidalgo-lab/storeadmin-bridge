@@ -2,8 +2,8 @@
 // The connections a caller may use. The host builds one; tools reach a store only through it.
 import type { LimiterSource } from '../context.ts';
 import { ErrorCode, SabError } from '../errors.ts';
-import type { Connection } from './connection.ts';
-import { type SessionOptions, StoreSession } from './session.ts';
+import { type Connection, connectionKey } from './connection.ts';
+import { type SessionOptions, type SignInState, StoreSession } from './session.ts';
 
 export interface Stores {
   readonly connections: readonly Connection[];
@@ -15,19 +15,23 @@ export interface Stores {
 export function createStores(
   connections: readonly Connection[],
   defaultName: string | undefined,
-  options: Omit<SessionOptions, 'connection' | 'loginHint' | 'limiter'> & {
+  options: Omit<SessionOptions, 'connection' | 'loginHint' | 'limiter' | 'signIn'> & {
     readonly limiters?: LimiterSource;
+    /** Where the sign-in state of a credential is kept between requests. Default: with the session. */
+    readonly signIn?: (connection: Connection) => SignInState;
     readonly loginHint: (connection: Connection) => string;
   },
 ): Stores {
+  const { limiters, signIn, loginHint, ...shared } = options;
   const sessions = new Map(
     connections.map((c) => [
       c.name,
       new StoreSession({
-        ...options,
+        ...shared,
         connection: c,
-        loginHint: options.loginHint(c),
-        ...(options.limiters === undefined ? {} : { limiter: options.limiters.for(c.name) }),
+        loginHint: loginHint(c),
+        ...(limiters === undefined ? {} : { limiter: limiters.for(connectionKey(c)) }),
+        ...(signIn === undefined ? {} : { signIn: signIn(c) }),
       }),
     ]),
   );

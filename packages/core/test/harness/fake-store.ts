@@ -69,25 +69,44 @@ function cut(value: unknown, fields: string): unknown {
 
 export function search(rows: readonly Row[], q: URLSearchParams): FakeReply {
   let found = [...rows];
-  for (let g = 0; q.has(`searchCriteria[filterGroups][${g}][filters][0][field]`); g++) {
-    const at = (k: string) => q.get(`searchCriteria[filterGroups][${g}][filters][0][${k}]`) ?? '';
-    const [field, value, condition] = [at('field'), at('value'), at('conditionType')];
-    if (!rows.some((r) => field in r))
-      return [
-        400,
-        { message: `SQLSTATE[42S22]: Column not found: '${field}', query was: SELECT * FROM secret_table` },
-      ];
-    const like = new RegExp(
-      `^${value.replace(/\\?[\s\S]/g, (c) => (c === '%' ? '[\\s\\S]*' : c === '_' ? '.' : c.slice(-1).replace(/[^\w ]/g, '\\$&')))}$`,
-      'i',
-    );
-    found = found.filter((r) => {
-      const v = String(r[field]);
-      if (condition === 'in') return value.split(',').includes(v);
-      if (condition === 'gteq') return v >= value;
-      if (condition === 'lteq') return v <= value;
-      return condition === 'like' ? like.test(v) : v === value;
-    });
+  const key = (g: number, f: number, k: string) => `searchCriteria[filterGroups][${g}][filters][${f}][${k}]`;
+  // The store's own names for what a row holds under another one.
+  const held = (r: Row, field: string): unknown[] | undefined => {
+    if (field === 'website_id' && !(field in r))
+      return (r['extension_attributes'] as { website_ids?: unknown[] } | undefined)?.website_ids;
+    if (field === 'category_id' && !(field in r) && 'extension_attributes' in r) {
+      const more = r['extension_attributes'] as { category_links?: Array<{ category_id: unknown }> };
+      return (more.category_links ?? []).map((c) => c.category_id);
+    }
+    const name = field === 'entity_id' && !(field in r) ? 'id' : field;
+    return name in r ? [r[name]] : undefined;
+  };
+  // All groups must match, and one filter of each group.
+  for (let g = 0; q.has(key(g, 0, 'field')); g++) {
+    const tests: Array<(r: Row) => boolean> = [];
+    for (let f = 0; q.has(key(g, f, 'field')); f++) {
+      const at = (k: string) => q.get(key(g, f, k)) ?? '';
+      const [field, value, condition] = [at('field'), at('value'), at('conditionType')];
+      if (!rows.some((r) => held(r, field) !== undefined))
+        return [
+          400,
+          { message: `SQLSTATE[42S22]: Column not found: '${field}', query was: SELECT * FROM secret_table` },
+        ];
+      const like = new RegExp(
+        `^${value.replace(/\\?[\s\S]/g, (c) => (c === '%' ? '[\\s\\S]*' : c === '_' ? '.' : c.slice(-1).replace(/[^\w ]/g, '\\$&')))}$`,
+        'i',
+      );
+      tests.push((r) =>
+        (held(r, field) ?? []).some((x) => {
+          const v = String(x);
+          if (condition === 'in') return value.split(',').includes(v);
+          if (condition === 'gteq') return v >= value;
+          if (condition === 'lteq') return v <= value;
+          return condition === 'like' ? like.test(v) : v === value;
+        }),
+      );
+    }
+    found = found.filter((r) => tests.some((t) => t(r)));
   }
   const sort = q.get('searchCriteria[sortOrders][0][field]');
   if (sort !== null) {

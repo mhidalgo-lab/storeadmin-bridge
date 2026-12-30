@@ -4,7 +4,7 @@
 
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
-import type { Stores } from '../../src/index.ts';
+import type { Stores, ToolContext } from '../../src/index.ts';
 import { buildMcpServer, builtInRegistry, type Connection, Profiles, Toolset } from '../../src/index.ts';
 import { type FakeReply, type FakeRequest, fakeStore, type Handler, search } from './fake-store.ts';
 import { testContext } from './index.ts';
@@ -20,6 +20,7 @@ export interface Shop {
   categories: Row[];
   invoices: Row[];
   shipments: Row[];
+  creditMemos: Row[];
   attribute: Row;
   views: Row[];
   websites: Row[];
@@ -174,16 +175,20 @@ export function shopData(mark: Mark = (t) => t): Shop {
         path: '1/2/3',
       },
     ],
-    invoices: [{ order_id: 2, increment_id: '900000001', created_at: time, state: 2, grand_total: 25 }],
+    invoices: [
+      { order_id: 2, store_id: 1, increment_id: '900000001', created_at: time, state: 2, grand_total: 25 },
+    ],
     shipments: [
       {
         order_id: 2,
+        store_id: 1,
         increment_id: '800000001',
         created_at: time,
         total_qty: 2,
         tracks: [{ title: mark('Post'), track_number: mark('TRACK-1') }],
       },
     ],
+    creditMemos: [{ order_id: 0 }],
     attribute: {
       attribute_id: 93,
       attribute_code: 'color',
@@ -246,6 +251,112 @@ export function shopData(mark: Mark = (t) => t): Shop {
   };
 }
 
+/** Everything of the website a limited person may not see carries this, or one of these ids. */
+export const OUTSIDE: RegExp =
+  /qxz|\b(?:9077|9088|9099|2090|2091|9701|9702|9703|9601|9602|9055|9555|9999)\b|9000096/i;
+
+/**
+ * The shop with a second website of its own: a store view, group, root category, products, orders, documents, sources and
+ * stocks. The product MUG-1 is in both websites. `base` keeps the store view `default`.
+ */
+export function twoSites(shop: Shop = shopData()): Shop {
+  const [mug, off, ...rest] = shop.products as [Row, Row, ...Row[]];
+  const order = shop.orders[0] as Row;
+  const theirs = (id: number, increment: string): Row => ({
+    ...order,
+    entity_id: id,
+    increment_id: increment,
+    store_id: 9088,
+    coupon_code: 'QXZ-COUPON',
+    shipping_description: 'QXZ-SHIPPING',
+    items: (order['items'] as Row[]).map((i) => ({ ...i, sku: 'QXZ-SKU', name: 'QXZ product' })),
+  });
+  const hidden = (id: number, sku: string): Row => ({
+    ...mug,
+    id,
+    sku,
+    name: 'QXZ product',
+    extension_attributes: { website_ids: [9077], category_links: [{ category_id: '2091' }] },
+    custom_attributes: [{ attribute_code: 'description', value: 'QXZ description' }],
+  });
+  const category = (id: number, parent: number, path: string, level: number): Row => ({
+    ...(shop.categories[0] as Row),
+    id,
+    parent_id: parent,
+    name: `QXZ category ${level}`,
+    level,
+    path,
+  });
+  const stock = (id: number, name: string, codes: string[]): Row => ({
+    stock_id: id,
+    name,
+    extension_attributes: { sales_channels: codes.map((code) => ({ type: 'website', code })) },
+  });
+  return {
+    ...shop,
+    products: [
+      // Newest first in the searches, so that a store that ignores a filter shows them on the first page.
+      { ...hidden(9701, 'QXZ-SKU'), updated_at: '2026-05-25 10:00:00' },
+      hidden(9703, 'QXZ/SKU'),
+      {
+        ...mug,
+        extension_attributes: {
+          website_ids: [1, 9077],
+          category_links: [{ category_id: '3' }, { category_id: '2091' }],
+          configurable_product_links: [9702],
+        },
+      },
+      { ...off, extension_attributes: { website_ids: [9077] }, sku: 'QXZ-OFF', name: 'QXZ off' },
+      ...rest,
+    ],
+    orders: [
+      { ...theirs(9601, '900009601'), created_at: '2026-05-25 10:00:00' },
+      // The same number as an order of the other website.
+      theirs(9602, '000000001'),
+      ...shop.orders.map((o) => (o['store_id'] === 2 ? { ...o, store_id: 9088 } : o)),
+    ],
+    categories: [...shop.categories, category(2090, 1, '1/2090', 1), category(2091, 2090, '1/2090/2091', 2)],
+    invoices: [
+      { ...(shop.invoices[0] as Row), order_id: 9601, store_id: 9088, increment_id: 'QXZ-INVOICE' },
+      ...shop.invoices,
+    ],
+    shipments: [
+      { ...(shop.shipments[0] as Row), order_id: 9601, store_id: 9088, increment_id: 'QXZ-SHIPMENT' },
+      ...shop.shipments,
+    ],
+    creditMemos: [{ order_id: 9601, store_id: 9088, increment_id: 'QXZ-MEMO' }],
+    views: [
+      shop.views[0] as Row,
+      shop.views[1] as Row,
+      { id: 9088, code: 'qxz_view', name: 'QXZ view', website_id: 9077, store_group_id: 9099, is_active: 1 },
+    ],
+    websites: [
+      { id: 0, code: 'admin' },
+      { id: 1, code: 'base' },
+      { id: 9077, code: 'qxz_site' },
+    ],
+    groups: [
+      { id: 1, name: 'Main', website_id: 1, root_category_id: 2 },
+      { id: 9099, name: 'QXZ group', website_id: 9077, root_category_id: 2090 },
+    ],
+    configs: [
+      shop.configs[0] as Row,
+      { id: 9088, locale: 'qxz_QX', timezone: 'QXZ/Zone', base_url: 'https://qxz.example.com/' },
+    ],
+    sources: [
+      { sku: 'MUG-1', source_code: 'qxz_source', quantity: 9555, status: 1 },
+      { sku: 'QXZ-SKU', source_code: 'qxz_source', quantity: 9555, status: 1 },
+      ...shop.sources,
+    ],
+    stocks: [
+      stock(9055, 'QXZ stock', ['qxz_site']),
+      stock(1, 'Default Stock', ['base']),
+      stock(2, 'Shared Stock', ['base', 'qxz_site']),
+    ],
+    storefront: [...shop.storefront, { sku: 'QXZ-SKU', stock_status: 'IN_STOCK' }],
+  };
+}
+
 const missing: FakeReply = [404, { message: 'The product that was requested does not exist.' }];
 
 export function shopHandler(shop: Shop): Handler {
@@ -257,7 +368,7 @@ export function shopHandler(shop: Shop): Handler {
       '/categories/list': shop.categories,
       '/invoices': shop.invoices,
       '/shipments': shop.shipments,
-      '/creditmemos': [{ order_id: 0 }],
+      '/creditmemos': shop.creditMemos,
       '/inventory/source-items': shop.sources,
       '/inventory/stocks': shop.stocks,
     };
@@ -270,6 +381,8 @@ export function shopHandler(shop: Shop): Handler {
       '/store/storeConfigs': shop.configs,
       '/products/attributes/color': shop.attribute,
       '/inventory/get-product-salable-quantity/MUG-1/1': 9,
+      '/inventory/get-product-salable-quantity/MUG-1/2': 8,
+      '/inventory/get-product-salable-quantity/MUG-1/9055': 9999,
     };
     if (path in plain) return [200, plain[path]];
     const sku = /^\/(?:products|stockItems)\/([^/]+)$/.exec(path)?.[1];
@@ -301,7 +414,13 @@ export interface ConnectedShop {
 
 /** The built-in tools as a client sees them, over the invented shop. */
 export async function connectShop(
-  options: { shop?: Shop; extra?: Handler; connection?: Partial<Connection>; now?: string } = {},
+  options: {
+    shop?: Shop;
+    extra?: Handler;
+    connection?: Partial<Connection>;
+    now?: string;
+    context?: Partial<ToolContext>;
+  } = {},
 ): Promise<ConnectedShop> {
   const inner = shopHandler(options.shop ?? shopData());
   const { session, requests } = fakeStore((r) => options.extra?.(r) ?? inner(r), options.connection);
@@ -321,7 +440,7 @@ export async function connectShop(
   });
   const server = buildMcpServer({
     tools: toolset.possible(),
-    contextFor: () => testContext({ clock, stores, toolset }),
+    contextFor: () => testContext({ clock, stores, toolset, ...options.context }),
   });
   const client = new Client({ name: 'test', version: '0.0.0' });
   const [a, b] = InMemoryTransport.createLinkedPair();

@@ -17,8 +17,19 @@ export type Credential =
   /** Without a password the server cannot sign in by itself: a person uses the `login` command. */
   | { readonly kind: 'admin'; readonly username: string; readonly password?: Secret };
 
+/** The websites and store views a person may see, by code (ADR-0017). At least one code in total. */
+export interface StoreLimit {
+  readonly websites: readonly string[];
+  readonly storeViews: readonly string[];
+}
+
 export interface Connection {
   readonly name: string;
+  /**
+   * What limits, sign-ins and caches are kept by. A host that serves several projects must set it, because their names
+   * may be the same. Changes with every new credential. Absent: the name.
+   */
+  readonly key?: string;
   /** Without a trailing slash, such as `https://store.example.com` or `https://example.com/shop`. */
   readonly url: string;
   readonly platform: Platform;
@@ -32,6 +43,8 @@ export interface Connection {
   readonly extensions?: readonly string[];
   /** Show personal data of customers. */
   readonly customerData: boolean;
+  /** Absent: the whole store. */
+  readonly storeLimit?: StoreLimit;
 }
 
 export const CONNECTION_NAME_RE: RegExp = /^[a-z0-9](?:[a-z0-9_-]{0,38}[a-z0-9])?$/;
@@ -77,3 +90,6 @@ export function describeConnection(c: Connection): Record<string, unknown> {
     customerData: c.customerData,
   };
 }
+
+/** What limiters, sign-ins and caches of a connection are kept by. */
+export const connectionKey = (c: Connection): string => c.key ?? c.name;

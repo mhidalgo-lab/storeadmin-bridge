@@ -4,8 +4,9 @@ import { z } from 'zod';
 import type { Row } from '../commerce/answer.ts';
 import type { Filter, OperationInput } from '../commerce/request.ts';
 import type { OperationResult } from '../commerce/run.ts';
+import { storeViews } from '../commerce/store-limit.ts';
 import { ErrorCode, isSabError, SabError } from '../errors.ts';
-import { defineOperation, type Operation } from '../extensions/manifest.ts';
+import type { Operation } from '../extensions/manifest.ts';
 import { shapeResult } from '../output/result.ts';
 import { bindingHash, decodeCursor, encodeCursor } from '../paging.ts';
 import type { StoreCall } from '../store-tool.ts';
@@ -50,6 +51,8 @@ export interface PageSpec {
   readonly input: Pick<OperationInput, 'fields' | 'filters' | 'sort'>;
   readonly columns: readonly string[];
   readonly row: (row: Row) => Row;
+  /** Asked of every row the store returns, also of those that are not shown. One that fails ends the call. */
+  readonly inside?: { readonly row: (row: Row) => boolean; readonly error: () => SabError };
   /** Label of the block. Default: the noun. */
   readonly source?: string;
   /** A function is asked once every row has been read. */
@@ -66,8 +69,11 @@ export async function pageResult(call: StoreCall, spec: PageSpec): Promise<ToolO
   const page = from.page ?? 1;
   const skip = 'skip' in from ? (from.skip ?? 0) : 0;
   const got = rowsIn(await call.run(spec.op, { ...spec.input, page, limit: from.size }));
+  const inside = spec.inside;
+  if (inside !== undefined && !got.rows.every(inside.row)) throw inside.error();
   const rows = got.rows.slice(skip).map(spec.row);
-  const total = got.total;
+  // A total cannot be checked like a row: it would count other stores where the store ignores a filter.
+  const total = call.visible === undefined ? got.total : undefined;
   const next = got.hasMore ? { nextCursor: encodeCursor(page + 1, from.size, binding) } : {};
   return shapeResult(call.ctx, {
     summary: (shown) =>
@@ -133,10 +139,16 @@ const VISIBILITY: Readonly<Record<number, string>> = {
 export const statusName = (v: unknown): string => STATUS[num(v)] ?? 'unknown';
 export const visibilityName = (v: unknown): string => VISIBILITY[num(v)] ?? 'unknown';
 
-export const storeViews: Operation = defineOperation('store.views', { rest: 'GET /V1/store/storeViews' });
+export { storeViews };
+
+/** Whether a value is one of these ids. Stores write numbers as text too. */
+export const oneOf = (ids: readonly number[], value: unknown): boolean =>
+  (typeof value === 'number' || typeof value === 'string') && ids.some((id) => String(id) === String(value));
 
 /** The id of the store view the call names. */
 export async function storeViewId(call: StoreCall): Promise<number | undefined> {
+  // Known already, and checked: no request.
+  if (call.visible !== undefined) return call.visible.view?.id;
   if (call.storeView === undefined) return undefined;
   const { rows } = rowsIn(await call.run(storeViews, { fields: ['id', 'code'], limit: 100 }));
   const found = rows.find((r) => r['code'] === call.storeView);

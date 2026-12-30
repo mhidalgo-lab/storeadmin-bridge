@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: Apache-2.0
+// The shared limits of a credential, and what sessions of one share (ADR-0016).
+import { describe, expect, it } from 'vitest';
+import {
+  type Clock,
+  type Connection,
+  createStores,
+  createUpstreamGate,
+  defineOperation,
+  type GatePolicy,
+  type GateStore,
+  isSabError,
+  LimiterPool,
+  memoryGateStore,
+  runOperation,
+  Secret,
+  SignInState,
+  systemClock,
+  type ToolContext,
+  type UpstreamGate,
+} from '../src/index.ts';
+import { fakeStore, type Handler } from './harness/fake-store.ts';
+import { testContext } from './harness/index.ts';
+
+const orders = defineOperation('orders.search', { rest: 'GET /V1/orders', search: {} });
+
+function world() {
+  let t = 1_000_000;
+  const clock: Clock = { now: () => t };
+  const sleep = async (ms: number) => {
+    t += ms;
+  };
+  const store = memoryGateStore();
+  const gate = (policy: GatePolicy = {}) => createUpstreamGate(store, { sleep, ...policy }, clock);
+  return { clock, store, gate };
+}
+const refused = async (p: Promise<unknown>) => {
+  const e = await p.then(
+    () => undefined,
+    (x: unknown) => x,
+  );
+  return isSabError(e) ? { code: e.code, limit: e.details?.['limit'] } : e;
+};
+
+describe('the shared gate', () => {
+  it('keeps to the requests in flight across processes, for each credential', async () => {
+    const w = world();
+    const [a, b] = [w.gate({ concurrency: 2, maxWaitMs: 200 }), w.gate({ concurrency: 2, maxWaitMs: 200 })];
+    const first = await a.enter('k1');
+    const second = await b.enter('k1');
+    expect(await refused(a.enter('k1'))).toEqual({ code: 'SAB_RATE_LIMITED', limit: 'concurrency' });
+    await (await a.enter('k2'))();
+    await first();
+    await first();
+    await (await b.enter('k1'))();
+    await second();
+  });
+
+  it('leaves one slot to others', async () => {
+    const w = world();
+    const g = w.gate({ concurrency: 3, maxWaitMs: 200 });
+    const mine = [await g.enter('k1', 'ada'), await g.enter('k1', 'ada')];
+    expect(await refused(g.enter('k1', 'ada'))).toEqual({ code: 'SAB_RATE_LIMITED', limit: 'share' });
+    await (await g.enter('k1', 'bob'))();
+    for (const release of mine) await release();
+    // One slot only: there is nothing to share.
+    const single = w.gate({ concurrency: 1 });
+    await (await single.enter('k3', 'ada'))();
+  });
+
+  it('holds nothing after a refusal or a failing store', async () => {
+    const w = world();
+    let broken = false;
+    const store: GateStore = {
+      ...w.store,
+      acquire: async (key, max, ttl, now) => {
+        if (broken && key.startsWith('cc:')) throw new Error('database gone');
+        return w.store.acquire(key, max, ttl, now);
+      },
+    };
+    const g = createUpstreamGate(store, { concurrency: 2, maxWaitMs: 100 }, w.clock);
+    broken = true;
+    await expect(g.enter('k1', 'ada')).rejects.toThrow('database gone');
+    broken = false;
+    await (await g.enter('k1', 'ada'))();
+  });
+
+  it('pauses everybody after the store asked, or refuses when the pause is long', async () => {
+    const w = world();
+    const g = w.gate();
+    await g.backoff('k1', 1_000);
+    const before = w.clock.now();
+    await (await g.enter('k1'))();
+    expect(w.clock.now() - before).toBeGreaterThanOrEqual(1_000);
+    await g.backoff('k1', 600_000);
+    expect(await w.store.backoffUntil('bo:k1', w.clock.now())).toBe(w.clock.now() + 120_000);
+    expect(await refused(g.enter('k1'))).toEqual({ code: 'SAB_RATE_LIMITED', limit: 'backoff' });
+  });
+
+  it('stops waiting at the time limit without keeping a slot', async () => {
+    const w = world();
+    const g = createUpstreamGate(
+      w.store,
+      { concurrency: 1, sleep: () => new Promise<void>(() => undefined) },
+      w.clock,
+    );
+    const release = await g.enter('k1');
+    const stop = new AbortController();
+    const waiting = g.enter('k1', undefined, stop.signal);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    stop.abort();
+    await expect(waiting).rejects.toThrow(/time/i);
+    await release();
+    await (await g.enter('k1'))();
+  });
+});
+
+describe('a request through the gate', () => {
+  const run = (gate: UpstreamGate, answer?: Handler, over: Partial<ToolContext> = {}) => {
+    const t = fakeStore(answer, { key: 'k1' });
+    const ctx = testContext({ gate, callerKey: 'ada', ...over });
+    const done = runOperation(ctx, t.session, orders, { fields: ['entity_id'] }, { sleep: async () => {} });
+    return { ...t, ctx, done };
+  };
+  const recorder = (log: string[]): UpstreamGate => ({
+    enter: async (key, caller) => {
+      log.push(`enter ${key} ${caller}`);
+      return async () => void log.push('release');
+    },
+    backoff: async (key, ms) => void log.push(`backoff ${key} ${ms}`),
+  });
+
+  it('takes a slot for each attempt and gives it back, after reporting a pause', async () => {
+    const log: string[] = [];
+    let n = 0;
+    const t = run(recorder(log), () => (n++ === 0 ? [429, {}, { 'retry-after': '2' }] : undefined));
+    await t.done;
+    expect(log).toEqual(['enter k1 ada', 'backoff k1 2000', 'release', 'enter k1 ada', 'release']);
+  });
+
+  it('gives the slot back after a failure, and after the time limit', async () => {
+    for (const reply of [
+      [500, {}],
+      [401, {}],
+    ] as const) {
+      const log: string[] = [];
+      await run(recorder(log), () => reply).done.catch(() => undefined);
+      expect(log.filter((l) => l === 'release')).toHaveLength(
+        log.filter((l) => l.startsWith('enter')).length,
+      );
+    }
+    const log: string[] = [];
+    const stop = new AbortController();
+    const gate = recorder(log);
+    const t = run(
+      gate,
+      () => {
+        stop.abort();
+        return [503, {}];
+      },
+      { signal: stop.signal },
+    );
+    await expect(t.done).rejects.toThrow();
+    expect(log).toEqual(['enter k1 ada', 'release']);
+  });
+
+  it('refuses when the gate fails, and sends nothing', async () => {
+    const broken: UpstreamGate = {
+      enter: async () => {
+        throw new TypeError('database gone');
+      },
+      backoff: async () => {},
+    };
+    const t = run(broken);
+    await expect(t.done).rejects.toMatchObject({ code: 'SAB_RATE_LIMITED' });
+    expect(t.requests).toHaveLength(0);
+    expect(t.ctx.budget.used).toBe(0);
+  });
+});
+
+describe('sessions of one credential', () => {
+  const admin: Connection = {
+    name: 'shop',
+    key: 'k1',
+    url: 'https://store.example.com',
+    platform: 'self-managed',
+    customerData: false,
+    credential: { kind: 'admin', username: 'jane', password: new Secret('wrong') },
+  };
+
+  it('share a refused sign-in, so it is tried once', async () => {
+    let logins = 0;
+    const state = new SignInState();
+    const stores = () =>
+      createStores([admin], 'shop', {
+        fetch: async () => {
+          logins++;
+          return new Response(JSON.stringify({ message: 'no' }), { status: 401 });
+        },
+        loginHint: () => '',
+        signIn: () => state,
+      });
+    for (let request = 0; request < 3; request++)
+      await expect(stores().session().get({ path: '/V1/orders' }, testContext())).rejects.toMatchObject({
+        code: 'SAB_UPSTREAM_AUTH',
+      });
+    expect(logins).toBe(1);
+  });
+
+  it('are limited by the key, not the name', () => {
+    const limiters = new LimiterPool();
+    const make = (key: string) =>
+      createStores([{ ...admin, key }], 'shop', { fetch: fetch, loginHint: () => '', limiters }).session();
+    expect(make('k1').limiter).toBe(make('k1').limiter);
+    expect(make('k2').limiter).not.toBe(make('k1').limiter);
+  });
+});
+
+it('lets a third person in while two busy ones keep every slot', async () => {
+  const gate = createUpstreamGate(
+    memoryGateStore(),
+    { concurrency: 3, pollMs: 5, maxWaitMs: 400 },
+    systemClock,
+  );
+  let busy = true;
+  const work = async (who: string) => {
+    while (busy) {
+      const release = await gate.enter('store', who).catch(() => undefined);
+      await new Promise((r) => setTimeout(r, 15));
+      await release?.();
+    }
+  };
+  const all = ['a', 'a', 'b', 'b'].map(work);
+  await new Promise((r) => setTimeout(r, 30));
+  try {
+    for (let i = 0; i < 10; i++) await (await gate.enter('store', 'c'))();
+  } finally {
+    busy = false;
+    await Promise.all(all);
+  }
+});

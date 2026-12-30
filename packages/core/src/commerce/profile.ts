@@ -2,13 +2,13 @@
 // What a connected store is and which endpoints this credential may read (ADR-0013). Built from the store's own
 // answers. Each source may fail alone: what is not known never hides a tool.
 import { z } from 'zod';
-import type { ToolContext } from '../context.ts';
+import type { ToolContext, UpstreamGate } from '../context.ts';
 import { ErrorCode, isSabError, SabError } from '../errors.ts';
 import type { Operation } from '../extensions/manifest.ts';
 import { readCapped } from '../http/read.ts';
 import { statusError } from './admin-login.ts';
 import { at } from './answer.ts';
-import type { Connection } from './connection.ts';
+import { type Connection, connectionKey } from './connection.ts';
 import { NO_VIEW_GRAPHQL_RE } from './run.ts';
 import type { StoreSession } from './session.ts';
 
@@ -175,22 +175,31 @@ export async function readProfile(
   ctx: CallContext,
   previous?: StoreProfile,
   full = false,
+  /** Takes a slot of the shared limits, for one request at a time. When it refuses, there was no look. */
+  slot?: () => Promise<() => Promise<void>>,
 ): Promise<StoreProfile> {
   const now = ctx.clock.now();
   const problems: StoreProfile['problems'] = {};
   const ask = async <T>(source: ProfileSource, read: () => Promise<T>): Promise<T | undefined> => {
+    const release = await slot?.();
     try {
       return await read();
     } catch (error) {
       problems[source] = isSabError(error) ? error.code : ErrorCode.UpstreamUnavailable;
       return undefined;
+    } finally {
+      await release?.();
     }
   };
-  const [version, modules, graphql] = await Promise.all([
-    ask('version', () => readVersion(session, ctx)),
-    ask('modules', () => readModules(session, ctx)),
-    ask('graphql', () => readGraphql(session, ctx)),
-  ]);
+  const readers = [
+    () => ask('version', () => readVersion(session, ctx)),
+    () => ask('modules', () => readModules(session, ctx)),
+    () => ask('graphql', () => readGraphql(session, ctx)),
+  ] as const;
+  const [version, modules, graphql] =
+    slot === undefined
+      ? await Promise.all([readers[0](), readers[1](), readers[2]()])
+      : [await readers[0](), await readers[1](), await readers[2]()];
   const looksSame =
     (version === undefined || version.version === previous?.version) &&
     (modules === undefined || same(modules, previous?.modules));
@@ -249,16 +258,20 @@ export interface ProfilesOptions {
   /** A context of its own for each look: it never spends the budget of a tool call. */
   readonly contextFor: () => CallContext;
   readonly cache?: ProfileCache;
+  /** Shared limits: each request of a look takes a slot, and none is sent while the store wants a pause. */
+  readonly gate?: UpstreamGate;
+  /** Between two looks that a person asks for. Default 30 s. */
+  readonly askedMs?: number;
   /** The profile of a connection is new or different. */
   readonly onChange?: (name: string) => void;
 }
 
 /** After a failure, or an endpoint that turned out to be missing. */
 const AGAIN_MS = 600_000;
-/** Between two looks that a person asks for. */
+/** Between two looks that a person asks for, on their own computer. */
 const ASKED_MS = 30_000;
 
-/** The profiles of the connections of one host. */
+/** The profiles of the connections of one host, by their key (the name where a connection has none). */
 export class Profiles {
   readonly #o: ProfilesOptions;
   readonly #known = new Map<string, StoreProfile>();
@@ -279,7 +292,7 @@ export class Profiles {
     await Promise.all(
       this.#o.sessions().map(async ({ connection }) => {
         const kept = parseProfile(await this.#o.cache?.read(connection).catch(() => undefined));
-        if (kept !== undefined) this.#known.set(connection.name, kept);
+        if (kept !== undefined) this.#known.set(connectionKey(connection), kept);
       }),
     );
   }
@@ -304,7 +317,12 @@ export class Profiles {
 
   /** Looks now, because a person asked. Right after another look it answers with that one. */
   async refresh(name: string): Promise<StoreProfile | undefined> {
-    return (await this.#askAgain(name, ASKED_MS)) ?? this.#known.get(name);
+    return (await this.#askAgain(name, this.#o.askedMs ?? ASKED_MS)) ?? this.#known.get(name);
+  }
+
+  /** When every look that runs now has ended. Never fails. */
+  async settled(): Promise<void> {
+    await Promise.allSettled([...this.#running.values()]);
   }
 
   #askAgain(name: string, atLeast: number): Promise<StoreProfile | undefined> {
@@ -332,10 +350,27 @@ export class Profiles {
   }
 
   async #lookNow(name: string, full: boolean): Promise<StoreProfile | undefined> {
-    const session = this.#o.sessions().find((s) => s.connection.name === name);
+    const session = this.#o.sessions().find((s) => connectionKey(s.connection) === name);
     if (session === undefined || !canConnect(session.connection)) return undefined;
     const before = this.#known.get(name);
-    const next = await readProfile(session, this.#o.contextFor(), before, full);
+    const { gate } = this.#o;
+    const ctx = this.#o.contextFor();
+    let next: StoreProfile;
+    try {
+      next = await readProfile(
+        session,
+        ctx,
+        before,
+        full,
+        gate === undefined ? undefined : () => gate.enter(name, undefined, ctx.signal),
+      );
+      // Cut off at the end of the process: what failed says nothing about the store.
+      if (ctx.signal?.aborted) return undefined;
+    } catch (error) {
+      // Refused by the shared limits: nobody looked, so the next person who asks need not wait.
+      if (full) this.#lastFull.delete(name);
+      throw error;
+    }
     this.#known.set(name, next);
     await this.#o.cache?.write(session.connection, next).catch(() => undefined);
     // Everything that decides whether a tool is offered.

@@ -2,7 +2,7 @@
 // Which tools exist for this host right now (ADR-0003, ADR-0013): the pack is on for a connection, and its store has
 // what the tool needs. With several connections a tool is listed when it works on one of them, and checked again for
 // the connection of each call.
-import type { Connection } from './commerce/connection.ts';
+import { type Connection, connectionKey } from './commerce/connection.ts';
 import { canConnect, hasModule, hasOperation, type Profiles } from './commerce/profile.ts';
 import type { Stores } from './commerce/stores.ts';
 import { ErrorCode, SabError } from './errors.ts';
@@ -10,7 +10,11 @@ import type { ExtensionInfo, ToolRegistry } from './registry.ts';
 import type { ToolDefinition } from './tool.ts';
 
 /** Why a tool cannot be used on a connection. */
-export type Missing = 'pack-off' | 'not-in-store' | 'not-supported';
+export type Missing = 'pack-off' | 'not-in-store' | 'not-supported' | 'not-granted';
+
+/** A tool that cannot be narrowed is not for a person with a limit (ADR-0017). */
+const hiddenFrom = (tool: ToolDefinition, connection: Connection): boolean =>
+  connection.storeLimit !== undefined && tool.storeScope === 'hidden';
 
 export interface ToolsetOptions {
   readonly registry: ToolRegistry;
@@ -21,6 +25,12 @@ export interface ToolsetOptions {
   /** Tools that may need more requests than one call has are not offered. */
   readonly maxCost: number;
 }
+
+export const toolNotGranted = (): SabError =>
+  new SabError(
+    ErrorCode.StoreNotGranted,
+    'This tool is not available to a person limited to some websites or store views.',
+  );
 
 export class Toolset {
   readonly #o: ToolsetOptions;
@@ -42,7 +52,22 @@ export class Toolset {
     const { connections } = this.#o.stores;
     return this.#o.registry
       .select({ maxCost: this.#o.maxCost })
-      .filter((t) => t.needs === undefined || connections.some((c) => this.#o.registry.packOn(t.pack, c)));
+      .filter((t) => t.needs === undefined || connections.some((c) => this.#possibleOn(t, c)));
+  }
+
+  #possibleOn(tool: ToolDefinition, c: Connection): boolean {
+    if (!this.#o.registry.packOn(tool.pack, c) || hiddenFrom(tool, c)) return false;
+    return c.storeLimit === undefined || (tool.limitedCost ?? tool.cost) <= this.#o.maxCost;
+  }
+
+  /** These names without those of tools that nobody here may use. */
+  granted(names: readonly string[]): string[] {
+    const { connections } = this.#o.stores;
+    const known = new Map(this.#o.registry.list().map((t) => [t.name, t]));
+    return names.filter((n) => {
+      const tool = known.get(n);
+      return tool?.storeScope !== 'hidden' || connections.some((c) => !hiddenFrom(tool, c));
+    });
   }
 
   /** Those of them that work on some connection, as far as is known. */
@@ -55,9 +80,10 @@ export class Toolset {
 
   missing(tool: ToolDefinition, connection: Connection): Missing | undefined {
     if (tool.needs === undefined) return undefined;
+    if (hiddenFrom(tool, connection)) return 'not-granted';
     if (!canConnect(connection)) return 'not-supported';
     if (!this.#o.registry.packOn(tool.pack, connection)) return 'pack-off';
-    const profile = this.#o.profiles?.get(connection.name);
+    const profile = this.#o.profiles?.get(connectionKey(connection));
     // A store lists its REST paths but not its GraphQL queries: for those the modules decide.
     const modules = this.#o.registry.pack(tool.pack)?.extension?.modules ?? [];
     const noModule = modules.length > 0 && modules.every((m) => hasModule(profile, m) === false);
@@ -70,6 +96,7 @@ export class Toolset {
   check(tool: ToolDefinition, connection: Connection): void {
     const why = this.missing(tool, connection);
     if (why === undefined || why === 'not-supported') return;
+    if (why === 'not-granted') throw toolNotGranted();
     throw why === 'pack-off'
       ? new SabError(
           ErrorCode.NotSupported,
@@ -93,7 +120,7 @@ export class Toolset {
   /** The likely reason why the store lacks something: its list of modules is complete, whatever the permissions. */
   #because(pack: string, connection: Connection): string {
     const modules = this.#o.registry.pack(pack)?.extension?.modules ?? [];
-    const profile = this.#o.profiles?.get(connection.name);
+    const profile = this.#o.profiles?.get(connectionKey(connection));
     const has = modules.map((m) => hasModule(profile, m));
     if (modules.length > 0 && has.every((h) => h === false))
       return `The store does not have the module ${modules.join(' or ')}.`;
@@ -123,7 +150,7 @@ export class Toolset {
 
   /** Extensions that are off although the store has one of their modules. */
   suggested(connection: Connection): ReadonlyArray<ExtensionInfo & { readonly found: readonly string[] }> {
-    const profile = this.#o.profiles?.get(connection.name);
+    const profile = this.#o.profiles?.get(connectionKey(connection));
     return (this.#o.available ?? []).flatMap((e) => {
       const found = e.modules.filter((m) => hasModule(profile, m) === true);
       return found.length === 0 || connection.extensions?.includes(e.id) ? [] : [{ ...e, found }];

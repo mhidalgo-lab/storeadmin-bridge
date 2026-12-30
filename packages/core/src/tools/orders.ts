@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import type { Row } from '../commerce/answer.ts';
 import type { Filter } from '../commerce/request.ts';
+import { outsideLimit } from '../commerce/store-limit.ts';
 import { ErrorCode, SabError } from '../errors.ts';
 import { defineOperation, type Operation } from '../extensions/manifest.ts';
 import { shapeResult } from '../output/result.ts';
@@ -9,7 +10,18 @@ import type { Pack } from '../registry.ts';
 import { defineStoreTool, type StoreCall } from '../store-tool.ts';
 import type { ToolDefinition } from '../tool.ts';
 import { facts } from './catalog.ts';
-import { attempt, DATE, filtersFrom, list, num, PAGE, pageResult, rowsIn, storeViewId } from './shared.ts';
+import {
+  attempt,
+  DATE,
+  filtersFrom,
+  list,
+  num,
+  oneOf,
+  PAGE,
+  pageResult,
+  rowsIn,
+  storeViewId,
+} from './shared.ts';
 
 export const orders: Operation = defineOperation('sales.orders', {
   rest: 'GET /V1/orders',
@@ -18,7 +30,7 @@ export const orders: Operation = defineOperation('sales.orders', {
     increment_id: ['eq'],
     status: ['eq'],
     state: ['eq'],
-    store_id: ['eq'],
+    store_id: ['eq', 'in'],
     grand_total: ['gteq', 'lteq'],
     customer_email: ['eq'],
     created_at: ['gteq', 'lteq'],
@@ -82,6 +94,8 @@ const searchOrders = defineStoreTool({
         },
       );
     const view = await storeViewId(call);
+    const { visible } = call;
+    const ids = visible === undefined ? undefined : view === undefined ? visible.viewIds : [view];
     return pageResult(call, {
       tool: 'search_orders',
       noun: 'orders',
@@ -101,10 +115,11 @@ const searchOrders = defineStoreTool({
           'created_at',
           'updated_at',
         ],
-        filters: filtersFrom({ ...args, store_id: view }, [
+        filters: filtersFrom({ ...args, store_id: view, store_ids: view === undefined ? ids : undefined }, [
           ['status', 'status', 'eq'],
           ['state', 'state', 'eq'],
           ['store_id', 'store_id', 'eq'],
+          ['store_ids', 'store_id', 'in'],
           ['total_from', 'grand_total', 'gteq'],
           ['total_to', 'grand_total', 'lteq'],
           ['customer_email', 'customer_email', 'eq'],
@@ -114,6 +129,9 @@ const searchOrders = defineStoreTool({
           ['updated_to', 'updated_at', 'lteq'],
         ]),
       },
+      ...(ids === undefined
+        ? {}
+        : { inside: { row: (r: Row) => oneOf(ids, r['store_id']), error: outsideLimit } }),
       columns: [
         'order_number',
         'status',
@@ -167,8 +185,25 @@ export async function oneOrder(
       : { field: 'increment_id', condition: 'eq', value: args.order_number },
   ];
   const view = await storeViewId(call);
+  const { visible } = call;
   if (view !== undefined) filters.push({ field: 'store_id', condition: 'eq', value: view });
-  const { rows } = rowsIn(await call.run(orders, { fields, filters, limit: 2 }));
+  else if (visible !== undefined)
+    filters.push({ field: 'store_id', condition: 'in', value: visible.viewIds });
+  // Each row is checked by its store view and by what was asked for, so both are read.
+  const asked =
+    visible === undefined ? fields : [...new Set([...fields, 'entity_id', 'increment_id', 'store_id'])];
+  let { rows } = rowsIn(await call.run(orders, { fields: asked, filters, limit: 2 }));
+  // An order outside the limit is no order at all, also when the store sends it in spite of the filter.
+  if (visible !== undefined) {
+    const ids = view === undefined ? visible.viewIds : [view];
+    rows = rows.filter(
+      (r) =>
+        oneOf(ids, r['store_id']) &&
+        (args.order_number === undefined
+          ? String(r['entity_id']) === String(args.order_id)
+          : String(r['increment_id']).toLowerCase() === args.order_number.toLowerCase()),
+    );
+  }
   if (rows.length === 0)
     throw new SabError(ErrorCode.NotFound, 'There is no such order.', {
       hint: 'order_number is the number people see; order_id is the internal id. search_orders finds both.',
@@ -362,10 +397,11 @@ const listOrderDocuments = defineStoreTool({
   input: WHICH_ORDER,
   async handler(args, call) {
     const order = await oneOrder(args, call, ['entity_id', 'increment_id']);
+    const { visible } = call;
     const read = async (op: Operation, fields: string[]) =>
       rowsIn(
         await call.run(op, {
-          fields,
+          fields: visible === undefined ? fields : [...fields, 'order_id', 'store_id'],
           filters: [{ field: 'order_id', condition: 'eq', value: num(order['entity_id']) }],
           limit: 100,
         }),
@@ -384,6 +420,16 @@ const listOrderDocuments = defineStoreTool({
       ),
       attempt(read(creditMemos, [...common, 'state', 'grand_total'])),
     ]);
+    // Outside `attempt`: a document of another store is not a part that could not be read.
+    if (visible !== undefined)
+      for (const got of [inv, shp, memo])
+        if (
+          'value' in got &&
+          !got.value.every(
+            (r) => oneOf(visible.viewIds, r['store_id']) && num(r['order_id']) === num(order['entity_id']),
+          )
+        )
+          throw outsideLimit();
     const rows: Row[] = [];
     const notes: string[] = [];
     const add = (kind: string, got: typeof inv, row: (r: Row) => Row) => {

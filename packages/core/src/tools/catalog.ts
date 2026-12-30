@@ -2,6 +2,8 @@
 import { z } from 'zod';
 import type { Row } from '../commerce/answer.ts';
 import type { Filter } from '../commerce/request.ts';
+import { noSuchRecord } from '../commerce/run.ts';
+import { outsideLimit } from '../commerce/store-limit.ts';
 import { ErrorCode, SabError } from '../errors.ts';
 import { defineOperation, type Operation } from '../extensions/manifest.ts';
 import { shapeResult } from '../output/result.ts';
@@ -9,10 +11,12 @@ import type { Pack } from '../registry.ts';
 import { defineStoreTool, type StoreCall } from '../store-tool.ts';
 import type { ToolDefinition } from '../tool.ts';
 import {
+  attempt,
   DATE,
   filtersFrom,
   list,
   num,
+  oneOf,
   PAGE,
   pageResult,
   recordIn,
@@ -32,6 +36,7 @@ export const products: Operation = defineOperation('catalog.products', {
     visibility: ['eq'],
     type_id: ['eq'],
     category_id: ['eq'],
+    website_id: ['in'],
     price: ['gteq', 'lteq'],
     created_at: ['gteq', 'lteq'],
     updated_at: ['gteq', 'lteq'],
@@ -42,20 +47,76 @@ export const product: Operation = defineOperation('catalog.product', {
   rest: 'GET /V1/products/{sku}',
   params: { sku: { type: 'string' } },
 });
-/** The product with this SKU. One with a slash cannot go into an address, so it is searched. */
+/** Whether a product is in one of these websites. A store that does not say which leaves it out. */
+export const inWebsites = (p: Row, ids: readonly number[]): boolean => {
+  const at = (p['extension_attributes'] as Row | undefined)?.['website_ids'];
+  return Array.isArray(at) && at.some((id) => oneOf(ids, id));
+};
+
+/**
+ * The product with this SKU. One with a slash cannot go into an address, so it is searched. For a person with a limit, one
+ * of no visible website is answered exactly like one that does not exist.
+ */
 export async function readProduct(call: StoreCall, sku: string, fields: readonly string[]): Promise<Row> {
-  if (!sku.includes('/')) return recordIn(await call.run(product, { params: { sku }, fields }));
-  const filters: Filter[] = [{ field: 'sku', condition: 'eq', value: sku }];
-  const found = rowsIn(await call.run(products, { fields, filters, limit: 1 })).rows[0];
-  if (found === undefined) throw new SabError(ErrorCode.NotFound, 'There is no product with this SKU.');
+  const { visible } = call;
+  const wanted =
+    visible === undefined ? fields : [...new Set([...fields, 'sku', 'extension_attributes.website_ids'])];
+  const searched = sku.includes('/');
+  const missing = () =>
+    searched ? new SabError(ErrorCode.NotFound, 'There is no product with this SKU.') : noSuchRecord();
+  let found: Row | undefined;
+  if (searched) {
+    const filters: Filter[] = [{ field: 'sku', condition: 'eq', value: sku }];
+    if (visible !== undefined)
+      filters.push({ field: 'website_id', condition: 'in', value: visible.websiteIds });
+    found = rowsIn(await call.run(products, { fields: wanted, filters, limit: 1 })).rows[0];
+  } else found = recordIn(await call.run(product, { params: { sku }, fields: wanted }));
+  if (found === undefined) throw missing();
+  if (
+    visible !== undefined &&
+    // Another product than the one asked for would lead the next request to one they may not see.
+    (String(found['sku']).toLowerCase() !== sku.toLowerCase() || !inWebsites(found, visible.websiteIds))
+  )
+    throw missing();
   return found;
 }
 
 export const categories: Operation = defineOperation('catalog.categories', {
   rest: 'GET /V1/categories/list',
-  search: { name: ['like'], parent_id: ['eq'], is_active: ['eq'], level: ['eq'] },
+  search: {
+    entity_id: ['in'],
+    name: ['like'],
+    parent_id: ['eq'],
+    path: ['eq', 'like'],
+    is_active: ['eq'],
+    level: ['eq'],
+  },
   sort: ['position'],
 });
+
+const rootPath = (root: number): string => `1/${root}`;
+/** The root itself or below it. "1/2" is not above "1/20". */
+const underRoot = (path: unknown, root: number): boolean =>
+  typeof path === 'string' && (path === rootPath(root) || path.startsWith(`${rootPath(root)}/`));
+
+/** Which of these categories are in the trees of these roots. A product may be in trees of other websites too. */
+export async function categoriesUnder(
+  call: StoreCall,
+  ids: readonly unknown[],
+  roots: readonly number[],
+): Promise<unknown[]> {
+  const asked = ids.map(num).filter((id) => Number.isInteger(id) && id > 0);
+  if (asked.length === 0) return [];
+  const { rows } = rowsIn(
+    await call.run(categories, {
+      fields: ['id', 'path'],
+      filters: [{ field: 'entity_id', condition: 'in', value: asked.slice(0, 100) }],
+      limit: 100,
+    }),
+  );
+  const inside = rows.filter((r) => roots.some((root) => underRoot(r['path'], root))).map((r) => r['id']);
+  return ids.filter((id) => oneOf(asked, id) && inside.some((x) => String(x) === String(id)));
+}
 export const attribute: Operation = defineOperation('catalog.attribute', {
   rest: 'GET /V1/products/attributes/{code}',
   params: { code: { type: 'string' } },
@@ -90,7 +151,9 @@ const searchProducts = defineStoreTool({
     ...PAGE,
   },
   handler: (args, call) => {
+    const sites = call.visible?.websiteIds;
     const values = {
+      website_ids: sites,
       ...args,
       status: args.status === undefined ? undefined : args.status === 'enabled' ? 1 : 2,
       visibility:
@@ -104,8 +167,18 @@ const searchProducts = defineStoreTool({
       op: products,
       args,
       input: {
-        fields: ['sku', 'name', 'type_id', 'status', 'visibility', 'price', 'updated_at'],
+        fields: [
+          'sku',
+          'name',
+          'type_id',
+          'status',
+          'visibility',
+          'price',
+          'updated_at',
+          ...(sites === undefined ? [] : ['extension_attributes.website_ids']),
+        ],
         filters: filtersFrom(values, [
+          ['website_ids', 'website_id', 'in'],
           ['name', 'name', 'like'],
           ['sku', 'sku', 'like'],
           ['status', 'status', 'eq'],
@@ -120,6 +193,9 @@ const searchProducts = defineStoreTool({
           ['updated_to', 'updated_at', 'lteq'],
         ]),
       },
+      ...(sites === undefined
+        ? {}
+        : { inside: { row: (r: Row) => inWebsites(r, sites), error: outsideLimit } }),
       columns: ['sku', 'name', 'type', 'status', 'visibility', 'price', 'updated_at'],
       row: (r) => ({
         sku: r['sku'],
@@ -144,6 +220,8 @@ const getProduct = defineStoreTool({
   pack: 'catalog',
   storeScope: 'check',
   cost: 1,
+  // With a limit the categories are read too, to leave out those of other websites.
+  limitedCost: 5,
   needs: [product],
   input: {
     sku: SKU,
@@ -173,6 +251,17 @@ const getProduct = defineStoreTool({
       'custom_attributes',
     ]);
     const more = (p['extension_attributes'] ?? {}) as Row;
+    const { visible } = call;
+    const notes = ['An attribute that is not listed has no value here.'];
+    let websiteIds = more['website_ids'];
+    let inCategories = categoryIds(p);
+    if (visible !== undefined) {
+      websiteIds = (websiteIds as unknown[]).filter((id) => oneOf(visible.websiteIds, id));
+      const got = await attempt(categoriesUnder(call, inCategories, visible.rootCategoryIds));
+      inCategories = 'failed' in got ? [] : got.value;
+      if ('failed' in got)
+        notes.push(`The categories could not be checked (${got.failed}), so none are shown.`);
+    }
     const record = {
       sku: p['sku'],
       id: p['id'],
@@ -183,9 +272,10 @@ const getProduct = defineStoreTool({
       visibility: visibilityName(p['visibility']),
       price: p['price'],
       weight: p['weight'],
-      website_ids: more['website_ids'],
-      category_ids: categoryIds(p),
-      variant_ids: more['configurable_product_links'],
+      website_ids: websiteIds,
+      category_ids: inCategories,
+      // A variant may be in other websites only.
+      variant_ids: visible === undefined ? more['configurable_product_links'] : undefined,
       created_at: p['created_at'],
       updated_at: p['updated_at'],
     };
@@ -196,7 +286,7 @@ const getProduct = defineStoreTool({
       .map((a) => ({ attribute: a['attribute_code'], value: a['value'] }));
     return shapeResult(call.ctx, {
       summary: `One product, ${call.where}, with ${attributes.length} attribute value(s).`,
-      notes: ['An attribute that is not listed has no value here.'],
+      notes,
       blocks: [
         { source: 'product', rows: facts(record), columns: ['field', 'value'] },
         { source: 'attributes', rows: attributes, columns: ['attribute', 'value'] },
@@ -242,25 +332,37 @@ const listCategories = defineStoreTool({
     active: z.boolean().optional(),
     ...PAGE,
   },
-  handler: (args, call) =>
-    pageResult(call, {
+  handler: (args, call) => {
+    // The tree of the store view of the call, and nothing else.
+    const root = call.visible?.view?.rootCategoryId;
+    if (call.visible !== undefined && root === undefined)
+      throw new SabError(
+        ErrorCode.UpstreamError,
+        'The store does not say which root category this view has.',
+      );
+    const tree: Filter[] =
+      root === undefined ? [] : [{ field: 'path', condition: 'under', value: rootPath(root) }];
+    return pageResult(call, {
       tool: 'list_categories',
       noun: 'categories',
       op: categories,
       args,
       input: {
         fields: ['id', 'parent_id', 'name', 'is_active', 'include_in_menu', 'level', 'position', 'path'],
-        filters: filtersFrom(
-          { ...args, active: args.active === undefined ? undefined : Number(args.active) },
-          [
+        filters: [
+          ...tree,
+          ...filtersFrom({ ...args, active: args.active === undefined ? undefined : Number(args.active) }, [
             ['name', 'name', 'like'],
             ['parent_id', 'parent_id', 'eq'],
             ['level', 'level', 'eq'],
             ['active', 'is_active', 'eq'],
-          ],
-        ),
+          ]),
+        ],
         sort: { field: 'position', direction: 'ASC' },
       },
+      ...(root === undefined
+        ? {}
+        : { inside: { row: (r: Row) => underRoot(r['path'], root), error: outsideLimit } }),
       columns: ['id', 'name', 'parent_id', 'active', 'in_menu', 'level', 'path'],
       row: (r) => ({
         id: r['id'],
@@ -271,7 +373,8 @@ const listCategories = defineStoreTool({
         level: r['level'],
         path: r['path'],
       }),
-    }),
+    });
+  },
 });
 
 const getAttribute = defineStoreTool({

@@ -2,6 +2,7 @@
 // Everything a tool call may use, injected by the host (ADR-0007). Core never reads a global for request data: a
 // fresh, frozen context is built for every call, so concurrent calls never see each other's state.
 import type { TtlCache } from './cache.ts';
+import type { StoreStructure } from './commerce/store-limit.ts';
 import type { Stores } from './commerce/stores.ts';
 import { ErrorCode, SabError } from './errors.ts';
 import type { Logger } from './logger.ts';
@@ -29,6 +30,17 @@ export interface Limiter {
 /** Where a call finds the in-process limiter of a credential (`LimiterPool`, or `UNQUEUED_LIMITERS` on Workers). */
 export interface LimiterSource {
   for(credentialId: string): Limiter;
+}
+
+/** Limits of one credential that hold across the processes of a team server. */
+export interface UpstreamGate {
+  /**
+   * Waits for a free slot of the credential, or refuses with SAB_RATE_LIMITED. `callerKey`: the person, who may not hold
+   * every slot. Returns what gives the slot back; that never throws.
+   */
+  enter(connectionKey: string, callerKey?: string, signal?: AbortSignal): Promise<() => Promise<void>>;
+  /** The store asked for a pause (429 or 503 with `Retry-After`): everybody on this credential waits. */
+  backoff(connectionKey: string, retryAfterMs?: number): Promise<void>;
 }
 
 /** Limits, with units in the names. A host may tighten them; nothing raises them past the hard maximums. */
@@ -107,6 +119,12 @@ export interface ToolContext {
   readonly toolset?: Toolset;
   /** Labels that extensions look up (ADR-0014). The host decides who shares it. Absent: read on every call. */
   readonly labels?: TtlCache<ReadonlyMap<string, string>>;
+  /** Views, websites and groups of the stores, for limits (ADR-0017). Absent: read on every limited call. */
+  readonly structures?: TtlCache<StoreStructure>;
+  /** Shared limits. Absent: only those of this process. */
+  readonly gate?: UpstreamGate;
+  /** Who calls, for a fair share of the shared limits. Never shown. */
+  readonly callerKey?: string;
   /** Names of the tools this caller holds. */
   readonly grantedTools: readonly string[];
   /** Aborted when the host's time limit for this call is over: upstream requests, retries and waits stop. */

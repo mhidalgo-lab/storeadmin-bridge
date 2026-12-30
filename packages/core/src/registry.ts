@@ -83,6 +83,9 @@ export function collectPropertyNames(schema: unknown, out: Set<string> = new Set
   return out;
 }
 
+/** The most a tool list may take: it is sent to the model on every turn, about 15,000 tokens at this size. */
+export const MAX_CATALOGUE_CHARS = 60_000;
+
 /** Characters that these tools add to the tool list, which a client sends to its model on every turn. */
 export function catalogueSize(tools: readonly ToolDefinition[]): number {
   return tools.reduce(
@@ -166,6 +169,8 @@ export class ToolRegistry {
       fail(`needs a storeScope: ${STORE_SCOPES.join(', ')}`);
     if (!Number.isInteger(def.cost) || def.cost < 0)
       fail('needs a cost: a non-negative integer of upstream requests');
+    if (def.limitedCost !== undefined && !Number.isInteger(def.limitedCost))
+      fail('needs a limitedCost that is a whole number');
     const secretLike = [...collectPropertyNames(inputJsonSchema(def))].filter((n) => SECRET_FIELD_RE.test(n));
     if (secretLike.length > 0)
       fail(`has secret-like field(s) ${secretLike.join(', ')}: secrets are never tool arguments`);
@@ -185,7 +190,8 @@ export class ToolRegistry {
       (t) =>
         (allowed === undefined || allowed.has(t.name)) &&
         (packs === undefined || packs.has(t.pack)) &&
-        (options.maxCost === undefined || t.cost <= options.maxCost) &&
+        (options.maxCost === undefined ||
+          (options.storeScoped === true ? (t.limitedCost ?? t.cost) : t.cost) <= options.maxCost) &&
         !(options.storeScoped === true && t.storeScope === 'hidden'),
     );
   }
