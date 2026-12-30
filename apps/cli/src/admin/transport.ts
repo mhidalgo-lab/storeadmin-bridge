@@ -55,7 +55,17 @@ async function firstOwner(runtime: Runtime) {
   return undefined;
 }
 
+/** Takes over the runtime: it is closed with the transport, and at once when there is none. */
 export async function openLocal(runtime: Runtime): Promise<Transport> {
+  try {
+    return await signInLocally(runtime);
+  } catch (error) {
+    await runtime.close().catch(() => undefined);
+    throw error;
+  }
+}
+
+async function signInLocally(runtime: Runtime): Promise<Transport> {
   const { deps } = runtime;
   const owner = await firstOwner(runtime);
   if (owner === undefined)

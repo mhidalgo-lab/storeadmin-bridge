@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import { chmodSync, mkdtempSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSqlStorage, type Storage } from '@storeadmin-bridge/storage';
@@ -202,4 +211,23 @@ describe.skipIf(process.platform === 'win32')('looseFileModes', () => {
     expect(looseFileModes(':memory:')).toEqual([]);
     expect(looseFileModes(join(dir, 'missing.db'))).toEqual([]);
   });
+});
+
+it.runIf(process.platform === 'linux')('does not keep a file open that is not a database', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'sab-open-'));
+  try {
+    const file = join(folder, 'notes.db');
+    writeFileSync(file, 'These are notes, and not a database. '.repeat(100));
+    expect(() => openSqliteDriver(file)).toThrow();
+    const open = readdirSync('/proc/self/fd').flatMap((n) => {
+      try {
+        return [readlinkSync(`/proc/self/fd/${n}`)];
+      } catch {
+        return []; // the listing itself
+      }
+    });
+    expect(open).not.toContain(file);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

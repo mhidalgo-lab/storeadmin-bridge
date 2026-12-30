@@ -48,7 +48,7 @@ async function say(client: Client, name: string, args: Record<string, unknown> =
 const byHost =
   (theirs: Shop): Handler =>
   (r) =>
-    r.url.startsWith(OTHER_URL) ? shopHandler(theirs)(r) : undefined;
+    new URL(r.url).origin === OTHER_URL ? shopHandler(theirs)(r) : undefined;
 
 describe('two projects', () => {
   it('see nothing of each other in any answer or error, in either order', async () => {
@@ -98,7 +98,7 @@ describe('two projects', () => {
   it('do not share a store limit, a slot or a pause, even with the same names in the store', async () => {
     t = await testApp({
       handler: (r) =>
-        r.url.startsWith(OTHER_URL) && r.path.endsWith('/orders')
+        new URL(r.url).origin === OTHER_URL && r.path.endsWith('/orders')
           ? [429, { message: 'wait' }, { 'retry-after': '60' }]
           : undefined,
     });

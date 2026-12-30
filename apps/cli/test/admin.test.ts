@@ -12,7 +12,9 @@ import { openSqliteStorage } from '@storeadmin-bridge/storage-sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CLAIMS } from '../../../packages/core/test/harness/extension.ts';
 import type { TtyLike } from '../src/admin/secret.ts';
+import { openLocal } from '../src/admin/transport.ts';
 import { main } from '../src/main.ts';
+import type { Runtime } from '../src/serve/boot.ts';
 import { startServe } from '../src/serve/index.ts';
 
 const SECRETS = {
@@ -240,4 +242,16 @@ describe('admin of a running server', () => {
       await handle.close();
     }
   });
+});
+
+it('closes the database when the command cannot start', async () => {
+  let closed = 0;
+  const runtime = {
+    deps: { storage: { users: { list: async () => ({ items: [] }) } } },
+    close: async () => {
+      closed++;
+    },
+  } as unknown as Runtime;
+  await expect(openLocal(runtime)).rejects.toThrow('no owner yet');
+  expect(closed).toBe(1);
 });
