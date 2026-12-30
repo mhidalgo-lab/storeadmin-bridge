@@ -125,7 +125,7 @@ The same server on a Worker with D1: [guide](../guide/cloudflare.md). `pnpm cf:s
 | Name | Kind | Meaning | Default |
 |---|---|---|---|
 | `DB` | D1 binding | The database. Required | |
-| `EDGE_RATE_LIMIT` | Rate Limiting binding | Limit by client address, before any database work | none |
+| `EDGE_RATE_LIMIT` | Rate Limiting binding | Limit by client address, before any database work | setup adds 600 a minute |
 | `SAB_MASTER_KEY`, `SAB_MASTER_KEY_PREVIOUS` | Secret | As for `serve` | |
 | `SAB_PUBLIC_URL` | Variable | As for `serve`. Required | |
 | `SAB_PLAN` | Variable | `free` or `paid`, your Workers plan. Sets the default and the most of `SAB_CALL_BUDGET`, and how large an answer of a store may be | `free` |

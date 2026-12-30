@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Optional throttle before anything else (ADR-0018): the Rate Limiting binding `EDGE_RATE_LIMIT`, by client address, so
+// The throttle before anything else (ADR-0018): the Rate Limiting binding `EDGE_RATE_LIMIT`, which setup adds, by client address, so
 // that a flood costs no database work. It is local to one location and permissive by design; the limits that count
 // live in D1. When the binding itself fails, the request goes on.
 import { clientBucket, rateLimited } from '@storeadmin-bridge/http-app';

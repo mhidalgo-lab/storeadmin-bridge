@@ -24,7 +24,7 @@ The owner decided on 2026-12-30 how the first owner is made.
 **Packages.** `packages/storage-d1` (web): the SQL driver on D1. `apps/worker` (web, not published to npm): `fetch` and
 `scheduled` over the unchanged HTTP app. It is deployed from a checkout of a release.
 
-**Bindings.** `DB`, a D1 database, required. `EDGE_RATE_LIMIT`, a Rate Limiting binding, optional: checked by client address
+**Bindings.** `DB`, a D1 database, required. `EDGE_RATE_LIMIT`, a Rate Limiting binding, which setup adds and the Worker can do without: checked by client address
 before anything else, so that a flood costs no database work.
 
 **Settings.** Secrets: `SAB_MASTER_KEY`, `SAB_MASTER_KEY_PREVIOUS`. Variables, as in ADR-0016: `SAB_PUBLIC_URL`,

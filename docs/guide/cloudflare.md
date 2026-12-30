@@ -107,20 +107,24 @@ Settings that are not secrets go in `vars` of `apps/worker/wrangler.deploy.jsonc
 `observability`, `placement`, `limits`, `logpush`, `tail_consumers` and `account_id`; the rest comes from the release. Names:
 [configuration](../reference/configuration.md#on-cloudflare).
 
-### Limit requests at the edge (optional)
+### The limit at the edge
 
-Every request, also one with a wrong token, costs database work. A
+Every request, also one with a wrong token, costs database work. So a
 [rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) named
-`EDGE_RATE_LIMIT` is checked first, by client address. Add it to `apps/worker/wrangler.deploy.jsonc`:
+`EDGE_RATE_LIMIT` is checked first. Setup adds it: 600 requests a minute from one client address, and `429` above that.
+
+An office behind one address shares the limit. To change it, edit `limit` in `apps/worker/wrangler.deploy.jsonc` and run
+`pnpm cf:setup` again:
 
 ```jsonc
 "ratelimits": [
-  { "name": "EDGE_RATE_LIMIT", "namespace_id": "1001", "simple": { "limit": 600, "period": 60 } }
+  { "name": "EDGE_RATE_LIMIT", "namespace_id": "<keep the number>", "simple": { "limit": 1200, "period": 60 } }
 ]
 ```
 
-`namespace_id` is a number of your choice, not used by another limit of your account; `period` is 10 or 60 seconds. An
-office behind one address shares the limit, so leave room. Cloudflare counts in each of its locations apart.
+`period` is 10 or 60 seconds. `"ratelimits": []` turns the limit off. Setup makes `namespace_id` from the name of the Worker;
+if another limit of your account has the same number, the two share their counters, so choose another one. Cloudflare counts
+in each of its locations apart, and not exactly: some requests above the limit get through.
 
 ## Update to a new release
 
