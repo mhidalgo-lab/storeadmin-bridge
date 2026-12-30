@@ -1,6 +1,6 @@
 {
   "name": "storeadmin-bridge",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "mcpName": "io.github.mhidalgo-lab/storeadmin-bridge",
   "description": "Unofficial MCP server for Adobe Commerce and Magento Open Source stores",
   "license": "Apache-2.0",

@@ -1,5 +1,12 @@
 # storeadmin-bridge
 
+## 0.4.0
+
+### Minor Changes
+
+- 5313966: Team server: `admin key status` shows how far the move to a new master key is: the versions, what is left, and the credentials that could not be rewrapped (their ids and names, never their values). The admin API has the same at `GET /admin/api/v1/key-rotation`, for admins and owners.
+- b7c1041: Team server: a store password that was refused is remembered in the database, so that no restart and no other process sends it again and locks the admin user. Requests that arrive together send it once. Enter the credential again after correcting it, or test it (`admin credential test`) once the store accepts it. The shared limits of a store need two database calls for each request instead of about ten.
+
 ## 0.3.0
 
 ### Minor Changes
