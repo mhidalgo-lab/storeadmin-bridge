@@ -9,6 +9,7 @@ with Adobe.
 - [Extensions](docs/guide/extensions.md): tools for the modules of your store, from a YAML file
 - [Self-hosting](docs/guide/self-hosting.md): one server for a team, with a key and limits for each person
 - [On Cloudflare](docs/guide/cloudflare.md): the same server on a Worker with D1
+- [The panel](docs/guide/admin-panel.md): sign in, manage the server and connect clients in the browser
 - [Threat model](docs/THREAT-MODEL.md): what the team server protects, and what not
 - [Roadmap](docs/ROADMAP.md): phases and tasks
 - [Research](docs/RESEARCH.md): similar projects and API facts

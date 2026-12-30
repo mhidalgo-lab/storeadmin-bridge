@@ -96,13 +96,15 @@ export async function appendAudit(storage: Storage, logger: Logger, row: NewAudi
 }
 
 const DAY_MS = 86_400_000;
+/** The most `SAB_SESSION_IDLE_MINUTES` can be: a session that rested longer is over whatever the setting. */
+export const LONGEST_IDLE_MS = DAY_MS;
 
 /**
- * Deletes audit rows older than `retentionDays` and expired rows of the shared limits (they only grow otherwise),
- * `batch` at a time so no statement runs long. Returns how many audit rows went.
+ * Deletes audit rows older than `retentionDays`, tokens that ended before then, and expired sessions and rows of the
+ * shared limits (they only grow otherwise), `batch` at a time so no statement runs long. Returns how many audit rows went.
  */
 export async function purgeAudit(
-  storage: Pick<Storage, 'audit' | 'limits'>,
+  storage: Pick<Storage, 'audit' | 'limits' | 'sessions' | 'tokens'>,
   retentionDays: number,
   now: number,
   batch = 1000,
@@ -118,8 +120,11 @@ export async function purgeAudit(
     total += deleted;
     if (deleted < batch) break;
   }
-  for (let pass = 0; pass < 100_000; pass++) {
-    if ((await storage.limits.purge(now, batch)) < batch) break;
-  }
+  for (const purge of [
+    () => storage.tokens.purge(before, batch),
+    () => storage.sessions.purge(now, now - LONGEST_IDLE_MS, batch),
+    () => storage.limits.purge(now, batch),
+  ])
+    for (let pass = 0; pass < 100_000; pass++) if ((await purge()) < batch) break;
   return total;
 }

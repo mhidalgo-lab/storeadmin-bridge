@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// The team server as one Hono app: `/healthz`, `/w/<slug>/mcp` and `/admin/api/v1`, nothing else (ADR-0016). Built from
-// `AppDeps` only; the host serves `app.fetch`.
+// The team server as one Hono app: `/healthz`, `/w/<slug>/mcp`, `/admin/api/v1` (ADR-0016) and, with a sign-in, the panel
+// (ADR-0019). Built from `AppDeps` only; the host serves `app.fetch`.
 import { Hono } from 'hono';
 import { ADMIN_PATH, adminApi } from './admin/index.ts';
 import type { AppDeps } from './deps.ts';
 import { errorResponse, payloadTooLarge, tookTooLong } from './http.ts';
 import { type AppVariables, mcpRoute } from './mcp.ts';
+import { withPanelHeaders } from './panel/frame.ts';
+import { isPanelPath, mountPanel } from './panel/index.ts';
 import { checkHostAndOrigin, parsePublicUrl, plainHttpRefusal, withSecurityHeaders } from './security.ts';
 import { type AppServices, createAppServices } from './services.ts';
 
@@ -22,7 +24,12 @@ export function createApp(
   // Outermost: security headers on every response, errors included.
   app.use('*', async (c, next) => {
     await next();
+    const cached = c.req.path.startsWith('/assets/') && c.res.status === 200;
+    const caching = c.res.headers.get('cache-control');
     c.res = withSecurityHeaders(c.res, pub);
+    if (cached && caching !== null) c.res.headers.set('cache-control', caching);
+    // The decoded path, as routing sees it.
+    if (panel && isPanelPath(c.req.path) && !c.req.path.startsWith(`${ADMIN_PATH}/`)) withPanelHeaders(c.res);
   });
 
   // DNS rebinding, then plain http. /healthz is exempt: it says nothing and load balancers call it by address.
@@ -96,6 +103,7 @@ export function createApp(
   app.get('/healthz', (c) => c.text('ok'));
   app.all('/w/:slug/mcp', mcpRoute(deps, services));
   app.route(ADMIN_PATH, adminApi(deps, services));
+  const panel = mountPanel(app, deps, services);
 
   app.notFound(() => errorResponse(404, 'SAB_NOT_FOUND', 'Not found.'));
   app.onError((error) => {

@@ -81,7 +81,9 @@ export class Toolset {
   missing(tool: ToolDefinition, connection: Connection): Missing | undefined {
     if (tool.needs === undefined) return undefined;
     if (hiddenFrom(tool, connection)) return 'not-granted';
-    if (!canConnect(connection)) return 'not-supported';
+    // Whoever has not signed in yet sees the tools: calling one says where to do it.
+    if (!canConnect(connection) && !(connection.personal === true && connection.credential === undefined))
+      return 'not-supported';
     if (!this.#o.registry.packOn(tool.pack, connection)) return 'pack-off';
     const profile = this.#o.profiles?.get(connectionKey(connection));
     // A store lists its REST paths but not its GraphQL queries: for those the modules decide.

@@ -207,6 +207,134 @@ export const MIGRATIONS: readonly Migration[] = [
       )`,
     ],
   },
+  {
+    // ADR-0019: identities and sessions (sign-in), personal workspaces and the logins people add to them.
+    version: 2,
+    statements: [
+      // One identity per person, and one person per identity.
+      `CREATE TABLE identities (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users (id),
+        provider TEXT NOT NULL CHECK (provider IN ('google','github','oidc','cf-access')),
+        subject TEXT NOT NULL,
+        email TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        last_sign_in_at INTEGER
+      )`,
+      `CREATE UNIQUE INDEX identities_provider_subject ON identities (provider, subject)`,
+      `CREATE UNIQUE INDEX identities_user ON identities (user_id)`,
+      // The target of the sessions key: a session names an identity together with its person.
+      `CREATE UNIQUE INDEX identities_id_user ON identities (id, user_id)`,
+
+      // Only the SHA-256 of the cookie's secret is stored.
+      `CREATE TABLE sessions (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users (id),
+        identity_id TEXT NOT NULL,
+        provider TEXT NOT NULL CHECK (provider IN ('google','github','oidc','cf-access')),
+        secret_hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        authenticated_at INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        FOREIGN KEY (identity_id, user_id) REFERENCES identities (id, user_id)
+      )`,
+      `CREATE INDEX sessions_user ON sessions (user_id, created_at, id)`,
+      `CREATE INDEX sessions_identity ON sessions (identity_id)`,
+      `CREATE INDEX sessions_expiry ON sessions (expires_at)`,
+      `CREATE INDEX sessions_seen ON sessions (last_seen_at)`,
+
+      // SQLite cannot drop a NOT NULL, so workspaces is rebuilt. Foreign keys are enforced on D1 and on the Node
+      // driver. Dropping a referenced table with `PRAGMA defer_foreign_keys` does not work (the implicit DELETE of
+      // the DROP counts violations that the renamed copy never clears, so the commit fails), and the pragma that
+      // switches enforcement off does nothing inside a transaction. So the child rows are set aside and deleted,
+      // the table is rebuilt while nothing references it, and the rows go back after the rename. No pragma, so the
+      // same batch runs on both drivers.
+      `CREATE TABLE grant_extensions_save AS SELECT grant_id, workspace_id, extension_id FROM grant_extensions`,
+      `CREATE TABLE grants_save AS SELECT id, workspace_id, user_id, packs, customer_data, websites, store_views, created_at FROM grants`,
+      `CREATE TABLE workspace_extensions_save AS SELECT workspace_id, extension_id, digest, previous_digest, updated_at FROM workspace_extensions`,
+      `DELETE FROM grant_extensions`,
+      `DELETE FROM grants`,
+      `DELETE FROM workspace_extensions`,
+      // A cache, read again from the stores. Its key changes: one profile per workspace and credential.
+      `DROP TABLE store_profiles`,
+      `CREATE TABLE workspaces_new (
+        id TEXT PRIMARY KEY NOT NULL,
+        slug TEXT NOT NULL,
+        name TEXT NOT NULL,
+        store_id TEXT NOT NULL REFERENCES stores (id),
+        mode TEXT NOT NULL DEFAULT 'shared' CHECK (mode IN ('shared','personal')),
+        credential_id TEXT,
+        store_view TEXT,
+        packs TEXT NOT NULL,
+        customer_data INTEGER NOT NULL CHECK (customer_data IN (0,1)),
+        created_at INTEGER NOT NULL,
+        CHECK ((mode = 'shared') = (credential_id IS NOT NULL)),
+        FOREIGN KEY (credential_id, store_id) REFERENCES credentials (id, store_id)
+      )`,
+      `INSERT INTO workspaces_new (id, slug, name, store_id, credential_id, store_view, packs, customer_data, created_at)
+        SELECT id, slug, name, store_id, credential_id, store_view, packs, customer_data, created_at FROM workspaces`,
+      `DROP TABLE workspaces`,
+      `ALTER TABLE workspaces_new RENAME TO workspaces`,
+      `CREATE UNIQUE INDEX workspaces_slug ON workspaces (slug)`,
+      `CREATE INDEX workspaces_store ON workspaces (store_id)`,
+      `CREATE INDEX workspaces_credential ON workspaces (credential_id)`,
+      `CREATE INDEX workspaces_page ON workspaces (created_at, id)`,
+      // The target of the personal_credentials key: only a personal workspace, and only its store.
+      `CREATE UNIQUE INDEX workspaces_id_store_mode ON workspaces (id, store_id, mode)`,
+      `INSERT INTO workspace_extensions (workspace_id, extension_id, digest, previous_digest, updated_at)
+        SELECT workspace_id, extension_id, digest, previous_digest, updated_at FROM workspace_extensions_save`,
+      `INSERT INTO grants (id, workspace_id, user_id, packs, customer_data, websites, store_views, created_at)
+        SELECT id, workspace_id, user_id, packs, customer_data, websites, store_views, created_at FROM grants_save`,
+      `INSERT INTO grant_extensions (grant_id, workspace_id, extension_id)
+        SELECT grant_id, workspace_id, extension_id FROM grant_extensions_save`,
+      `DROP TABLE grant_extensions_save`,
+      `DROP TABLE grants_save`,
+      `DROP TABLE workspace_extensions_save`,
+
+      // The login of one person, apart from the shared credentials. `mode` is constant: it is there for the key.
+      `CREATE TABLE personal_credentials (
+        id TEXT PRIMARY KEY NOT NULL,
+        workspace_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        store_id TEXT NOT NULL,
+        mode TEXT NOT NULL DEFAULT 'personal' CHECK (mode = 'personal'),
+        auth_kind TEXT NOT NULL CHECK (auth_kind IN ('oauth','bearer','login')),
+        username TEXT,
+        sealed TEXT NOT NULL,
+        kv INTEGER NOT NULL,
+        hint TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK (revision >= 1),
+        validation TEXT,
+        expires_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        CHECK ((auth_kind = 'login') = (username IS NOT NULL)),
+        CHECK (auth_kind = 'login' OR expires_at IS NULL),
+        FOREIGN KEY (workspace_id, store_id, mode) REFERENCES workspaces (id, store_id, mode),
+        FOREIGN KEY (workspace_id, user_id) REFERENCES grants (workspace_id, user_id)
+      )`,
+      `CREATE UNIQUE INDEX personal_credentials_workspace_user ON personal_credentials (workspace_id, user_id)`,
+      `CREATE INDEX personal_credentials_user ON personal_credentials (user_id)`,
+      `CREATE INDEX personal_credentials_kv ON personal_credentials (kv, created_at, id)`,
+      `CREATE INDEX personal_credentials_page ON personal_credentials (created_at, id)`,
+
+      // No key on credential_id: it is a shared or a personal credential.
+      `CREATE TABLE store_profiles (
+        workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+        credential_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        profile TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (workspace_id, credential_id)
+      )`,
+      `CREATE INDEX store_profiles_credential ON store_profiles (credential_id)`,
+
+      // For tokens.purge.
+      `CREATE INDEX tokens_revoked ON tokens (revoked_at)`,
+      `CREATE INDEX tokens_expiry ON tokens (expires_at)`,
+    ],
+  },
 ];
 
 export const SCHEMA_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

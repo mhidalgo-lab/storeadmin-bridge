@@ -8,7 +8,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { generateMasterKey, hashToken, loadKeyring, newToken, sealCredential } from '@storeadmin-bridge/auth';
+import {
+  generateMasterKey,
+  hashToken,
+  loadKeyring,
+  newToken,
+  sealCredential,
+  sealPersonal,
+} from '@storeadmin-bridge/auth';
 import { createLogger, webCryptoRandom } from '@storeadmin-bridge/core';
 import { newId } from '@storeadmin-bridge/storage';
 import { openSqliteStorage } from '@storeadmin-bridge/storage-sqlite';
@@ -103,6 +110,7 @@ async function seed(storeUrl = shopUrl): Promise<Seeded> {
       slug: 'harbor',
       name: 'Harbor',
       storeId: store.id,
+      mode: 'shared',
       credentialId: id,
       packs: ['orders'],
       customerData: false,
@@ -168,6 +176,51 @@ describe('serve: fails closed', () => {
     const io = { out: () => undefined, err: (t: string) => err.push(t) };
     expect(await main(['serve'], io, { ...s.env, SAB_MASTER_KEY: wrong })).toBe(2);
     expect(err.join()).toContain('credential "main"');
+  });
+
+  it('on a personal login that the key does not open, saying how to remove it', async () => {
+    const s = await seed();
+    const storage = openSqliteStorage(s.database);
+    const now = Date.now();
+    const [store] = (await storage.stores.list({ limit: 1 })).items;
+    const [user] = (await storage.users.list({ limit: 1 })).items;
+    const workspace = await storage.workspaces.create(
+      {
+        slug: 'own',
+        name: 'Own',
+        storeId: store?.id as string,
+        mode: 'personal',
+        packs: ['orders'],
+        customerData: false,
+      },
+      now,
+    );
+    const owner = { workspaceId: workspace.id, userId: user?.id as string };
+    await storage.grants.create({ ...owner, packs: ['orders'], extensions: [], customerData: false }, now);
+    const id = newId('pcr', webCryptoRandom.bytes);
+    // Sealed for another person: it does not open for this one.
+    const sealed = await sealPersonal(
+      await loadKeyring({ current: s.key }),
+      { id, ...owner, userId: 'usr_somebody_else', storeId: store?.id as string, storeUrl: shopUrl },
+      { kind: 'bearer', token: 'y'.repeat(32) },
+    );
+    await storage.personalCredentials.set(
+      { id, ...owner, storeId: store?.id as string, ...sealed },
+      null,
+      now,
+    );
+    await storage.close();
+    const message = await bootError(s.env);
+    expect(message).toContain(`personal login ${id}`);
+    expect(message).toContain(`admin personal-login delete ${id}`);
+    expect(message).not.toContain('y'.repeat(32));
+    // The command works on a database that `serve` refuses.
+    const owned = openSqliteStorage(s.database);
+    await owned.users.update(owner.userId, { role: 'owner' });
+    await owned.close();
+    const io = { out: () => undefined, err: () => undefined };
+    expect(await main(['admin', 'personal-login', 'delete', id], io, { ...s.env })).toBe(0);
+    handles.push(await startServe(s.env, { logger }));
   });
 
   it('on a database that cannot be opened', async () => {
@@ -255,14 +308,35 @@ describe('serve: running', () => {
     if (process.platform !== 'win32') expect(all).toContain('open to other users');
   });
 
-  it('purges old audit rows at start', async () => {
+  it('warns at start about what the sign-in providers cannot do', async () => {
+    const s = await seed();
+    const said: string[] = [];
+    const own = createLogger({ sink: (l) => said.push(l) });
+    const env = {
+      ...s.env,
+      SAB_GITHUB_CLIENT_ID: 'invented-client-id',
+      SAB_GITHUB_CLIENT_SECRET: 'invented-client-secret-7',
+      SAB_REAUTH_REQUIRE_PROOF: 'true',
+    };
+    await (await startServe(env, { logger: own })).close();
+    expect(said.join()).toContain('no enabled provider can prove a recent sign-in');
+    expect(said.join()).not.toContain('invented-client-secret-7');
+  });
+
+  it('purges old audit rows and tokens at start', async () => {
     const s = await seed();
     const storage = openSqliteStorage(s.database);
     await storage.audit.append({ at: 1_000, kind: 'tool', action: 'whoami', outcome: 'ok' });
+    const [user] = (await storage.users.list({ limit: 1 })).items;
+    await storage.tokens.create(
+      { kind: 'admin', userId: user?.id as string, name: 'ended', hash: 'a'.repeat(64), expiresAt: 2_000 },
+      1_000,
+    );
     await storage.close();
     await (await startServe(s.env, { logger })).close();
     const after = openSqliteStorage(s.database);
     expect((await after.audit.list({ limit: 10 })).items).toEqual([]);
+    expect((await after.tokens.list({ limit: 10 })).items.map((t) => t.name)).toEqual(['laptop']);
     await after.close();
   });
 });

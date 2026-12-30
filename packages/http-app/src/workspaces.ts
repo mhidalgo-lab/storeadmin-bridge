@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // What is remembered of a workspace between requests: what its store looked like (ADR-0013) and the labels of its
 // extensions. Kept by credential revision, address and store view, so a change starts afresh.
+import { credentialKey } from '@storeadmin-bridge/auth';
 import { type Connection, connectionKey, createBudget, Profiles, TtlCache } from '@storeadmin-bridge/core';
 import type { AccessRow } from '@storeadmin-bridge/storage';
 import type { AppDeps } from './deps.ts';
@@ -40,11 +41,11 @@ export function createWorkspaces(deps: AppDeps, access: StoreAccess): Workspaces
   });
   return {
     async for(row, connection, toolCall) {
-      const { workspace, credential } = row;
+      const { workspace } = row;
+      const credential = row.credential ?? row.personal;
       const key = JSON.stringify([
         workspace.id,
-        credential.id,
-        credential.revision,
+        credentialKey(row),
         connection.url,
         connection.storeView ?? '',
       ]);
@@ -68,10 +69,12 @@ export function createWorkspaces(deps: AppDeps, access: StoreAccess): Workspaces
           }),
           cache: {
             async read() {
+              if (credential === undefined) return undefined;
               const text = await storage.profiles.get(workspace.id, credential.id, credential.revision);
               return text === undefined ? undefined : JSON.parse(text);
             },
             async write(_connection, profile) {
+              if (credential === undefined) return;
               await storage.profiles.put(
                 {
                   workspaceId: workspace.id,
@@ -91,8 +94,8 @@ export function createWorkspaces(deps: AppDeps, access: StoreAccess): Workspaces
       }
       const begins = !toolCall || config.look?.besideCalls !== false;
       if (alone || !begins) state = { ...state, profiles: state.profiles.forRequest(begins) };
-      // Looks in the background when nothing is known or what is known is old.
-      state.profiles.touch(connectionKey(connection));
+      // Looks in the background when nothing is known or what is known is old. Nobody can look without signing in.
+      if (credential !== undefined) state.profiles.touch(connectionKey(connection));
       return state;
     },
   };

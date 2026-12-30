@@ -40,3 +40,4 @@ nothing links the two afterwards.
 |---|---|---|---|
 | 2026-12-29 | P0-02 | `49ad3947b11ffc9fc65dbf13670f202bf33e5f6e` | Core shell (output, errors, redaction, limits, paging), checks, CI, image, general ADRs |
 | 2026-12-30 | P3-01 | `8cca4db` (shape of `v0.3.0`) | Storage, sealing, tokens, HTTP app, `serve`, admin CLI, shared limits |
+| 2026-12-30 | P5-01 | `f3a74c0` | Identity providers, sessions, panel views and routes, browser tests |

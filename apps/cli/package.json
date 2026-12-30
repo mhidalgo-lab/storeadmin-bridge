@@ -46,6 +46,7 @@
     "runtime": "node"
   },
   "devDependencies": {
+    "@storeadmin-bridge/admin-ui": "workspace:*",
     "@storeadmin-bridge/auth": "workspace:*",
     "@storeadmin-bridge/core": "workspace:*",
     "@storeadmin-bridge/http-app": "workspace:*",
@@ -58,6 +59,7 @@
   "dependencies": {
     "@modelcontextprotocol/server": "2.6.0",
     "hono": "4.13.28",
+    "jose": "6.3.1",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   }

@@ -13,7 +13,7 @@ import type { WorkerRuntime } from './boot.ts';
 
 export const ROTATE_PER_RUN = 8;
 /** Measured by its test. */
-export const ROTATE_CALLS = 2 * ROTATE_PER_RUN + 4;
+export const ROTATE_CALLS = 2 * ROTATE_PER_RUN + 5;
 /** After a pass that left credentials behind, the next one waits this long, unless the keys change. */
 export const RETRY_AFTER_ATTENTION_MS = 60 * 60 * 1000;
 

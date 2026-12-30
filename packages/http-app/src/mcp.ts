@@ -98,6 +98,7 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
     address: string | undefined,
     slug: string,
     row?: AccessRow,
+    counts = true,
   ): Promise<Response> => {
     // The reason is for the log, never for the client. The slug is the caller's text and may be anything, a token
     // pasted into the address included: only a well-formed workspace name is written.
@@ -109,6 +110,8 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
         ...(address === undefined ? {} : { address }),
         ...suppressedField(held),
       });
+    // Without credentials nothing was guessed, and any web page can make a browser send that.
+    if (!counts) return unauthorized();
     try {
       if (await services.failures.failed(address))
         await appendAudit(storage, logger, {
@@ -178,7 +181,13 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
 
     const token = bearerToken(req.headers.get('authorization'));
     if (token === undefined || tokenKind(token) !== 'device' || !SLUG_RE.test(slug))
-      return refuse('malformed credentials or workspace name', address, slug);
+      return refuse(
+        'malformed credentials or workspace name',
+        address,
+        slug,
+        undefined,
+        req.headers.has('authorization'),
+      );
     const hash = await hashToken(token);
     const signIn = async (): Promise<AccessRow | Response> => {
       const at = clock.now();
@@ -302,7 +311,7 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
             random: deps.random,
             logger,
             // An admin user may have to sign in first, and that is not a request of the tool.
-            budget: createBudget(config.limits.callBudget + (row.credential.authKind === 'admin' ? 1 : 0)),
+            budget: createBudget(config.limits.callBudget + (row.credential?.authKind === 'admin' ? 1 : 0)),
             limits: config.limits,
             stores,
             toolset,

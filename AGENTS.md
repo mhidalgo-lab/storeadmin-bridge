@@ -41,7 +41,8 @@ pnpm smoke:docker  # builds the image and tests it (skips without Docker locally
    a secret: wrap it in `Secret`.
 6. **stdout is the protocol.** Logs go to stderr through the redacting logger.
 7. **Outbound requests only through `outbound.ts`**, only to configured stores. No redirects followed; responses capped
-   before parsing.
+   before parsing. Sign-in has one more path, to the hosts of the enabled identity providers only
+   (`packages/auth/src/identity/http.ts`, ADR-0019).
 8. **Every upstream string goes inside the envelope** (ADR-0009). Use `shapeResult`.
 9. **Declared cost is a ceiling** (ADR-0010): the most upstream requests one call makes, retries excluded.
 10. **Every tool declares its `storeScope`** (ADR-0003), so a person limited to some stores never sees another one.

@@ -1,0 +1,33 @@
+{
+  "name": "@storeadmin-bridge/admin-ui",
+  "version": "0.0.0",
+  "description": "Server-rendered admin panel: Hono JSX, strict CSP, hashed static assets (web runtime)",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "storeadminBridge": {
+    "runtime": "web"
+  },
+  "dependencies": {
+    "@storeadmin-bridge/core": "workspace:*",
+    "hono": "4.13.28"
+  },
+  "devDependencies": {
+    "tsdown": "0.23.8"
+  }
+}

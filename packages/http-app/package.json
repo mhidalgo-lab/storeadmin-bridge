@@ -24,6 +24,7 @@
     "runtime": "web"
   },
   "dependencies": {
+    "@storeadmin-bridge/admin-ui": "workspace:*",
     "@storeadmin-bridge/auth": "workspace:*",
     "@storeadmin-bridge/core": "workspace:*",
     "@storeadmin-bridge/storage": "workspace:*",

@@ -47,8 +47,12 @@ function fakeCredentials(
     },
   };
   const stores = { get: async () => STORE };
+  const personalCredentials = { listNotWrappedWith: async () => ({ items: [] }) };
   return {
-    storage: { credentials, stores } as unknown as Pick<Storage, 'credentials' | 'stores'>,
+    storage: { credentials, personalCredentials, stores } as unknown as Pick<
+      Storage,
+      'credentials' | 'personalCredentials' | 'stores'
+    >,
     updates: () => updates,
   };
 }

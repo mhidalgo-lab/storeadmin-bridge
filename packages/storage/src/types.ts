@@ -100,6 +100,64 @@ export interface CredentialValidation {
   readonly errorCode?: string;
 }
 
+/** `shared`: one credential for everybody. `personal`: each person adds their own store login (ADR-0019). Never changes. */
+export type WorkspaceMode = 'shared' | 'personal';
+/** `login`: the token an admin user of the store got by signing in. The password is never stored. */
+export type PersonalAuthKind = 'oauth' | 'bearer' | 'login';
+
+/**
+ * The store login of one person in one personal workspace. In a table of its own, so that nothing that manages the shared
+ * credentials can reach it. Needs a grant, and goes with it.
+ */
+export interface PersonalCredentialRecord {
+  readonly id: string;
+  readonly workspaceId: string;
+  readonly userId: string;
+  /** The store of the workspace. */
+  readonly storeId: string;
+  readonly authKind: PersonalAuthKind;
+  /** `login` only. */
+  readonly username?: string;
+  readonly sealed: SealedSecret;
+  readonly hint: string;
+  /** Goes up with every new secret, as in `CredentialRecord`. */
+  readonly revision: number;
+  readonly validation?: CredentialValidation;
+  /** `login` only, when the token says when it ends. */
+  readonly expiresAt?: number;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export type IdentityProviderId = 'google' | 'github' | 'oidc' | 'cf-access';
+
+/** Who a person is at an identity provider. At most one for each person. */
+export interface IdentityRecord {
+  readonly id: string;
+  readonly userId: string;
+  readonly provider: IdentityProviderId;
+  /** The provider's own id of the person, with its issuer or team where there can be several. */
+  readonly subject: string;
+  readonly email: string;
+  readonly createdAt: number;
+  readonly lastSignInAt?: number;
+}
+
+/** A browser that is signed in. The cookie holds the id and a secret, of which only the hash is here. */
+export interface SessionRecord {
+  readonly id: string;
+  readonly userId: string;
+  readonly identityId: string;
+  readonly provider: IdentityProviderId;
+  /** Lower-case hex SHA-256. */
+  readonly secretHash: string;
+  readonly createdAt: number;
+  /** When the person last proved who they are; 0 when the provider did not say. */
+  readonly authenticatedAt: number;
+  readonly lastSeenAt: number;
+  readonly expiresAt: number;
+}
+
 export interface CredentialRecord {
   readonly id: string;
   readonly storeId: string;
@@ -118,14 +176,16 @@ export interface CredentialRecord {
   readonly createdAt: number;
 }
 
-/** A workspace is one project's connection, offered at `/w/<slug>/mcp`: one store and one credential of it. */
+/** A workspace is one project's connection, offered at `/w/<slug>/mcp`: one store, and who signs in to it. */
 export interface WorkspaceRecord {
   readonly id: string;
   /** URL segment and connection name, `^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$`; unique. */
   readonly slug: string;
   readonly name: string;
   readonly storeId: string;
-  readonly credentialId: string;
+  readonly mode: WorkspaceMode;
+  /** Present exactly when `mode` is `shared`. */
+  readonly credentialId?: string;
   /** Code of the store view used when a call names none. */
   readonly storeView?: string;
   /** Built-in packs the workspace allows. `core` is always on and never listed. */
@@ -246,7 +306,10 @@ export interface AccessRow {
   readonly workspace: WorkspaceRecord;
   readonly grant: GrantRecord;
   readonly store: StoreRecord;
-  readonly credential: CredentialRecord;
+  /** Shared workspaces: always. Personal ones: never. */
+  readonly credential?: CredentialRecord;
+  /** Personal workspaces only: the login of this very person. Absent when they have not added one. */
+  readonly personal?: PersonalCredentialRecord;
   /** On in the workspace and granted to the person, with the pinned version. */
   readonly extensions: readonly WorkspaceExtensionRecord[];
 }
@@ -342,6 +405,8 @@ export interface Storage {
     byEmail(email: string): Promise<UserRecord | undefined>;
     list(page?: PageRequest): Promise<Page<UserRecord>>;
     /**
+     * Disabling, or a change of role, also ends the person's sessions, in the same batch; a change to `member` also
+     * revokes their admin tokens.
      * With `keepOneOwner`, a patch that demotes or disables an enabled owner applies only while another enabled owner
      * remains (decided in the same statement as the change; otherwise `StorageError('conflict')`).
      */
@@ -351,12 +416,81 @@ export interface Storage {
       opts?: MutationOptions & { keepOneOwner?: boolean },
     ): Promise<UserRecord>;
     /**
-     * Right to erasure, one batch: revokes the user's tokens, deletes their grants, sets the name to `(erased)`, the
+     * Right to erasure, one batch: revokes the user's tokens, deletes their sessions, identity, personal credentials and
+     * grants, sets the name to `(erased)`, the
      * email to `erased-<id>@invalid` and `disabledAt` to `now`. Conflict when this would leave no enabled owner.
      * Audit rows keep only the user id.
      */
     erase(id: string, now: number, opts?: MutationOptions): Promise<UserRecord>;
     count(role?: UserRole): Promise<number>;
+  };
+  readonly identities: {
+    find(provider: IdentityProviderId, subject: string): Promise<IdentityRecord | undefined>;
+    byUser(userId: string): Promise<IdentityRecord | undefined>;
+    /**
+     * Inserts only while the user exists, is enabled and has no identity, and `(provider, subject)` is free. All of it
+     * is decided in the insert; otherwise `StorageError('conflict')` and no audit row.
+     */
+    bind(
+      input: { userId: string; provider: IdentityProviderId; subject: string; email: string },
+      now: number,
+      opts?: MutationOptions,
+    ): Promise<IdentityRecord>;
+    /** A new member together with their identity, in one batch. Conflict when the address or the identity is taken. */
+    provisionMember(
+      input: { name: string; email: string; provider: IdentityProviderId; subject: string },
+      now: number,
+      opts?: MutationOptions,
+    ): Promise<{ readonly user: UserRecord; readonly identity: IdentityRecord }>;
+    /** With all sessions of the person, in one batch. Returns whether there was one; without one nothing is written. */
+    unbind(userId: string, opts?: MutationOptions): Promise<boolean>;
+    touchSignIn(id: string, now: number, email: string): Promise<void>;
+  };
+  readonly sessions: {
+    /**
+     * Ends the person's oldest sessions beyond `maxPerUser` (default 20) in the same batch. The insert holds only while
+     * the user is enabled and the identity is theirs; otherwise undefined and nothing is written.
+     */
+    create(
+      input: Omit<SessionRecord, 'id' | 'createdAt' | 'lastSeenAt'>,
+      now: number,
+      opts?: MutationOptions & { maxPerUser?: number },
+    ): Promise<SessionRecord | undefined>;
+    get(id: string): Promise<SessionRecord | undefined>;
+    /** Newest first; expired ones may be among them. */
+    listForUser(userId: string, page?: PageRequest): Promise<Page<SessionRecord>>;
+    /** Writes `last_seen_at` when it is a minute or more behind; best effort, never throws. */
+    touch(id: string, now: number): Promise<void>;
+    /** Only a session of this person. Returns whether there was one; without one nothing is written. */
+    delete(id: string, userId: string, opts?: MutationOptions): Promise<boolean>;
+    /** Every session of everybody; returns how many. The audit row is always written. */
+    deleteAll(opts?: MutationOptions): Promise<number>;
+    /** Past their end, or not seen since `idleBefore`; at most `max`; returns how many. */
+    purge(now: number, idleBefore: number, max: number): Promise<number>;
+  };
+  readonly personalCredentials: {
+    /** The one of this person in this workspace. */
+    get(workspaceId: string, userId: string): Promise<PersonalCredentialRecord | undefined>;
+    byId(id: string): Promise<PersonalCredentialRecord | undefined>;
+    list(
+      page?: PageRequest & { workspaceId?: string; userId?: string },
+    ): Promise<Page<PersonalCredentialRecord>>;
+    /**
+     * Adds it or replaces the one there, under the same id: `expect` is the id and revision that were read, or null when
+     * there was none, and `id` is the one the secret was sealed for (the same as `expect.id`). Conflict when that changed,
+     * when the workspace is not personal or of another store, or when the person is disabled or has no grant.
+     */
+    set(
+      input: Omit<PersonalCredentialRecord, 'revision' | 'createdAt' | 'updatedAt'>,
+      expect: { readonly id: string; readonly revision: number } | null,
+      now: number,
+      opts?: MutationOptions,
+    ): Promise<PersonalCredentialRecord>;
+    /** Returns whether there was one; without one nothing is written. */
+    delete(id: string, opts?: MutationOptions): Promise<boolean>;
+    /** As in `credentials`: for rotation of the master key. */
+    rewrap(id: string, sealed: SealedSecret, expect: SealedSecret): Promise<boolean>;
+    listNotWrappedWith(kv: number, page?: PageRequest): Promise<Page<PersonalCredentialRecord>>;
   };
   readonly stores: {
     create(input: { name: string; url: string }, now: number, opts?: MutationOptions): Promise<StoreRecord>;
@@ -399,7 +533,7 @@ export interface Storage {
     delete(id: string, opts?: MutationOptions): Promise<void>;
   };
   readonly workspaces: {
-    /** Refused (conflict) when the credential belongs to another store. */
+    /** Refused (conflict) when the credential belongs to another store, or does not fit the mode. */
     create(
       input: Omit<WorkspaceRecord, 'id' | 'createdAt'>,
       now: number,
@@ -408,7 +542,7 @@ export interface Storage {
     get(id: string): Promise<WorkspaceRecord | undefined>;
     bySlug(slug: string): Promise<WorkspaceRecord | undefined>;
     list(page?: PageRequest): Promise<Page<WorkspaceRecord>>;
-    /** Another credential must belong to the same store, and drops the stored profile. */
+    /** Another credential must belong to the same store, and drops the stored profiles. Shared workspaces only. */
     update(
       id: string,
       patch: Partial<Pick<WorkspaceRecord, 'name' | 'packs' | 'customerData' | 'credentialId'>> & {
@@ -416,7 +550,7 @@ export interface Storage {
       },
       opts?: MutationOptions,
     ): Promise<WorkspaceRecord>;
-    /** With its grants, extensions and profile; revokes its device tokens. One batch. */
+    /** With its grants, personal credentials, extensions and profiles; revokes its device tokens. One batch. */
     delete(id: string, now: number, opts?: MutationOptions): Promise<void>;
   };
   /** Installed versions, for the whole server. Installing turns nothing on. */
@@ -440,6 +574,8 @@ export interface Storage {
   readonly workspaceExtensions: {
     /** At most 50 per workspace, so without pages. Sorted by id. */
     list(workspaceId: string): Promise<readonly WorkspaceExtensionRecord[]>;
+    /** The workspaces that run this very version, by name; at most 100. */
+    byDigest(digest: string): Promise<ReadonlyArray<{ readonly id: string; readonly name: string }>>;
     /**
      * Switches an extension on, or moves it to another installed version (the old one becomes `previousDigest`).
      * `expect`: the digest it has now, or null when it is off; another one is a conflict and nothing is written.
@@ -452,7 +588,8 @@ export interface Storage {
     /** Switches it off and takes it from every grant of the workspace, in one batch. */
     remove(workspaceId: string, extensionId: string, opts?: MutationOptions): Promise<void>;
   };
-  /** What a store looked like (ADR-0013), per workspace. Opaque JSON text of core `StoreProfile`. */
+  /** What a store looked like (ADR-0013), per workspace and credential (shared or personal). Opaque JSON text of core
+   * `StoreProfile`. */
   readonly profiles: {
     /** Only one that was written with this credential and revision. */
     get(workspaceId: string, credentialId: string, revision: number): Promise<string | undefined>;
@@ -478,7 +615,7 @@ export interface Storage {
       },
       opts?: MutationOptions,
     ): Promise<GrantRecord>;
-    /** Revokes the user's device tokens for that workspace in the same batch. */
+    /** Revokes the user's device tokens for that workspace and deletes their personal credential, in the same batch. */
     delete(id: string, now: number, opts?: MutationOptions): Promise<void>;
   };
   readonly tokens: {
@@ -497,6 +634,8 @@ export interface Storage {
     list(
       page?: PageRequest & { userId?: string; workspaceId?: string; kind?: TokenKind },
     ): Promise<Page<TokenRecord>>;
+    /** Deletes tokens that were revoked, or expired, before `before`; at most `max`; returns how many. */
+    purge(before: number, max: number): Promise<number>;
     /** Live (not revoked, not expired) tokens of a user, for the per-user cap. */
     countLive(userId: string, kind: TokenKind, now: number): Promise<number>;
     revoke(id: string, now: number, opts?: MutationOptions): Promise<void>;

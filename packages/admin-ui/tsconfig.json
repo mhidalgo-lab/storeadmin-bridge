@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": [],
+    "lib": ["es2023", "webworker"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "hono/jsx",
+    "isolatedDeclarations": false
+  },
+  "include": ["src", "test"]
+}

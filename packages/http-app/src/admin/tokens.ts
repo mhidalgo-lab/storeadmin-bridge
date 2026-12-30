@@ -8,6 +8,7 @@ import {
   newToken,
 } from '@storeadmin-bridge/auth';
 import type { TokenRecord } from '@storeadmin-bridge/storage';
+import type { z } from 'zod';
 import { conflict, forbidden, invalid, isStorageError, notFound } from './errors.ts';
 import { listBody, pageRequest, type Req, type Route, tokenView } from './frame.ts';
 import { TokenCreate, TokenQuery } from './schemas.ts';
@@ -26,16 +27,27 @@ async function deviceWorkspace(q: Req, userId: string, workspaceId: string): Pro
   const grant = (await storage.grants.list({ workspaceId, userId, limit: 1 })).items[0];
   if (grant === undefined)
     throw invalid('userId', 'the user has no grant on that workspace', 'Create a grant first.');
+  // It would act as that person in the store, with their own login. Only a browser session proves who asks: an owner can
+  // make an admin token for somebody else, and would be that person with it.
+  if (workspace.mode === 'personal' && (userId !== q.actor.user.id || q.actor.session === undefined))
+    throw forbidden(
+      'Only the person can make a token for a personal workspace, in the panel.',
+      'They open it under My workspaces.',
+    );
   if (!q.isOwner && userId !== q.actor.user.id && workspace.customerData && grant.customerData)
     throw forbidden('Only an owner can make a token for someone else that shows customer data.');
 }
 
-async function create(q: Req): Promise<{ record: TokenRecord; text: string }> {
+export async function createToken(
+  q: Req,
+  body: z.output<typeof TokenCreate>,
+): Promise<Omit<TokenRecord, 'hash'> & { token: string }> {
   const { storage, random } = q.deps;
-  const body = await q.body(TokenCreate);
   if (body.workspaceId !== undefined) q.note({ workspaceId: body.workspaceId });
   if ((await storage.users.get(body.userId)) === undefined) throw invalid('userId', 'no user has that id');
   const user = await managedUser(q, body.userId, true);
+  // Whoever has it can act as somebody else, or manage the server.
+  if (body.kind === 'admin' || user.id !== q.actor.user.id) q.requireRecent();
   if (user.disabledAt !== undefined) throw invalid('userId', 'the user is disabled');
 
   if (body.kind === 'admin') {
@@ -70,7 +82,7 @@ async function create(q: Req): Promise<{ record: TokenRecord; text: string }> {
       // Counted in the insert itself, per kind.
       { audit: q.audit(), maxLive: MAX_LIVE_TOKENS_PER_USER, entitled: true },
     );
-    return { record, text };
+    return { ...tokenView(record), token: text };
   } catch (e) {
     if (isStorageError(e) && e.code === 'conflict' && /live tokens/.test(e.message))
       throw conflict(
@@ -99,10 +111,10 @@ export function tokenRoutes(route: Route): void {
     return { body: tokenView(token) };
   });
 
-  route('POST', '/tokens', { action: 'token.create' }, async (q) => {
-    const { record, text } = await create(q);
-    return { status: 201, body: { ...tokenView(record), token: text } };
-  });
+  route('POST', '/tokens', { action: 'token.create' }, async (q) => ({
+    status: 201,
+    body: await createToken(q, await q.body(TokenCreate)),
+  }));
 
   route('POST', '/tokens/:id/revoke', { action: 'token.revoke' }, async (q) => {
     const id = q.id('token');

@@ -8,8 +8,12 @@ import { errorResponse } from '../http.ts';
 import type { AppServices } from '../services.ts';
 import { auditRoutes } from './audit.ts';
 import { extensionRoutes } from './extensions.ts';
-import { createRouter } from './frame.ts';
+import type { Operation, Route } from './frame.ts';
 import { keyRotationRoutes } from './key-rotation.ts';
+import { ownRoutes } from './own.ts';
+import { personalCredentialRoutes } from './personal-credentials.ts';
+import { createRouter } from './router.ts';
+import { sessionRoutes } from './sessions.ts';
 import { storeRoutes } from './stores.ts';
 import { tokenRoutes } from './tokens.ts';
 import { userRoutes } from './users.ts';
@@ -17,16 +21,28 @@ import { workspaceRoutes } from './workspaces.ts';
 
 export const ADMIN_PATH = '/admin/api/v1';
 
-export function adminApi(deps: AppDeps, services: AppServices): Hono {
-  const app = new Hono();
-  const route = createRouter(app, deps, services);
+/** Every operation of this server, by `METHOD /path`. */
+export function operations(): ReadonlyMap<string, Operation> {
+  const all = new Map<string, Operation>();
+  const route: Route = (method, path, spec, handler) =>
+    void all.set(`${method} ${path}`, { method, path, spec, handler });
   userRoutes(route);
   storeRoutes(route);
   workspaceRoutes(route);
   extensionRoutes(route);
   tokenRoutes(route);
+  personalCredentialRoutes(route);
+  sessionRoutes(route);
   auditRoutes(route);
   keyRotationRoutes(route);
+  ownRoutes(route);
+  return all;
+}
+
+export function adminApi(deps: AppDeps, services: AppServices): Hono {
+  const app = new Hono();
+  const serve = createRouter(app, deps, services);
+  for (const op of operations().values()) if (op.spec.own !== true) serve(op);
   app.all('*', () => errorResponse(404, 'SAB_NOT_FOUND', 'There is no such admin API route.'));
   return app;
 }

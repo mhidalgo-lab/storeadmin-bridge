@@ -27,7 +27,7 @@
   },
   "overrides": [
     {
-      "includes": ["scripts/**", "apps/cli/**", "dev/**", "spikes/**"],
+      "includes": ["scripts/**", "apps/cli/**", "dev/**", "spikes/**", "e2e/**"],
       "linter": { "rules": { "suspicious": { "noConsole": "off" } } }
     }
   ]

@@ -23,7 +23,10 @@ export async function managedUser(q: Req, id: string, self: boolean): Promise<Us
 
 export function userRoutes(route: Route): void {
   route('GET', '/me', {}, async (q) => ({
-    body: { user: q.actor.user, token: tokenView(q.actor.token) },
+    body: {
+      user: q.actor.user,
+      ...(q.actor.token === undefined ? {} : { token: tokenView(q.actor.token) }),
+    },
   }));
 
   route('GET', '/users', {}, async (q) => ({
@@ -39,6 +42,7 @@ export function userRoutes(route: Route): void {
   route('POST', '/users', { action: 'user.create' }, async (q) => {
     const body = await q.body(UserCreate);
     if (!q.isOwner && privileged(body.role)) throw forbidden(OWNERS_ONLY);
+    if (privileged(body.role)) q.requireRecent();
     return { status: 201, body: await q.deps.storage.users.create(body, q.now, { audit: q.audit() }) };
   });
 
@@ -47,6 +51,7 @@ export function userRoutes(route: Route): void {
     q.note({ targetId: id });
     const body = await q.body(UserPatch);
     const target = await managedUser(q, id, body.role === undefined && body.disabled === undefined);
+    if (body.role !== undefined || body.disabled !== undefined) q.requireRecent();
     if (!q.isOwner && body.role !== undefined && privileged(body.role)) throw forbidden(OWNERS_ONLY);
     try {
       return {
@@ -73,8 +78,31 @@ export function userRoutes(route: Route): void {
     }
   });
 
+  route('GET', '/users/:id/identity', {}, async (q) => {
+    const id = q.id('user');
+    if ((await q.deps.storage.users.get(id)) === undefined) throw notFound('user');
+    const identity = await q.deps.storage.identities.byUser(id);
+    if (identity === undefined) return { body: {} };
+    // Not the subject: it is of no use to a person.
+    const { provider, email, createdAt, lastSignInAt } = identity;
+    return {
+      body: {
+        identity: { provider, email, createdAt, ...(lastSignInAt === undefined ? {} : { lastSignInAt }) },
+      },
+    };
+  });
+
+  // The next sign-in with a verified address binds again. Their sessions end.
+  route('POST', '/users/:id/unbind', { action: 'identity.unbind', recent: true }, async (q) => {
+    const id = q.id('user');
+    q.note({ targetId: id });
+    await managedUser(q, id, true);
+    if (!(await q.deps.storage.identities.unbind(id, { audit: q.audit() }))) throw notFound('identity');
+    return {};
+  });
+
   // Right to erasure: the name and email go, the tokens and grants with them. Audit rows only ever held the id.
-  route('POST', '/users/:id/erase', { action: 'user.erase', ownerOnly: true }, async (q) => {
+  route('POST', '/users/:id/erase', { action: 'user.erase', ownerOnly: true, recent: true }, async (q) => {
     const id = q.id('user');
     if ((await q.deps.storage.users.get(id)) === undefined) throw notFound('user');
     try {

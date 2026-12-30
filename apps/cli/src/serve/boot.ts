@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Opens what a team server needs and fails closed: the master key, the database, every stored secret and every store
 // address. Messages name settings and records, never values.
-import { KeyError, type Keyring, loadKeyring, openCredential } from '@storeadmin-bridge/auth';
+import {
+  assuranceWarnings,
+  KeyError,
+  type Keyring,
+  loadKeyring,
+  openCredential,
+  openPersonal,
+} from '@storeadmin-bridge/auth';
 import { type FetchLike, type Logger, systemClock, webCryptoRandom } from '@storeadmin-bridge/core';
 import { type AppDeps, checkStores, isLoopbackHost, isPrivateAddress } from '@storeadmin-bridge/http-app';
 import type { Storage } from '@storeadmin-bridge/storage';
@@ -72,6 +79,23 @@ async function secretProblems(storage: Storage, keyring: Keyring): Promise<strin
       }
     after = page.next;
   } while (after !== undefined);
+  do {
+    const page = await storage.personalCredentials.list({
+      limit: 100,
+      ...(after === undefined ? {} : { after }),
+    });
+    for (const login of page.items)
+      try {
+        const store = await storage.stores.get(login.storeId);
+        await openPersonal(keyring, login, store?.url ?? '');
+      } catch (error) {
+        if (!(error instanceof KeyError)) throw error;
+        out.push(
+          `personal login ${login.id}: ${error.message} ${error.hint} To remove it: storeadmin-bridge admin personal-login delete ${login.id}`,
+        );
+      }
+    after = page.next;
+  } while (after !== undefined);
   return out;
 }
 
@@ -133,6 +157,9 @@ export async function openRuntime(config: ServeConfig, options: OpenOptions): Pr
       reportsPlainHttp: (request, env) =>
         proxyReportsHttp(socketAddress(env), request.headers.get('x-forwarded-proto'), config.trustedProxies),
     };
+    // Not for `admin`, which would repeat them with every command.
+    if (options.verify !== false && config.app.identity !== undefined)
+      for (const warning of assuranceWarnings(config.app.identity)) logger.warn(warning);
     const problems =
       options.verify === false
         ? []

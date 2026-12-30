@@ -14,8 +14,16 @@ export type Credential =
       readonly accessTokenSecret: Secret;
     }
   | { readonly kind: 'bearer'; readonly token: Secret }
-  /** Without a password the server cannot sign in by itself: a person uses the `login` command. */
-  | { readonly kind: 'admin'; readonly username: string; readonly password?: Secret };
+  /**
+   * Without a password the server cannot sign in by itself: a person signs in, with the `login` command or in the
+   * browser. `token`: what they got; it is used until it ends.
+   */
+  | {
+      readonly kind: 'admin';
+      readonly username: string;
+      readonly password?: Secret;
+      readonly token?: Secret;
+    };
 
 /** The websites and store views a person may see, by code (ADR-0017). At least one code in total. */
 export interface StoreLimit {
@@ -33,8 +41,10 @@ export interface Connection {
   /** Without a trailing slash, such as `https://store.example.com` or `https://example.com/shop`. */
   readonly url: string;
   readonly platform: Platform;
-  /** Absent only for `saas`, which is not supported yet. */
+  /** Absent for `saas`, which is not supported yet, and for a person who has not added their `personal` one. */
   readonly credential?: Credential;
+  /** The credential is of the person who calls and of nobody else (ADR-0019). */
+  readonly personal?: boolean;
   /** Code of the store view used when a call names none. Absent: the store's own default. */
   readonly storeView?: string;
   /** Packs switched on. Absent: the default ones. */

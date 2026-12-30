@@ -73,4 +73,20 @@ describe('the settings of the Worker', () => {
       expect(message).not.toContain('secret');
     }
   });
+
+  it('reads the sign-in settings from variables and secrets, and stops at half a provider', () => {
+    expect(parseWorkerEnv(env()).app.identity?.providers).toEqual([]);
+    const c = parseWorkerEnv(
+      env({
+        SAB_CF_ACCESS_TEAM: 'example-team',
+        SAB_CF_ACCESS_AUD: 'a'.repeat(64),
+        SAB_SESSION_MAX_HOURS: 8,
+      }),
+    );
+    expect(c.app.identity?.providers.map((p) => p.kind)).toEqual(['cf-access']);
+    expect(c.app.identity?.sessionMaxMs).toBe(8 * 3_600_000);
+    const message = refused({ SAB_OIDC_CLIENT_SECRET: 'secret-value', SAB_OIDC_CLIENT_ID: 'id' });
+    expect(message).toContain('SAB_OIDC_ISSUER');
+    expect(message).not.toContain('secret-value');
+  });
 });

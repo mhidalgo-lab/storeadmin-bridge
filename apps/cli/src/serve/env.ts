@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // The environment of `serve` (ADR-0016). The names are a public contract. An unknown SAB_* name stops the start, and the
 // names of stdio that hold a store or a credential are unknown here: a team server never takes one from its environment.
+import {
+  IDENTITY_ENV_KEYS,
+  type IdentityConfig,
+  IdentityConfigError,
+  parseIdentityConfig,
+} from '@storeadmin-bridge/auth';
 import { DEFAULT_CONCURRENCY, DEFAULT_LIMITS, MAX_CONCURRENCY } from '@storeadmin-bridge/core';
 import {
   type AppConfig,
@@ -26,6 +32,8 @@ export const SERVE_ENV_KEYS = [
   'SAB_CALL_BUDGET',
   'SAB_CONCURRENCY',
   'SAB_LOG_LEVEL',
+  // Sign-in with identity providers (ADR-0019).
+  ...IDENTITY_ENV_KEYS,
 ] as const;
 
 export const DEFAULT_LISTEN = '127.0.0.1:8787';
@@ -77,6 +85,16 @@ const list = (value: string | undefined): string[] =>
     .map((v) => v.trim())
     .filter((v) => v !== '');
 
+/** The sign-in settings; a half configured provider names what is missing. */
+function identityFrom(env: Env, testMode: boolean): IdentityConfig {
+  try {
+    return parseIdentityConfig(env, { testMode });
+  } catch (error) {
+    if (error instanceof IdentityConfigError) throw new ConfigError(error.message);
+    throw error;
+  }
+}
+
 /** Reads and checks the environment. Messages name settings, never values. */
 export function parseServeEnv(env: Env): ServeConfig {
   const unknown = Object.keys(env).filter(
@@ -103,9 +121,11 @@ export function parseServeEnv(env: Env): ServeConfig {
     );
   const masterKey = env['SAB_MASTER_KEY'];
   const previous = env['SAB_MASTER_KEY_PREVIOUS'];
+  const testMode = flag(env, 'SAB_TEST_MODE');
   const app: AppConfig = {
     publicUrl: parsePublicUrlSetting(publicUrl),
-    testMode: flag(env, 'SAB_TEST_MODE'),
+    testMode,
+    identity: identityFrom(env, testMode),
     allowedDomains,
     allowPrivateAddresses: flag(env, 'SAB_ALLOW_PRIVATE_ADDRESSES'),
     limits: { ...DEFAULT_LIMITS, callBudget: int(env, 'SAB_CALL_BUDGET', DEFAULT_LIMITS.callBudget, 100) },

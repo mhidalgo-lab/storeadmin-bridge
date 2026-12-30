@@ -101,7 +101,16 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
       over: Partial<Omit<WorkspaceRecord, 'id' | 'createdAt'>> = {},
     ): Promise<WorkspaceRecord> =>
       s.workspaces.create(
-        { slug, name: `Workspace ${slug}`, storeId, credentialId, packs: ['sales'], ...plain, ...over },
+        {
+          slug,
+          name: `Workspace ${slug}`,
+          storeId,
+          mode: 'shared',
+          credentialId,
+          packs: ['sales'],
+          ...plain,
+          ...over,
+        },
         T0,
       );
     const mkGrant = (
@@ -485,6 +494,8 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
         await rejects(set(3, 1), 'conflict'); // the extension of the new digest is off
         expect((await s.audit.list()).items).toHaveLength(0);
         expect(await s.workspaceExtensions.list(ws.id)).toEqual([on]);
+        expect(await s.workspaceExtensions.byDigest(on.digest)).toEqual([{ id: ws.id, name: ws.name }]);
+        expect(await s.workspaceExtensions.byDigest(`sha256:${'f'.repeat(64)}`)).toEqual([]);
         expect(await set(2, 1)).toMatchObject({ digest: digest(2), previousDigest: digest(1) });
         expect(await set(1, 2)).toMatchObject({ digest: digest(1), previousDigest: digest(2) });
         await switchOn(ws.id, 3);
@@ -961,7 +972,7 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
         );
         await s.credentials.replace(cid, { sealed: sealed(2), hint: 'efgh' }, o('credential.replace'));
         const w = await s.workspaces.create(
-          { slug: 'w1', name: 'W', storeId: st.id, credentialId: cid, packs: [], ...plain },
+          { slug: 'w1', name: 'W', storeId: st.id, mode: 'shared', credentialId: cid, packs: [], ...plain },
           T0,
           o('workspace.create'),
         );
@@ -1404,7 +1415,15 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
         const st = await mkStore();
         const c = await mkCred(st.id);
         const w = await s.workspaces.create(
-          { slug: 'audited', name: 'Audited', storeId: st.id, credentialId: c.id, packs: [], ...plain },
+          {
+            slug: 'audited',
+            name: 'Audited',
+            storeId: st.id,
+            mode: 'shared',
+            credentialId: c.id,
+            packs: [],
+            ...plain,
+          },
           T0,
           { audit: audit({ action: 'workspace.create' }) },
         );

@@ -5,9 +5,11 @@
 // before a batch only choose which error to report.
 
 import { decodeCursor, encodeCursor, pageLimit } from './cursor.ts';
+import { createIdentityStorage } from './identity-storage.ts';
 import { newId, secureRandom } from './ids.ts';
 import { createLimitStore } from './limits.ts';
 import { MIGRATIONS, MIGRATIONS_TABLE, migrationBatch } from './migrations.ts';
+import { createPersonalStorage } from './personal-storage.ts';
 import {
   ACCESS_SELECT,
   AUDIT_COLS,
@@ -33,15 +35,25 @@ import {
   WORKSPACE_COLS,
 } from './rows.ts';
 import {
+  auditStatement,
+  bit,
+  conflict,
+  createSql,
+  type Guard,
+  invalid,
+  isInt,
+  isText,
+  mapDbError,
+  marks,
+  need,
+  notFound,
+} from './sql.ts';
+import {
   type AccessRow,
   type AuditRecord,
   type CredentialRecord,
   type ExtensionVersionRecord,
   type GrantRecord,
-  type MutationOptions,
-  type NewAuditRecord,
-  type Page,
-  type PageRequest,
   type SqlDriver,
   type SqlRow,
   type SqlStatement,
@@ -68,23 +80,6 @@ const EXTENSION_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const MAX_WORKSPACE_EXTENSIONS = 50;
 
-function invalid(message: string): never {
-  throw new StorageError('invalid', message);
-}
-function notFound(what: string): never {
-  throw new StorageError('not-found', `${what} does not exist`);
-}
-function conflict(message: string): never {
-  throw new StorageError('conflict', message);
-}
-function need(cond: boolean, message: string): void {
-  if (!cond) invalid(message);
-}
-const isInt = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n);
-const isText = (s: unknown, max: number): boolean => typeof s === 'string' && s.length > 0 && s.length <= max;
-const bit = (b: boolean): number => (b ? 1 : 0);
-const marks = (values: readonly unknown[]): string => values.map(() => '?').join(', ');
-
 function checkCodes(codes: readonly string[], field: string): void {
   need(Array.isArray(codes) && codes.length <= 1000 && codes.every((c) => isText(c, 64)), field);
 }
@@ -94,180 +89,17 @@ function checkStoreLimit(limit: StoreLimitRecord): void {
   need(limit.websites.length + limit.storeViews.length > 0, 'grants.storeLimit');
 }
 
-/** Turns driver constraint errors into `StorageError`s naming our columns, never request values. */
-function mapDbError(e: unknown, fk: 'create' | 'delete' | undefined): unknown {
-  if (e instanceof StorageError) return e;
-  const msg = e instanceof Error ? e.message : '';
-  const unique = /UNIQUE constraint failed: ([A-Za-z0-9_.]+(?:, [A-Za-z0-9_.]+)*)/.exec(msg);
-  if (unique) return new StorageError('conflict', `${unique[1]} is already in use`);
-  if (/FOREIGN KEY constraint failed/.test(msg)) {
-    return fk === 'delete'
-      ? new StorageError('conflict', 'the record is still referenced')
-      : new StorageError('not-found', 'a referenced record does not exist');
-  }
-  const notNull = /NOT NULL constraint failed: ([A-Za-z0-9_.]+)/.exec(msg);
-  if (notNull) return new StorageError('invalid', `${notNull[1]} is required`);
-  if (/CHECK constraint failed/.test(msg))
-    return new StorageError('invalid', 'a field is outside its allowed values');
-  return e;
-}
-
-interface Guard {
-  readonly sql: string;
-  readonly params: readonly SqlValue[];
-}
-
-function auditStatement(a: NewAuditRecord, guard: Guard | undefined): SqlStatement {
-  const params: SqlValue[] = [
-    a.at,
-    a.kind,
-    a.action,
-    a.outcome,
-    a.userId ?? null,
-    a.tokenId ?? null,
-    a.workspaceId ?? null,
-    a.targetId ?? null,
-    a.extensionId ?? null,
-    a.extensionVersion ?? null,
-    a.extensionDigest ?? null,
-    a.previousDigest ?? null,
-    a.argNames === undefined ? null : JSON.stringify(a.argNames),
-    a.errorCode ?? null,
-    a.upstreamRequests ?? null,
-    a.durationMs ?? null,
-    a.requestId ?? null,
-  ];
-  return {
-    sql: `INSERT INTO audit (${AUDIT_COLS.slice(1).join(', ')}) SELECT ${marks(params)}${guard ? ` WHERE ${guard.sql}` : ''}`,
-    params: [...params, ...(guard?.params ?? [])],
-  };
-}
-
 export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions = {}): Storage {
   const random = options.random ?? secureRandom;
   const id = (prefix: string): string => newId(prefix, random);
 
-  /** One atomic batch; the audit row (when asked for) goes first and counts nothing in the result. */
-  async function write(
-    statements: readonly SqlStatement[],
-    o: { audit?: NewAuditRecord | undefined; guard?: Guard | undefined; fk?: 'create' | 'delete' } = {},
-  ): Promise<ReadonlyArray<{ readonly changes: number }>> {
-    const all = o.audit ? [auditStatement(o.audit, o.guard), ...statements] : [...statements];
-    try {
-      const res = await driver.batch(all);
-      return o.audit ? res.slice(1) : res;
-    } catch (e) {
-      throw mapDbError(e, o.fk);
-    }
-  }
-  const forCreate = (
-    opts: MutationOptions | undefined,
-    targetId: string,
-    workspaceId?: string,
-  ): NewAuditRecord | undefined =>
-    opts?.audit
-      ? {
-          ...opts.audit,
-          targetId: opts.audit.targetId ?? targetId,
-          ...(workspaceId === undefined ? {} : { workspaceId: opts.audit.workspaceId ?? workspaceId }),
-        }
-      : undefined;
-  const and = (...guards: Array<Guard | undefined>): Guard | undefined => {
-    const all = guards.filter((g) => g !== undefined);
-    return all.length === 0
-      ? undefined
-      : { sql: all.map((g) => `(${g.sql})`).join(' AND '), params: all.flatMap((g) => g.params) };
-  };
+  const sql = createSql(driver);
+  const { write, forCreate, and, exists, one, getById, listPage, filters, patchSql } = sql;
   /** Holds unless `uid` is an enabled owner and no other enabled owner exists. */
   const otherOwnerRemains = (uid: string): Guard => ({
     sql: `(NOT EXISTS (SELECT 1 FROM users WHERE id = ? AND role = 'owner' AND disabled_at IS NULL) OR EXISTS (SELECT 1 FROM users WHERE id <> ? AND role = 'owner' AND disabled_at IS NULL))`,
     params: [uid, uid],
   });
-  const exists = (table: string, rowId: string): Guard => ({
-    sql: `EXISTS (SELECT 1 FROM ${table} WHERE id = ?)`,
-    params: [rowId],
-  });
-
-  async function one<T>(
-    sql: string,
-    params: readonly SqlValue[],
-    map: (r: SqlRow) => T,
-  ): Promise<T | undefined> {
-    const rows = await driver.all({ sql, params });
-    const row = rows[0];
-    return row ? map(row) : undefined;
-  }
-  async function getById<T>(
-    table: string,
-    cols: readonly string[],
-    rowId: string,
-    map: (r: SqlRow) => T,
-  ): Promise<T | undefined> {
-    return one(`SELECT ${selectCols(cols)} FROM ${table} WHERE id = ?`, [rowId], map);
-  }
-
-  /** Keyset page ascending over `(at, key)`, by default `(created_at, id)`. */
-  async function listPage<T>(o: {
-    table: string;
-    select: string;
-    tag: string;
-    order?: readonly [at: string, key: string];
-    where?: readonly string[];
-    params?: readonly SqlValue[];
-    page: PageRequest | undefined;
-    map: (r: SqlRow) => T;
-  }): Promise<Page<T>> {
-    const limit = pageLimit(o.page);
-    const [at, key] = o.order ?? ['created_at', 'id'];
-    const where = [...(o.where ?? [])];
-    const params: SqlValue[] = [...(o.params ?? [])];
-    if (o.page?.after !== undefined) {
-      const [time, rowKey] = decodeCursor(o.tag, o.page.after, 'ns') as [number, string];
-      where.push(`(${at} > ? OR (${at} = ? AND ${key} > ?))`);
-      params.push(time, time, rowKey);
-    }
-    const rows = await driver.all({
-      sql: `SELECT ${o.select} FROM ${o.table}${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY ${at} ASC, ${key} ASC LIMIT ?`,
-      params: [...params, limit + 1],
-    });
-    const slice = rows.slice(0, limit);
-    const last = slice[slice.length - 1];
-    const more = rows.length > limit && last !== undefined;
-    return {
-      items: slice.map(o.map),
-      ...(more ? { next: encodeCursor(o.tag, [Number(last[at]), String(last[key])]) } : {}),
-    };
-  }
-
-  /** `column = ?` for every filter that was given. */
-  function filters(entries: ReadonlyArray<readonly [string, SqlValue | undefined]>): {
-    where: string[];
-    params: SqlValue[];
-  } {
-    const where: string[] = [];
-    const params: SqlValue[] = [];
-    for (const [column, value] of entries) {
-      if (value === undefined) continue;
-      where.push(`${column} = ?`);
-      params.push(value);
-    }
-    return { where, params };
-  }
-
-  function patchSql(
-    table: string,
-    rowId: string,
-    sets: Array<[string, SqlValue]>,
-    guard?: Guard,
-  ): SqlStatement {
-    const extra = guard ? ` AND ${guard.sql}` : '';
-    const more = guard ? guard.params : [];
-    const assign = sets.length === 0 ? 'id = id' : sets.map(([c]) => `${c} = ?`).join(', ');
-    return {
-      sql: `UPDATE ${table} SET ${assign} WHERE id = ?${extra}`,
-      params: [...sets.map(([, v]) => v), rowId, ...more],
-    };
-  }
 
   // -------------------------------------------------------------------------------------------------------------
   const users: Storage['users'] = {
@@ -311,6 +143,18 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
           (patch.disabledAt !== undefined && patch.disabledAt !== null));
       const lastOwner = losesOwner ? otherOwnerRemains(uid) : undefined;
       const statements: SqlStatement[] = [];
+      // Sessions end with disabling or another role. This goes before the change, while the old role can still be read.
+      const disabling = patch.disabledAt !== undefined && patch.disabledAt !== null;
+      if (disabling || patch.role !== undefined) {
+        const changed: Guard | undefined = disabling
+          ? undefined
+          : {
+              sql: 'EXISTS (SELECT 1 FROM users WHERE id = ? AND role <> ?)',
+              params: [uid, patch.role as string],
+            };
+        const guard = and({ sql: 'user_id = ?', params: [uid] }, changed, lastOwner) as Guard;
+        statements.push({ sql: `DELETE FROM sessions WHERE ${guard.sql}`, params: guard.params });
+      }
       // A member has no admin tokens, and becoming an admin again must not bring the old ones back.
       if (patch.role === 'member')
         statements.push({
@@ -339,6 +183,13 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
       const res = await write(
         [
           guarded('UPDATE tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', [now, uid]),
+          guarded('DELETE FROM sessions WHERE user_id = ?', [uid]),
+          guarded('DELETE FROM identities WHERE user_id = ?', [uid]),
+          guarded(
+            'DELETE FROM store_profiles WHERE credential_id IN (SELECT id FROM personal_credentials WHERE user_id = ?)',
+            [uid],
+          ),
+          guarded('DELETE FROM personal_credentials WHERE user_id = ?', [uid]),
           guarded(
             'DELETE FROM grant_extensions WHERE grant_id IN (SELECT id FROM grants WHERE user_id = ?)',
             [uid],
@@ -469,19 +320,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
       if (!res?.changes) notFound('credential');
       return (await credentials.get(cid)) ?? notFound('credential');
     },
-    async rewrap(cid, sealed, expect) {
-      need(isInt(sealed.kv), 'credentials.sealed');
-      // Compared by its parts, not by the JSON text.
-      const [res] = await write([
-        {
-          sql: `UPDATE credentials SET sealed = ?, kv = ? WHERE id = ? AND kv = ? AND json_extract(sealed, '$.dk') = ? AND json_extract(sealed, '$.iv') = ? AND json_extract(sealed, '$.ct') = ?`,
-          params: [JSON.stringify(sealed), sealed.kv, cid, expect.kv, expect.dk, expect.iv, expect.ct],
-        },
-      ]);
-      if (res?.changes) return true;
-      if ((await credentials.get(cid)) === undefined) notFound('credential');
-      return false;
-    },
+    rewrap: (cid, sealed, expect) => sql.rewrap('credentials', cid, sealed, expect),
     async setValidation(cid, revision, validation, opts) {
       const same: Guard = {
         sql: 'EXISTS (SELECT 1 FROM credentials WHERE id = ? AND revision = ?)',
@@ -529,15 +368,19 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
       need(input.name.trim().length > 0 && input.name.length <= 200, 'workspaces.name');
       checkCodes(input.packs, 'workspaces.packs');
       need(input.storeView === undefined || isText(input.storeView, 64), 'workspaces.storeView');
+      need(input.mode === 'shared' || input.mode === 'personal', 'workspaces.mode');
       if ((await stores.get(input.storeId)) === undefined) notFound('store');
-      await needCredentialOf(input.credentialId, input.storeId);
+      if ((input.mode === 'shared') !== (input.credentialId !== undefined))
+        conflict('a shared workspace has a credential and a personal one has none');
+      if (input.credentialId !== undefined) await needCredentialOf(input.credentialId, input.storeId);
       const wid = id('wsp');
       const values: SqlValue[] = [
         wid,
         input.slug,
         input.name,
         input.storeId,
-        input.credentialId,
+        input.mode,
+        input.credentialId ?? null,
         input.storeView ?? null,
         JSON.stringify(input.packs),
         bit(input.customerData),
@@ -583,6 +426,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
       }
       const statements: SqlStatement[] = [];
       if (patch.credentialId !== undefined) {
+        if (current.mode !== 'shared') conflict('a personal workspace has no credential');
         await needCredentialOf(patch.credentialId, current.storeId);
         sets.push(['credential_id', patch.credentialId]);
         statements.push({
@@ -606,10 +450,11 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
             sql: `UPDATE tokens SET revoked_at = ? WHERE workspace_id = ? AND kind = 'device' AND revoked_at IS NULL`,
             params: [now, wid],
           },
+          from('store_profiles'),
+          from('personal_credentials'),
           from('grant_extensions'),
           from('grants'),
           from('workspace_extensions'),
-          from('store_profiles'),
           from('workspaces', 'id'),
         ],
         { audit: opts?.audit, guard: exists('workspaces', wid), fk: 'delete' },
@@ -699,6 +544,14 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
       const rows = await driver.all({ sql: `${ON_SELECT} ORDER BY we.extension_id`, params: [workspaceId] });
       return rows.map(mapWorkspaceExtension);
     },
+    async byDigest(digest) {
+      const rows = await driver.all({
+        sql: `SELECT w.id, w.name FROM workspace_extensions we JOIN workspaces w ON w.id = we.workspace_id
+          WHERE we.digest = ? ORDER BY w.name, w.id LIMIT 100`,
+        params: [digest],
+      });
+      return rows.map((r) => ({ id: String(r['id']), name: String(r['name']) }));
+    },
     async set({ workspaceId, digest, expect }, now, opts) {
       if ((await workspaces.get(workspaceId)) === undefined) notFound('workspace');
       const version = (await extensions.byDigest(digest)) ?? notFound('extension version');
@@ -765,12 +618,13 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
         (r) => String(r['profile']),
       ),
     async put(input, now) {
-      // Nothing is written when the workspace is gone or uses another credential by now.
+      // Nothing is written when the workspace is gone or the credential is no longer one of its own.
       await write([
         {
           sql: `INSERT INTO store_profiles (workspace_id, credential_id, revision, profile, updated_at)
             SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM workspaces WHERE id = ? AND credential_id = ?)
-            ON CONFLICT (workspace_id) DO UPDATE SET credential_id = excluded.credential_id,
+              OR EXISTS (SELECT 1 FROM personal_credentials WHERE workspace_id = ? AND id = ?)
+            ON CONFLICT (workspace_id, credential_id) DO UPDATE SET
               revision = excluded.revision, profile = excluded.profile, updated_at = excluded.updated_at`,
           params: [
             input.workspaceId,
@@ -778,6 +632,8 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
             input.revision,
             input.profile,
             now,
+            input.workspaceId,
+            input.credentialId,
             input.workspaceId,
             input.credentialId,
           ],
@@ -898,6 +754,16 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
               AND user_id = (SELECT user_id FROM grants WHERE id = ?)`,
             params: [now, gid, gid],
           },
+          {
+            sql: `DELETE FROM store_profiles WHERE credential_id IN (SELECT p.id FROM personal_credentials p
+              JOIN grants g ON g.workspace_id = p.workspace_id AND g.user_id = p.user_id WHERE g.id = ?)`,
+            params: [gid],
+          },
+          {
+            sql: `DELETE FROM personal_credentials WHERE (workspace_id, user_id) IN
+              (SELECT workspace_id, user_id FROM grants WHERE id = ?)`,
+            params: [gid],
+          },
           { sql: 'DELETE FROM grant_extensions WHERE grant_id = ?', params: [gid] },
           { sql: 'DELETE FROM grants WHERE id = ?', params: [gid] },
         ],
@@ -984,6 +850,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
         table: 'tokens',
         select: selectCols(TOKEN_COLS),
         tag: 'tkn',
+        newestFirst: true,
         ...filters([
           ['user_id', page?.userId],
           ['workspace_id', page?.workspaceId],
@@ -992,6 +859,14 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
         page,
         map: mapToken,
       }),
+    async purge(before, max) {
+      need(isInt(max) && max > 0, 'tokens.purge max');
+      const res = await driver.run({
+        sql: 'DELETE FROM tokens WHERE id IN (SELECT id FROM tokens WHERE revoked_at < ? OR expires_at < ? LIMIT ?)',
+        params: [before, before, max],
+      });
+      return res.changes;
+    },
     async countLive(userId: string, kind: TokenKind, now: number) {
       const l = live(now);
       const n = await one(
@@ -1106,6 +981,8 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
     },
     schemaVersion: currentVersion,
     users,
+    ...createIdentityStorage(driver, sql, id),
+    personalCredentials: createPersonalStorage(sql),
     stores,
     credentials,
     workspaces,
@@ -1123,7 +1000,8 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
          JOIN workspaces w ON w.slug = ? AND w.id = t.workspace_id
          JOIN grants g ON g.workspace_id = w.id AND g.user_id = u.id
          JOIN stores s ON s.id = w.store_id
-         JOIN credentials c ON c.id = w.credential_id
+         LEFT JOIN credentials c ON c.id = w.credential_id
+         LEFT JOIN personal_credentials p ON p.workspace_id = w.id AND p.user_id = u.id AND p.store_id = w.store_id
          WHERE t.hash = ? AND t.kind = 'device' AND t.revoked_at IS NULL
            AND (t.expires_at IS NULL OR t.expires_at > ?) AND u.disabled_at IS NULL`,
         [workspaceSlug, tokenHash, now],

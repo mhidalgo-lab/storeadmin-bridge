@@ -251,3 +251,16 @@ worthless, so that traffic kept the server from ever being ready. Whoever finish
 
 **L-240 The answer of a call must come after its last request.** `Promise.all` answers at the first failure, and what still runs
 is cut off by the platform with its slot in hand.
+
+**L-241 A limit on failures can be spent by somebody else.** Each refused callback of a sign-in counted against the address it
+came from, and any web page can send its visitors to a callback. Count only what the visitor could have begun here.
+
+**L-242 "Not found" is the wrong answer to "not yet".** A person without a store login got no tools, so the message that says
+where to sign in could never appear. When something is hidden because it cannot work, ask whether the person can change that.
+
+**L-243 "Only the person themself" needs to know how they came.** The rule compared the actor with the owner of the token, but an
+owner can make an admin token in anybody's name and so be the actor. Where the point is that it is really that person, ask for
+something nobody else can issue.
+
+**L-244 A second table of secrets must be in every place that counts the first.** The server rotated both, and the setup script,
+which decides when the old key may go, looked at one. Search for the first table by name when a second one is added.

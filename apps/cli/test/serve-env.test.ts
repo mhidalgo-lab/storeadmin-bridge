@@ -85,6 +85,26 @@ describe('serve environment', () => {
       expect(fails({ ...BASE, [name]: 'private-value' })).toContain(`Unknown setting: ${name}`);
   });
 
+  it('reads the sign-in settings, and none means no provider', () => {
+    expect(parseServeEnv(BASE).app.identity).toMatchObject({ providers: [], allowDomains: [] });
+    const c = parseServeEnv({
+      ...BASE,
+      SAB_GITHUB_CLIENT_ID: 'id',
+      SAB_GITHUB_CLIENT_SECRET: 'private-value',
+      SAB_LOGIN_ALLOW_DOMAINS: 'example.com',
+      SAB_SESSION_IDLE_MINUTES: '15',
+    });
+    expect(c.app.identity).toMatchObject({ allowDomains: ['example.com'], sessionIdleMs: 900_000 });
+    expect(c.app.identity?.providers.map((p) => p.kind)).toEqual(['github']);
+    expect(JSON.stringify(c.app)).not.toContain('private-value');
+  });
+
+  it('stops at a half configured provider', () => {
+    const message = fails({ ...BASE, SAB_GITHUB_CLIENT_SECRET: 'private-value' });
+    expect(message).toContain('SAB_GITHUB_CLIENT_ID');
+    expect(message).not.toContain('private-value');
+  });
+
   it('reads every form of the listen address', () => {
     expect(parseListen('8080')).toEqual({ host: '127.0.0.1', port: 8080 });
     expect(parseListen(':8080')).toEqual({ host: '127.0.0.1', port: 8080 });

@@ -132,7 +132,7 @@ describe('the MCP endpoint', () => {
     const p = await t.person();
     await t.post('harbor', p.token, listTools);
     const { workspace } = p;
-    const stored = () => t.storage.profiles.get(workspace.id, workspace.credentialId, 1);
+    const stored = () => t.storage.profiles.get(workspace.id, workspace.credentialId as string, 1);
     await expect.poll(stored).toBeDefined();
     const res = await t.post('harbor', p.token, call('whoami', { refresh: true }));
     expect(res.status).toBe(200);

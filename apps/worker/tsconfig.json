@@ -1,6 +1,8 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "hono/jsx",
     "types": [],
     "lib": ["es2023", "webworker"],
     "resolveJsonModule": true,
@@ -10,6 +12,7 @@
       "@storeadmin-bridge/core": ["../../packages/core/src/index.ts"],
       "@storeadmin-bridge/storage": ["../../packages/storage/src/index.ts"],
       "@storeadmin-bridge/storage-d1": ["../../packages/storage-d1/src/index.ts"],
+      "@storeadmin-bridge/admin-ui": ["../../packages/admin-ui/src/index.ts"],
       "@storeadmin-bridge/auth": ["../../packages/auth/src/index.ts"],
       "@storeadmin-bridge/http-app": ["../../packages/http-app/src/index.ts"]
     }

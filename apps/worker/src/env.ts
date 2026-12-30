@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Worker's settings (ADR-0018). Names and meaning follow `serve` (ADR-0016). Those that only make sense for a
 // process are refused with the reason, and unknown SAB_* names as everywhere.
+import {
+  IDENTITY_ENV_KEYS,
+  type IdentityConfig,
+  IdentityConfigError,
+  parseIdentityConfig,
+} from '@storeadmin-bridge/auth';
 import { DEFAULT_CONCURRENCY, DEFAULT_LIMITS, MAX_CONCURRENCY } from '@storeadmin-bridge/core';
 import {
   type AppConfig,
@@ -34,6 +40,8 @@ export const WORKER_ENV_KEYS = [
   'SAB_LOG_LEVEL',
   'SAB_TEST_MODE',
   'SAB_PLAN',
+  // Sign-in with identity providers (ADR-0019); client secrets are secrets of the Worker.
+  ...IDENTITY_ENV_KEYS,
 ] as const;
 
 const NOT_ON_WORKERS: Readonly<Record<string, string>> = {
@@ -95,6 +103,18 @@ function publicUrl(value: string | undefined): string {
   return url.origin;
 }
 
+/** The sign-in settings, from variables and secrets alike; a half configured provider names what is missing. */
+function identityFrom(env: WorkerEnv, testMode: boolean): IdentityConfig {
+  const values: Record<string, string | undefined> = {};
+  for (const name of IDENTITY_ENV_KEYS) values[name] = text(env, name);
+  try {
+    return parseIdentityConfig(values, { testMode });
+  } catch (error) {
+    if (error instanceof IdentityConfigError) throw new WorkerConfigError(error.message);
+    throw error;
+  }
+}
+
 /** Reads and checks the settings. Throws `WorkerConfigError`. */
 export function parseWorkerEnv(env: WorkerEnv): WorkerConfig {
   const names = Object.keys(env).filter((k) => k.startsWith('SAB_'));
@@ -119,9 +139,11 @@ export function parseWorkerEnv(env: WorkerEnv): WorkerConfig {
     );
   const plan = PLANS[oneOf(env, 'SAB_PLAN', ['free', 'paid'], 'free')];
   const callBudget = int(env, 'SAB_CALL_BUDGET', plan.callBudget, plan.maxCallBudget);
+  const testMode = oneOf(env, 'SAB_TEST_MODE', ['true', 'false'], 'false') === 'true';
   const app: AppConfig = {
     publicUrl: publicUrl(text(env, 'SAB_PUBLIC_URL')),
-    testMode: oneOf(env, 'SAB_TEST_MODE', ['true', 'false'], 'false') === 'true',
+    testMode,
+    identity: identityFrom(env, testMode),
     allowedDomains,
     allowPrivateAddresses: false,
     limits: { ...DEFAULT_LIMITS, maxResponseBytes: plan.responseBytes, callBudget },

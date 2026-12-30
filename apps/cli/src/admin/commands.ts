@@ -162,8 +162,9 @@ async function secretBody(c: Ctx, kind: string, username: string | undefined): P
 
 const USER_COLUMNS = ['id', 'email', 'name', 'role', 'disabledAt'];
 const CREDENTIAL_COLUMNS = ['id', 'name', 'authKind', 'username', 'hint', 'validation'];
-const WORKSPACE_COLUMNS = ['id', 'slug', 'name', 'packs', 'customerData', 'storeView'];
+const WORKSPACE_COLUMNS = ['id', 'slug', 'name', 'mode', 'packs', 'customerData', 'storeView'];
 const TOKEN_COLUMNS = ['id', 'kind', 'name', 'userId', 'workspaceId', 'expiresAt', 'revokedAt', 'lastUsedAt'];
+const LOGIN_COLUMNS = ['id', 'workspaceId', 'userId', 'authKind', 'expiresAt', 'updatedAt'];
 const AUDIT_COLUMNS = ['at', 'kind', 'action', 'outcome', 'userId', 'workspaceId', 'targetId', 'errorCode'];
 
 const users: Command[] = [
@@ -177,7 +178,25 @@ const users: Command[] = [
     },
   },
   { words: 'user list', usage: '', run: async (c) => printList(c, await all(c, '/users'), USER_COLUMNS) },
-  { words: 'user show', usage: '<id or email>', args: 1, run: async (c) => print(c, await user(c, arg(c))) },
+  {
+    words: 'user show',
+    usage: '<id or email>',
+    args: 1,
+    async run(c) {
+      const found = await user(c, arg(c));
+      const { identity } = await call(c, 'GET', `/users/${id(found)}/identity`);
+      return print(c, { ...found, identity });
+    },
+  },
+  {
+    words: 'user unbind',
+    usage: '<id or email>',
+    args: 1,
+    async run(c) {
+      await call(c, 'POST', `/users/${id(await user(c, arg(c)))}/unbind`);
+      return done(c, 'The identity was removed and their sessions ended.');
+    },
+  },
   {
     words: 'user update',
     usage: '<id or email> [--name <name>] [--role <role>] [--disabled | --no-disabled]',
@@ -303,13 +322,22 @@ const workspaces: Command[] = [
   {
     words: 'workspace add',
     usage:
-      '--slug <slug> --name <name> --credential <id or name> [--store-view <code>] [--packs <a,b>] [--customer-data]',
-    flags: { slug: 'string', ...WORKSPACE_FLAGS },
+      '--slug <slug> --name <name> (--credential <id or name> | --personal --store <id or name>) [--store-view <code>] [--packs <a,b>] [--customer-data]',
+    flags: { slug: 'string', personal: 'boolean', store: 'string', ...WORKSPACE_FLAGS },
     async run(c) {
+      const personal = bool(c, 'personal') === true;
+      if (personal && str(c, 'credential') !== undefined)
+        throw new UsageError('A personal workspace has no --credential: each person adds their own login.');
+      if (!personal && str(c, 'store') !== undefined) throw new UsageError('--store goes with --personal.');
+      const slug = required(c, 'slug');
+      const name = required(c, 'name');
+      const signIn = personal
+        ? { mode: 'personal', storeId: id(await store(c, required(c, 'store'))) }
+        : { credentialId: id(await credential(c, required(c, 'credential'))) };
       const body = given({
-        slug: required(c, 'slug'),
-        name: required(c, 'name'),
-        credentialId: id(await credential(c, required(c, 'credential'))),
+        slug,
+        name,
+        ...signIn,
         storeView: str(c, 'storeView'),
         packs: many(c, 'packs'),
         customerData: bool(c, 'customerData'),
@@ -557,6 +585,38 @@ const workspaceExtensions: Command[] = [
   },
 ];
 
+const signIns: Command[] = [
+  {
+    words: 'session end-all',
+    usage: '[--yes]',
+    flags: { yes: 'boolean' },
+    async run(c) {
+      const ask = 'Sign every browser out of the panel, yours included? Tokens keep working.';
+      if (!(await confirmed(c, ask))) return 1;
+      return print(c, await call(c, 'POST', '/sessions/end-all'));
+    },
+  },
+  {
+    words: 'personal-login list',
+    usage: '[--workspace <slug>] [--user <email>]',
+    flags: { workspace: 'string', user: 'string' },
+    async run(c) {
+      const workspaceId = await optional(c, str(c, 'workspace'), workspace);
+      const userId = await optional(c, str(c, 'user'), user);
+      return printList(c, await all(c, '/personal-credentials', { workspaceId, userId }), LOGIN_COLUMNS);
+    },
+  },
+  {
+    words: 'personal-login delete',
+    usage: '<id>',
+    args: 1,
+    async run(c) {
+      await call(c, 'DELETE', `/personal-credentials/${encodeURIComponent(arg(c))}`);
+      return done(c, 'The personal login was deleted.');
+    },
+  },
+];
+
 const GRANT_FLAGS: FlagSpec = {
   packs: 'many',
   extensions: 'many',
@@ -758,6 +818,7 @@ const keys: Command[] = [
 
 export const COMMANDS: readonly Command[] = [
   ...users,
+  ...signIns,
   ...stores,
   ...workspaces,
   ...extensions,

@@ -117,6 +117,32 @@ setting of the lists above stops its start, except the first three for the whole
 
 `SAB_CONCURRENCY` then counts for each credential, for everybody together; one person can hold all but one of them.
 
+## Sign-in with identity providers
+
+For `serve` and the Worker. Without a provider there is no panel and everything else works as before. Client secrets come
+from the environment (`serve`) or are secrets of the Worker, never `vars`. A provider that is half set stops the start.
+The redirect address to register with Google, GitHub or your OpenID Connect provider is
+`<SAB_PUBLIC_URL>/auth/callback/<google, github or oidc>`.
+
+Every enabled provider is trusted for every verified email address: enable only providers that check who owns it.
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `SAB_GOOGLE_CLIENT_ID`, `SAB_GOOGLE_CLIENT_SECRET` | Sign in with Google | |
+| `SAB_GOOGLE_HOSTED_DOMAIN` | Only accounts of this Google Workspace domain | any |
+| `SAB_GITHUB_CLIENT_ID`, `SAB_GITHUB_CLIENT_SECRET` | Sign in with a GitHub OAuth app. Only the primary, verified address counts | |
+| `SAB_OIDC_ISSUER`, `SAB_OIDC_CLIENT_ID`, `SAB_OIDC_CLIENT_SECRET` | One OpenID Connect provider. The issuer is `https`, written exactly as the provider states it | |
+| `SAB_OIDC_LABEL` | Text of its button | `Single sign-on` |
+| `SAB_OIDC_SCOPES` | Scopes to ask for, with `openid` | `openid email profile` |
+| `SAB_CF_ACCESS_TEAM`, `SAB_CF_ACCESS_AUD` | Cloudflare Access in front of the server: your team name and the Application Audience tag | |
+| `SAB_LOGIN_ALLOW_DOMAINS` | Email domains, separated by commas, whose people become members by signing in | none |
+| `SAB_LOGIN_REQUIRE_AMR`, `SAB_LOGIN_REQUIRE_ACR` | A sign-in must carry one of these values, separated by commas. GitHub sends neither | not checked |
+| `SAB_REAUTH_REQUIRE_PROOF` | `true` refuses sensitive changes when the provider cannot prove a recent sign-in | `false` |
+| `SAB_SESSION_IDLE_MINUTES` | A session ends after this long without a request, 5 to 1440 | 30 |
+| `SAB_SESSION_MAX_HOURS` | A session ends this long after sign-in, 1 to 168 | 12 |
+
+With `SAB_TEST_MODE=true` the issuer may be an `http` address on this computer.
+
 ## On Cloudflare
 
 The same server on a Worker with D1: [guide](../guide/cloudflare.md). `pnpm cf:setup` writes what it needs. Variables go in
