@@ -387,7 +387,7 @@ describe('run again', () => {
     await expect(setup()).rejects.toThrow(/does not open/);
     rmSync(path);
     await expect(setup()).rejects.toThrow(/--key-file/);
-    expect(existsSync(path)).toBe(false);
+    expect(readdirSync(dir)).not.toContain('.sab-master-key.env');
     expect(account.secrets.size).toBe(0);
     writeFileSync(path, right);
     await setup();
