@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import { CRONS, purgesOn, SCHEDULE_CRON } from '../src/crons.ts';
-import { SUBREQUESTS } from '../src/plans.ts';
+import { D1_COST, SUBREQUESTS } from '../src/plans.ts';
+import { ROTATE_CALLS } from '../src/rotation.ts';
 import { PURGE_BATCH, PURGE_MAX_BATCHES, purgeOnce, runScheduled } from '../src/scheduled.ts';
 import { world } from './world.ts';
 
 const at = (time: string) => Date.parse(`2026-12-30T${time}Z`);
 
 describe('the Cron Trigger', () => {
-  it('is the one of the configuration, and purges in the first run after 03:00 UTC', () => {
+  it('is the one of the configuration, and purges from 03:00 to 03:59 UTC', () => {
     expect(CRONS).toEqual([SCHEDULE_CRON]);
     expect(purgesOn(SCHEDULE_CRON, at('03:00:00'))).toBe(true);
-    expect(purgesOn(SCHEDULE_CRON, at('03:10:00'))).toBe(false);
+    expect(purgesOn(SCHEDULE_CRON, at('03:50:00'))).toBe(true);
     expect(purgesOn(SCHEDULE_CRON, at('04:00:00'))).toBe(false);
     expect(purgesOn('', at('12:00:00'))).toBe(true);
   });
@@ -43,7 +44,7 @@ describe('the Cron Trigger', () => {
     await purgeOnce(w.runtime, Date.now());
     expect(calls).toHaveLength(2 * PURGE_MAX_BATCHES);
     // The purge, the heaviest rotation step (rotation.test.ts) and the migration check of a start.
-    expect(calls.length + 20 + 2).toBeLessThan(SUBREQUESTS.free);
+    expect(calls.length + ROTATE_CALLS + D1_COST.perStart).toBeLessThan(SUBREQUESTS.free);
   });
 
   it('runs the other job when one fails, and fails the run', async () => {

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // What a connected store is and which endpoints this credential may read (ADR-0013). Built from the store's own
 // answers. Each source may fail alone: what is not known never hides a tool.
+
 import { z } from 'zod';
 import type { ToolContext, UpstreamGate } from '../context.ts';
 import { ErrorCode, isSabError, SabError } from '../errors.ts';
 import type { Operation } from '../extensions/manifest.ts';
 import { readCapped } from '../http/read.ts';
+import { together } from '../together.ts';
 import { statusError } from './admin-login.ts';
 import { at } from './answer.ts';
 import { type Connection, connectionKey } from './connection.ts';
@@ -200,7 +202,7 @@ export async function readProfile(
   ] as const;
   const [version, modules, graphql] =
     slot === undefined
-      ? await Promise.all([readers[0](), readers[1](), readers[2]()])
+      ? await together([readers[0](), readers[1](), readers[2]()])
       : [await readers[0](), await readers[1](), await readers[2]()];
   const looksSame =
     (version === undefined || version.version === previous?.version) &&

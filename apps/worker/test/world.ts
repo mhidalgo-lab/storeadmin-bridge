@@ -185,6 +185,8 @@ const message = (token: string, method: string, params: Record<string, unknown>)
       'content-type': 'application/json',
       accept: 'application/json, text/event-stream',
       authorization: `Bearer ${token}`,
+      // As on Cloudflare: with an address, its failed sign-ins are asked for.
+      'cf-connecting-ip': '192.0.2.1',
     },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   });

@@ -18,7 +18,7 @@ export const D1_COST = Object.freeze({
   /** The first request of an isolate: the migrations are checked. */
   perStart: 2,
   /** A tool call that sends nothing to the store, on a token not seen for a minute, with one extension to read. */
-  perCall: 8,
+  perCall: 9,
   /** Every request to the store: its slots taken and given back, with the pause when the store asks for one. */
   perStoreRequest: 2,
   /** Every time no slot is free, for a store request or for a sign-in. */
@@ -43,8 +43,8 @@ export interface PlanGate {
   readonly maxRefusals: number;
 }
 
-/** The slots not found by one gate, and its place in line given back. A tool call and a look each have a gate. */
-const waiting = (gate: PlanGate): number => (gate.maxRefusals + 1) * D1_COST.perRefusal + 1;
+/** The slots not found by one gate, once letting others go first, and its place in line given back. A tool call and a look each have a gate. */
+const waiting = (gate: PlanGate): number => (gate.maxRefusals + 2) * D1_COST.perRefusal + 1;
 
 /** A look goes on beside a tool call on Paid only: Free looks when a client asks for the list of tools. */
 const LOOKS_BESIDE_CALLS = { free: false, paid: true } as const;
@@ -66,10 +66,14 @@ export function heaviestCall(plan: PlanName, callBudget: number, gate: PlanGate)
     : start + Math.max(call, look) + signIn(gate, 1);
 }
 
+/** Kept free, for what nobody has thought of. */
+const RESERVE = 2;
+
 /** The largest budget whose heaviest invocation fits the plan. */
 export function derivedCallBudget(plan: PlanName, gate: PlanGate): number {
   let budget = 1;
-  while (budget < MOST_CALL_BUDGET && heaviestCall(plan, budget + 1, gate) <= SUBREQUESTS[plan]) budget++;
+  while (budget < MOST_CALL_BUDGET && heaviestCall(plan, budget + 1, gate) <= SUBREQUESTS[plan] - RESERVE)
+    budget++;
   return budget;
 }
 
@@ -87,7 +91,7 @@ export interface PlanPreset {
 
 const FREE_BYTES = 1_048_576;
 /** Free cannot afford to ask often. */
-const FREE_GATE: PlanGate = { pollMs: 1_000, maxWaitMs: 3_000, maxRefusals: 2 };
+const FREE_GATE: PlanGate = { pollMs: 1_500, maxWaitMs: 3_000, maxRefusals: 1 };
 const PAID_GATE: PlanGate = { pollMs: 300, maxWaitMs: 5_000, maxRefusals: 100 };
 
 export const PLANS: Readonly<Record<PlanName, PlanPreset>> = Object.freeze({

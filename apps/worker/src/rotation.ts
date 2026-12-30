@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Master-key rotation on the Cron Trigger (ADR-0018). While `SAB_MASTER_KEY_PREVIOUS` is set, each run re-wraps a few
 // credentials still on an older key and records where it stopped. The run is small on purpose: Free allows 10 ms of CPU
-// and 50 subrequests, and a run makes 2n + 4 calls to D1 at most for n credentials.
+// and 50 subrequests, and a run makes `ROTATE_CALLS` calls to D1 at most.
 import {
   parseRotationStatus,
   ROTATION_STATUS_KEY,
@@ -12,6 +12,8 @@ import {
 import type { WorkerRuntime } from './boot.ts';
 
 export const ROTATE_PER_RUN = 8;
+/** Measured by its test. */
+export const ROTATE_CALLS = 2 * ROTATE_PER_RUN + 4;
 /** After a pass that left credentials behind, the next one waits this long, unless the keys change. */
 export const RETRY_AFTER_ATTENTION_MS = 60 * 60 * 1000;
 

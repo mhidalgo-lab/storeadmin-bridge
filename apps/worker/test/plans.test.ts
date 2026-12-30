@@ -140,6 +140,19 @@ describe('what one invocation costs in calls to D1', () => {
     );
   });
 
+  it('has room for the sign-in of an admin user in the dearest tool', async () => {
+    const w = await world({ SAB_PLAN: 'free' });
+    await useAdmin(w);
+    const token = await w.person();
+    w.count.reset();
+    const answer = await w.call(token, 'get_stock', { sku: 'MUG-1' });
+    expect(answer).not.toContain('SAB_BUDGET_EXHAUSTED');
+    expect(answer).not.toContain('"isError":true');
+    expect(w.started + w.count.d1 + w.count.store).toBeLessThanOrEqual(
+      heaviestCall('free', PLANS.free.callBudget, PLANS.free.gate),
+    );
+  });
+
   it('offers every built-in tool on Free', () => {
     const costs = builtInRegistry()
       .list()

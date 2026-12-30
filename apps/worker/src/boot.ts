@@ -81,6 +81,8 @@ export async function bootRuntime(env: WorkerEnv, options: BootOptions = {}): Pr
     },
     reportsPlainHttp: (request) => new URL(request.url).protocol === 'http:',
     awaitsAcrossRequests: false,
+    // Free may write 100,000 rows a day. Enough to block an address (30 failures a minute) three times over.
+    failureWrites: { burst: 100, perMinute: 10 },
     gate: gateOptions(config.plan, config.app.limits),
   };
   if (config.app.testMode)
@@ -97,9 +99,9 @@ const BOOT_POLL_MS = 25;
 
 type State =
   | { readonly kind: 'idle' }
-  | { readonly kind: 'booting'; readonly since: number }
+  | { readonly kind: 'booting' }
   | { readonly kind: 'ready'; readonly runtime: WorkerRuntime }
-  | { readonly kind: 'failed'; readonly until: number; readonly pause: number };
+  | { readonly kind: 'failed'; readonly until: number };
 
 export type BootResult =
   | { readonly ok: true; readonly runtime: WorkerRuntime }
@@ -114,8 +116,8 @@ export interface BootClock {
 /** The start of one isolate: `get()` never hands a request a promise that another request made. */
 export class IsolateBoot {
   #state: State = { kind: 'idle' };
-  /** Counts the tries: only the newest one may set the state. */
-  #tries = 0;
+  /** The pause after the last failure; it grows until a start succeeds. */
+  #pause = 0;
   readonly #boot: (env: WorkerEnv) => Promise<WorkerRuntime>;
   readonly #now: () => number;
   readonly #sleep: (ms: number) => Promise<void>;
@@ -129,19 +131,21 @@ export class IsolateBoot {
   }
 
   async get(env: WorkerEnv): Promise<BootResult> {
-    // A start older than the wait counts as lost: its request may have been cancelled.
-    while (this.#state.kind === 'booting' && this.#now() < this.#state.since + BOOT_WAIT_MS)
-      await this.#sleep(BOOT_POLL_MS);
+    // Each request waits for one fixed time, whoever else begins meanwhile: the start it waits for may be lost with its
+    // request.
+    const deadline = this.#now() + BOOT_WAIT_MS;
+    while (this.#state.kind === 'booting' && this.#now() < deadline) await this.#sleep(BOOT_POLL_MS);
     const state = this.#state;
     if (state.kind === 'ready') return { ok: true, runtime: state.runtime };
     const now = this.#now();
     if (state.kind === 'failed' && now < state.until) return { ok: false, retryAfterMs: state.until - now };
-    const pause = state.kind === 'failed' ? Math.min(state.pause * 2, BOOT_BACKOFF_MAX_MS) : BOOT_BACKOFF_MS;
-    const mine = ++this.#tries;
-    this.#state = { kind: 'booting', since: now };
+    this.#state = { kind: 'booting' };
     try {
       const runtime = await this.#boot(env);
-      if (this.#tries === mine) this.#state = { kind: 'ready', runtime };
+      // The first one that is done serves everybody, however slow it was.
+      const kept = this.#ready();
+      if (kept !== undefined) return { ok: true, runtime: kept };
+      this.#state = { kind: 'ready', runtime };
       return { ok: true, runtime };
     } catch (error) {
       // A configuration message names settings only. Any other goes through the log redaction, cut short.
@@ -149,11 +153,23 @@ export class IsolateBoot {
         error instanceof WorkerConfigError
           ? error.message
           : `the Worker could not start (${error instanceof Error ? redact(error.message).slice(0, 300) : 'error'}); check the D1 binding and the deployment`;
-      if (this.#tries === mine) this.#state = { kind: 'failed', until: this.#now() + pause, pause };
+      // Another start may have succeeded, or failed a moment ago: one failure of several side by side makes the pause longer.
+      const kept = this.#ready();
+      const failedAt = this.#now();
+      const known = this.#state as State;
+      if (kept === undefined && !(known.kind === 'failed' && failedAt < known.until)) {
+        this.#pause = Math.min(Math.max(this.#pause * 2, BOOT_BACKOFF_MS), BOOT_BACKOFF_MAX_MS);
+        this.#state = { kind: 'failed', until: failedAt + this.#pause };
+      }
       this.#log(
         JSON.stringify({ ts: new Date().toISOString(), level: 'error', msg: `start failed: ${why}` }),
       );
-      return { ok: false, retryAfterMs: pause };
+      return kept === undefined ? { ok: false, retryAfterMs: this.#pause } : { ok: true, runtime: kept };
     }
+  }
+
+  /** Asked again after a wait: the state may have changed meanwhile. */
+  #ready(): WorkerRuntime | undefined {
+    return this.#state.kind === 'ready' ? this.#state.runtime : undefined;
   }
 }

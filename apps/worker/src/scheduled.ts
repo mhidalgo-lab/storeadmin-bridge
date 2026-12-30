@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// The jobs of the Cron Trigger (ADR-0018): a step of key rotation at every run, and once a day the purge of old audit
+// The jobs of the Cron Trigger (ADR-0018): a step of key rotation at every run, and in one hour of the day the purge of old audit
 // rows and ended limits. Both are bounded so that one run fits the Free plan; what is left waits for the next one.
 import type { WorkerRuntime } from './boot.ts';
 import { purgesOn } from './crons.ts';
 import { rotateOnce } from './rotation.ts';
 
 /** Rows per DELETE, and DELETEs per kind and run: one D1 call each. */
-export const PURGE_BATCH = 500;
+export const PURGE_BATCH = 2_000;
 export const PURGE_MAX_BATCHES = 10;
 
 const DAY_MS = 86_400_000;

@@ -155,6 +155,25 @@ describe('the shared gate', () => {
     expect(w.clock.now() - before).toBe(100);
   });
 
+  it('stores a pause in whole milliseconds, whatever the store sent', async () => {
+    const w = world();
+    const pauses: number[] = [];
+    const g = createUpstreamGate(
+      {
+        take: w.store.take,
+        release: async (ids, pause) => {
+          if (pause !== undefined) pauses.push(pause.until);
+          await w.store.release(ids, pause);
+        },
+      },
+      {},
+      w.clock,
+    );
+    await (await g.enter('k1'))(1000.5);
+    expect(pauses).toHaveLength(1);
+    expect(Number.isInteger(pauses[0])).toBe(true);
+  });
+
   it('stops waiting at the time limit without keeping a slot', async () => {
     const w = world();
     const g = createUpstreamGate(

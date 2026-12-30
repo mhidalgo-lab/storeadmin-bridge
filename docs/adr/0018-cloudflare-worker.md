@@ -46,11 +46,14 @@ not open every secret: a wrong key shows at the first call. The addresses of sto
 **Client address**: `CF-Connecting-IP` only. Without it the limit of failed sign-ins blocks nobody. Do not call this Worker from
 another one through a service binding: that one chooses its headers. Plain `http` is refused when the public address is `https`.
 
+**Failed sign-ins** are counted and audited in the database up to 100 at once and then 10 a minute for each isolate, because Free
+may write 100,000 rows a day. The ones beyond that are refused all the same.
+
 **Outbound**: the `fetch` of the platform with `global_fetch_strictly_public`, no redirects. Host names are not resolved
 first; a Worker does not reach private networks.
 
 **Jobs.** One Cron Trigger every ten minutes, because an account on Free has five. Each run re-wraps a few credentials while
-`SAB_MASTER_KEY_PREVIOUS` is set. The first run after 03:00 UTC also purges old audit rows and ended limits, in bounded batches.
+`SAB_MASTER_KEY_PREVIOUS` is set. The runs from 03:00 to 03:59 UTC also purge old audit rows and ended limits, in bounded batches.
 `GET /admin/api/v1/key-rotation` and `admin key status` say when the previous key can be removed.
 
 **Setup.** `pnpm cf:setup` makes the database, the configuration (`apps/worker/wrangler.deploy.jsonc`, not in git), the master

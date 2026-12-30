@@ -51,6 +51,58 @@ describe('the start of an isolate', () => {
     await first;
   });
 
+  it('keeps a slow start, however many requests arrive meanwhile', async () => {
+    let starts = 0;
+    const time = { now: 0 };
+    const sleep = async (ms: number) => {
+      const until = time.now + ms;
+      while (time.now < until) await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    const boot = new IsolateBoot(
+      async () => {
+        starts++;
+        await sleep(2_600);
+        return RUNTIME;
+      },
+      { now: () => time.now, sleep },
+    );
+    const waited: number[] = [];
+    const requests: Promise<void>[] = [];
+    for (let tick = 0; tick < 1_200; tick++) {
+      if (tick % 50 === 0 && tick < 1_000) {
+        const from = time.now;
+        requests.push(
+          boot.get({}).then((r) => {
+            expect(r.ok).toBe(true);
+            waited.push(time.now - from);
+          }),
+        );
+      }
+      time.now += 10;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    await Promise.all(requests);
+    expect(Math.max(...waited)).toBeLessThanOrEqual(BOOT_WAIT_MS + 2_700);
+    expect(starts).toBeLessThanOrEqual(3);
+  });
+
+  it('counts failures side by side as one, and remembers those of a slow start', async () => {
+    let fail: Array<() => void> = [];
+    const t = isolate(() => new Promise((_, reject) => fail.push(() => reject(new Error('gone')))));
+    const all = [t.boot.get({}), t.boot.get({}), t.boot.get({})];
+    await expect.poll(() => fail.length).toBeGreaterThanOrEqual(2);
+    for (let i = 0; i < 3; i++) {
+      for (const f of fail) f();
+      fail = [];
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    for (const r of await Promise.all(all))
+      expect(r).toEqual({ ok: false, retryAfterMs: expect.any(Number) });
+    const r = await t.boot.get({});
+    expect(r).toMatchObject({ ok: false });
+    if (!r.ok) expect(r.retryAfterMs).toBeLessThanOrEqual(1_000);
+  });
+
   it('waits a growing pause after a failed start, up to a minute, and keeps the reason in the log', async () => {
     let starts = 0;
     const t = isolate(async () => {

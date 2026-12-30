@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // From an accepted manifest to tools (ADR-0014). The tools are ordinary ones: the same registry checks, client, limits
 // and envelope as built-in tools. A manifest only chooses among what is written here.
+
 import { z } from 'zod';
 import type { Row } from '../commerce/answer.ts';
 import { connectionKey } from '../commerce/connection.ts';
@@ -13,6 +14,7 @@ import { type Block, shapeResult } from '../output/result.ts';
 import { htmlToText, MAX_HTML_INPUT_CHARS } from '../output/text.ts';
 import type { ExtensionInfo, Pack } from '../registry.ts';
 import { defineStoreTool, type StoreCall } from '../store-tool.ts';
+import { together } from '../together.ts';
 import type { ToolDefinition, ToolOutput } from '../tool.ts';
 import { facts } from '../tools/catalog.ts';
 import { attempt, oneOf, PAGE, pageResult, storeViewId } from '../tools/shared.ts';
@@ -165,7 +167,7 @@ async function readLabels(
   const paramView = view ?? call.visible?.readIn.id;
   const of = new Map<string, ReadonlyMap<string, string>>();
   const notes: string[] = [];
-  await Promise.all(
+  await together(
     fields.map(async (field) => {
       const l = manifest.lookups?.[field];
       if (l === undefined) return;

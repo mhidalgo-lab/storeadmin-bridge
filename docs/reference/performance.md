@@ -23,6 +23,6 @@ more data gives longer answers, and those cost more.
 
 ## Requests
 
-One call to a tool makes 8 calls to D1, and 2 more for each request to the store. On Free, where one invocation may make 50
-subrequests, the heaviest one makes 48: `apps/worker/src/plans.ts` derives this and `apps/worker/test/plans.test.ts` measures
+One call to a tool makes 9 calls to D1, and 2 more for each request to the store. On Free, where one invocation may make 50
+subrequests, the heaviest one makes 47: `apps/worker/src/plans.ts` derives this and `apps/worker/test/plans.test.ts` measures
 its parts.

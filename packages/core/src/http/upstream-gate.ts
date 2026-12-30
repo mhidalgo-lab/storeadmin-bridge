@@ -144,7 +144,7 @@ export function createUpstreamGate(store: GateStore, policy: GatePolicy, clock: 
             const release: GiveBack = async (pauseMs = 0) => {
               const ids = held;
               held = [];
-              const until = clock.now() + Math.min(MAX_GATE_BACKOFF_MS, pauseMs);
+              const until = Math.ceil(clock.now() + Math.min(MAX_GATE_BACKOFF_MS, pauseMs));
               if (ids.length > 0)
                 await giveBack(ids, pauseMs > 0 ? { key: request.pauseKey, until } : undefined);
             };

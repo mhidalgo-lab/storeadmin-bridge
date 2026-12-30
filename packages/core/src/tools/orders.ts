@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+
 import { z } from 'zod';
 import type { Row } from '../commerce/answer.ts';
 import type { Filter } from '../commerce/request.ts';
@@ -8,6 +9,7 @@ import { defineOperation, type Operation } from '../extensions/manifest.ts';
 import { shapeResult } from '../output/result.ts';
 import type { Pack } from '../registry.ts';
 import { defineStoreTool, type StoreCall } from '../store-tool.ts';
+import { together } from '../together.ts';
 import type { ToolDefinition } from '../tool.ts';
 import { facts } from './catalog.ts';
 import {
@@ -407,7 +409,7 @@ const listOrderDocuments = defineStoreTool({
         }),
       ).rows;
     const common = ['increment_id', 'created_at'];
-    const [inv, shp, memo] = await Promise.all([
+    const [inv, shp, memo] = await together([
       attempt(read(invoices, [...common, 'state', 'grand_total'])),
       attempt(
         read(shipments, [

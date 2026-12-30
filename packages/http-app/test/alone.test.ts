@@ -231,3 +231,62 @@ it('requests of one call wait for each other, and not at the shared limit', asyn
   // Side by side, as many as one person may have.
   expect(most).toBe(2);
 });
+
+it('a call that fails early has given back every slot when it answers', async () => {
+  const slow = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  t = await testApp({
+    deps: {
+      fetch: async (url) => {
+        if (url.includes('/stockItems/')) return new Response('{"message":"no such"}', { status: 404 });
+        await slow(80);
+        return new Response('{"items":[],"total_count":0}');
+      },
+    },
+    config: { look: { besideCalls: false } },
+  });
+  const p = await t.person();
+  const taken: string[] = [];
+  const given: string[] = [];
+  const { take, release } = t.storage.limits;
+  Object.assign(t.storage.limits, {
+    take: async (...args: Parameters<typeof take>) => {
+      const got = await take(...args);
+      if (got.taken) taken.push(...got.leaseIds);
+      return got;
+    },
+    release: async (...args: Parameters<typeof release>) => {
+      given.push(...args[0]);
+      await release(...args);
+    },
+  });
+  const text = await (await t.post('harbor', p.token, call('get_stock', { sku: 'TYPO' }))).text();
+  expect(text).toContain('SAB_NOT_FOUND');
+  expect(taken.length).toBeGreaterThan(2);
+  expect(given).toEqual(expect.arrayContaining(taken));
+});
+
+it('failed sign-ins stop writing to the database at the limit of the host', async () => {
+  t = await testApp({
+    deps: { failureWrites: { burst: 5, perMinute: 2 }, clientAddress: (r) => r.headers.get('x-test') ?? '' },
+  });
+  let writes = 0;
+  const { hit } = t.storage.limits;
+  Object.assign(t.storage.limits, {
+    hit: (...args: Parameters<typeof hit>) => {
+      writes++;
+      return hit(...args);
+    },
+  });
+  await t.person();
+  const guess = async (n: number) => {
+    for (let i = 0; i < n; i++) {
+      const init = { headers: { 'x-test': `192.0.2.${i}` } };
+      expect((await t.post('harbor', `sabd_${'a'.repeat(43)}`, listTools, init)).status).toBe(401);
+    }
+  };
+  await guess(20);
+  expect(writes).toBe(5);
+  t.advance(60_000);
+  await guess(20);
+  expect(writes).toBe(7);
+});

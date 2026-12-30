@@ -79,6 +79,12 @@ export interface AppDeps {
   readonly awaitsAcrossRequests?: boolean;
   /** How a request waits for a slot of its store. Default: as in ADR-0016. */
   readonly gate?: Pick<GatePolicy, 'pollMs' | 'maxWaitMs' | 'leaseTtlMs' | 'maxRefusals'>;
+  /**
+   * Most failed sign-ins written to the database, for each process: `burst` at once and then `perMinute`. For hosts
+   * where writes are counted, so that somebody without a token cannot use them up. The others are refused all the same.
+   * Default: all of them.
+   */
+  readonly failureWrites?: { readonly burst: number; readonly perMinute: number };
   /** The host is closing: stops looks at a store that no request waits for. */
   readonly stopping?: AbortSignal;
   /** A trusted proxy says the client used plain http. */
