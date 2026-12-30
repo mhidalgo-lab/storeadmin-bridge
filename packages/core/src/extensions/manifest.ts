@@ -337,7 +337,7 @@ export function graphqlProblem(document: string, variables: readonly string[]): 
     if (depth < 0) return 'has unbalanced braces';
   }
   if (depth !== 0) return 'has unbalanced braces';
-  if (bodies !== 1 || !/^\s*query\b(?:\s+\w+)?\s*(?:\([^()]*\))?\s*$/.test(outside))
+  if (bodies !== 1 || !/^query\b(?:\s+\w+)?(?:\s*\([^()]*\))?$/.test(outside.trim()))
     return 'must be exactly one query';
   const declared = [...outside.matchAll(/\$(\w+)\s*:/g)].map((m) => m[1] as string).sort();
   if (declared.join() !== [...variables].sort().join()) return 'must declare exactly the variables in params';
