@@ -237,3 +237,17 @@ only bounds each of them.
 
 **L-236 Test the end of the process as a feature.** What runs when the server stops lost its audit row and kept its slots, and
 only a test with a store that never answers showed it. The library in between had stopped waiting at the abort.
+
+**L-237 Commands to paste are code without tests.** The first guide changed the master key with six shell lines. When one of them
+failed, the next ones overwrote the only copy of the old key. What can destroy something belongs in a script that stops, can be
+run again and has tests.
+
+**L-238 A rule about when something may begin belongs to the thing that begins it.** "No look at the store beside a call" was
+checked by one of two callers, and the test used the one tool that never reaches the other. The measured limit was wrong until
+the real platform refused a call.
+
+**L-239 Taking over from a slow start must not throw its result away.** Each request that lost patience made the start before it
+worthless, so that traffic kept the server from ever being ready. Whoever finishes first serves everybody.
+
+**L-240 The answer of a call must come after its last request.** `Promise.all` answers at the first failure, and what still runs
+is cut off by the platform with its slot in hand.

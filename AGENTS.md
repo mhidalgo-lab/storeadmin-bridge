@@ -9,6 +9,7 @@ Rules for anyone changing this repository, human or coding agent. They hold unle
 | `packages/core` | Everything domain and MCP: tools, registry, output contract, errors, limits. **Web runtime only.** |
 | `packages/storage`, `packages/auth`, `packages/http-app` | The team server: records, secrets and tokens, the HTTP app (ADR-0016). **Web runtime only.** |
 | `packages/storage-sqlite` | The SQLite driver, for Node. |
+| `packages/storage-d1`, `apps/worker` | The D1 driver and the Cloudflare Worker (ADR-0018). **Web runtime only.** `pnpm cf:setup` deploys it. |
 | `apps/cli` | `storeadmin-bridge`, the published npm package. Bundles core. Node only code goes here. |
 | `plugins/storeadmin-bridge` | The Claude Code plugin: server entry, commands and skills. |
 | `docker/` | The container image (distroless, non-root). |
