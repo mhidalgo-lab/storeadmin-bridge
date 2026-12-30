@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // What the host hands the app. The app keeps no module state: everything a request needs comes from here or from
 // storage (AGENTS.md rule 4).
-import type { Keyring } from '@storeadmin-bridge/auth';
+import type { IdentityConfig, Keyring } from '@storeadmin-bridge/auth';
 import type {
   Clock,
   ExtensionInfo,
@@ -44,6 +44,8 @@ export interface AppConfig extends StoreUrlPolicy {
   readonly requestTimeoutMs: number;
   readonly rateLimits: RateLimits;
   readonly auditRetentionDays: number;
+  /** Sign-in of the panel (ADR-0019): the enabled providers, who may sign in and the session limits. */
+  readonly identity?: IdentityConfig;
   /** How a store is looked at. Default: everything, in answers of up to 16 MiB. */
   readonly look?: {
     readonly endpoints?: boolean;
@@ -59,6 +61,8 @@ export interface AppDeps {
   readonly config: AppConfig;
   /** Outbound fetch to stores; redirects are never followed. */
   readonly fetch: FetchLike;
+  /** Reaches the identity providers. Default: the platform's, never following redirects. */
+  readonly identityFetch?: FetchLike;
   readonly clock: Clock;
   readonly random: Random;
   readonly logger: Logger;

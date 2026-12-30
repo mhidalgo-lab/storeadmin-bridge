@@ -127,7 +127,15 @@ describe('two connections on one file (two processes)', () => {
       T,
     );
     const ws = await a.workspaces.create(
-      { slug: 'w', name: 'W', storeId: st.id, credentialId: cred.id, packs: [], customerData: false },
+      {
+        slug: 'w',
+        name: 'W',
+        storeId: st.id,
+        mode: 'shared',
+        credentialId: cred.id,
+        packs: [],
+        customerData: false,
+      },
       T,
     );
     for (const n of [1, 2])

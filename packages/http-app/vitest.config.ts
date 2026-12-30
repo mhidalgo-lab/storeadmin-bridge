@@ -9,6 +9,7 @@ export default defineProject({
     alias: {
       '@storeadmin-bridge/core': src('core'),
       '@storeadmin-bridge/storage': src('storage'),
+      '@storeadmin-bridge/admin-ui': src('admin-ui'),
       '@storeadmin-bridge/auth': src('auth'),
       '@storeadmin-bridge/storage-sqlite': src('storage-sqlite'),
     },

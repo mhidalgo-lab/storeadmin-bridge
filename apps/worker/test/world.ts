@@ -111,6 +111,7 @@ async function start(workerEnv: WorkerEnv, seed: boolean): Promise<World> {
         slug: 'harbor',
         name: 'harbor',
         storeId: store.id,
+        mode: 'shared',
         credentialId: id,
         packs: PACKS,
         customerData: false,

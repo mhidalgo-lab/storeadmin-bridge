@@ -6,7 +6,7 @@
 //
 // Unlike `serve`, the start does not open every secret or check every store address: a wrong key shows at the first
 // call, and addresses are checked at each request.
-import { KeyError, type Keyring, loadKeyring } from '@storeadmin-bridge/auth';
+import { assuranceWarnings, KeyError, type Keyring, loadKeyring } from '@storeadmin-bridge/auth';
 import {
   createLogger,
   type Logger,
@@ -87,6 +87,8 @@ export async function bootRuntime(env: WorkerEnv, options: BootOptions = {}): Pr
   };
   if (config.app.testMode)
     logger.warn('SAB_TEST_MODE is on: loopback stores are allowed. Never use this in production.');
+  if (config.app.identity !== undefined)
+    for (const warning of assuranceWarnings(config.app.identity)) logger.warn(warning);
   return { config, deps, app: createApp(deps) };
 }
 

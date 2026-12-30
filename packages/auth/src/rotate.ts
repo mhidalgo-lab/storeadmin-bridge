@@ -3,10 +3,16 @@
 // (abort, crash, error) is safe: each row is updated on its own and rows already on the current key are not listed again.
 // A row that cannot be re-wrapped (a key version that is not configured, a record that does not open) is reported and
 // skipped: one bad row never stops the others. A row changed while the run was reading it is left alone.
-import { type Storage, StorageError } from '@storeadmin-bridge/storage';
+import {
+  type Page,
+  type PageRequest,
+  type SealedSecret,
+  type Storage,
+  StorageError,
+} from '@storeadmin-bridge/storage';
 import { KeyError, type KeyErrorCode, type Keyring } from './keyring.ts';
 import { rewrap } from './seal.ts';
-import { credentialAad } from './secrets.ts';
+import { credentialAad, personalAad } from './secrets.ts';
 
 export interface RotateOptions {
   /** Rows per page, 1-100; default 50. */
@@ -39,8 +45,46 @@ export interface RotateResult {
   readonly next?: string;
 }
 
+interface Row {
+  readonly id: string;
+  readonly storeId: string;
+  readonly sealed: SealedSecret;
+  aad(storeUrl: string): string;
+}
+
+/** The cursor of a run in the second table says so. */
+const PERSONAL = 'personal:';
+
+/** The shared credentials and then the logins of people, as one list. */
+async function listOld(
+  storage: Pick<Storage, 'credentials' | 'personalCredentials'>,
+  kv: number,
+  limit: number,
+  after: string | undefined,
+): Promise<Page<Row>> {
+  const request = (cursor: string | undefined): PageRequest => ({
+    limit,
+    ...(cursor ? { after: cursor } : {}),
+  });
+  if (after?.startsWith(PERSONAL) !== true) {
+    const page = await storage.credentials.listNotWrappedWith(kv, request(after));
+    return {
+      items: page.items.map((c) => ({ ...c, aad: (storeUrl) => credentialAad({ ...c, storeUrl }) })),
+      next: page.next ?? PERSONAL,
+    };
+  }
+  const page = await storage.personalCredentials.listNotWrappedWith(
+    kv,
+    request(after.slice(PERSONAL.length)),
+  );
+  return {
+    items: page.items.map((c) => ({ ...c, aad: (storeUrl) => personalAad({ ...c, storeUrl }) })),
+    ...(page.next === undefined ? {} : { next: PERSONAL + page.next }),
+  };
+}
+
 export async function rotateCredentials(
-  storage: Pick<Storage, 'credentials' | 'stores'>,
+  storage: Pick<Storage, 'credentials' | 'personalCredentials' | 'stores'>,
   keyring: Keyring,
   options: RotateOptions = {},
 ): Promise<RotateResult> {
@@ -52,20 +96,22 @@ export async function rotateCredentials(
   const max = options.maxRows === undefined ? undefined : Math.max(1, Math.trunc(options.maxRows));
   for (;;) {
     if (options.signal?.aborted) break;
-    const page = await storage.credentials.listNotWrappedWith(keyring.current.version, {
-      // Whole pages only, so that the cursor of a page is where the next run goes on.
-      limit: max === undefined ? limit : Math.min(limit, max - seen),
-      ...(after !== undefined ? { after } : {}),
-    });
+    // Whole pages only, so that the cursor of a page is where the next run goes on.
+    const size = max === undefined ? limit : Math.min(limit, max - seen);
+    const inPersonal = after?.startsWith(PERSONAL) === true;
+    const page = await listOld(storage, keyring.current.version, size, after);
     for (const credential of page.items) {
       if (options.signal?.aborted) return { rewrapped: done, failed };
       // A record whose store is gone was tampered with: it then does not open, and is reported.
       const store = await storage.stores.get(credential.storeId);
       try {
-        const aad = credentialAad({ ...credential, storeUrl: store?.url ?? '' });
-        const sealed = await rewrap(keyring, credential.sealed, aad);
+        const sealed = await rewrap(keyring, credential.sealed, credential.aad(store?.url ?? ''));
         // Only while the row still holds what was wrapped again: a secret replaced meanwhile is newer and stays.
-        const applied = await storage.credentials.rewrap(credential.id, sealed, credential.sealed);
+        const applied = await (inPersonal ? storage.personalCredentials : storage.credentials).rewrap(
+          credential.id,
+          sealed,
+          credential.sealed,
+        );
         if (!applied) continue; // changed meanwhile: not counted; listed again by the next run if still on an old key
       } catch (error) {
         if (error instanceof KeyError) {

@@ -189,6 +189,85 @@ describe('admin on the database', () => {
   });
 });
 
+describe('admin of people who sign in', () => {
+  it('makes a personal workspace, unbinds, ends sessions and takes a personal login away', async () => {
+    const env = local('signin.db');
+    await ok(env, 'init --name Ada --email ada@example.com');
+    await setUp(env);
+    await ok(env, 'workspace add --slug own --name Own --personal --store shop');
+    expect(await json(env, 'workspace show own')).toMatchObject({ mode: 'personal' });
+    expect(await ok(env, 'workspace list')).toMatch(/MODE[\s\S]*personal/);
+    for (const args of [
+      'workspace add --slug x --name X --personal --credential main',
+      'workspace add --slug x --name X --personal',
+      'workspace add --slug x --name X --store shop',
+    ])
+      expect((await run(env, args)).code, args).toBe(2);
+
+    await ok(env, 'grant add --workspace own --user bo@example.com');
+    const refused = await run(env, 'token create --user bo@example.com --workspace own --name laptop');
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain('Only the person can make a token for a personal workspace, in the panel.');
+    expect(refused.err).toContain('My workspaces');
+
+    // What only the panel makes is written to the database.
+    const storage = openSqliteStorage(env['SAB_DATABASE'] as string);
+    const now = Date.now();
+    const bo = (await storage.users.list({ limit: 10 })).items.find((u) => u.email === 'bo@example.com');
+    const own = await storage.workspaces.bySlug('own');
+    const identity = await storage.identities.bind(
+      { userId: bo?.id as string, provider: 'github', subject: 'sub-7', email: 'bo@example.com' },
+      now,
+    );
+    const signIn = () =>
+      storage.sessions.create(
+        {
+          userId: identity.userId,
+          identityId: identity.id,
+          provider: 'github',
+          secretHash: 'c'.repeat(64),
+          authenticatedAt: now,
+          expiresAt: now + 60_000,
+        },
+        now,
+      );
+    await signIn();
+    const login = `pcr_${'a'.repeat(26)}`;
+    await storage.personalCredentials.set(
+      {
+        id: login,
+        workspaceId: own?.id as string,
+        userId: identity.userId,
+        storeId: own?.storeId as string,
+        authKind: 'bearer',
+        sealed: (await storage.credentials.list()).items[0]?.sealed as never,
+        hint: '…0000',
+      },
+      null,
+      now,
+    );
+
+    expect(await ok(env, 'user show bo@example.com')).toContain('provider: github');
+    expect((await json(env, 'user show bo@example.com')).identity).toMatchObject({ provider: 'github' });
+    expect(await json(env, 'user show ada@example.com')).not.toHaveProperty('identity');
+
+    expect((await run(env, 'session end-all', 'n\n')).code).toBe(1);
+    expect(await json(env, 'session end-all --yes')).toEqual({ ended: 1 });
+    await signIn();
+    await ok(env, 'user unbind bo@example.com');
+    expect(await storage.identities.byUser(identity.userId)).toBeUndefined();
+    expect(await json(env, 'session end-all --yes')).toEqual({ ended: 0 });
+    expect((await run(env, 'user unbind bo@example.com')).err).toContain('SAB_NOT_FOUND');
+
+    expect(await ok(env, 'personal-login list --workspace own --user bo@example.com')).toContain(login);
+    expect(await ok(env, 'personal-login list')).not.toContain('…0000');
+    await ok(env, `personal-login delete ${login}`);
+    expect(await json(env, 'personal-login list')).toEqual([]);
+    expect((await run(env, `personal-login delete ${login}`)).code).toBe(1);
+    await storage.close();
+  });
+});
+
 describe('what admin refuses', () => {
   it('takes no secret as an argument and repeats none', async () => {
     const secret = 'invented-secret-value-123';

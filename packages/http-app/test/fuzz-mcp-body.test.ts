@@ -81,7 +81,7 @@ describe('fuzz: the body of the MCP route', () => {
       const p = await t.person();
       await t.post('harbor', p.token, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
       await expect
-        .poll(() => t.storage.profiles.get(p.workspace.id, p.workspace.credentialId, 1))
+        .poll(() => t.storage.profiles.get(p.workspace.id, p.workspace.credentialId as string, 1))
         .toBeDefined();
       await fc.assert(
         fc.asyncProperty(body, headers, async (text, extra) => {

@@ -12,7 +12,7 @@ import {
 } from '@storeadmin-bridge/core';
 import type { AccessRow, StoreLimitRecord } from '@storeadmin-bridge/storage';
 import type { Keyring } from './keyring.ts';
-import { openCredential } from './secrets.ts';
+import { openCredential, openPersonal } from './secrets.ts';
 import { isLive } from './tokens.ts';
 
 export interface ResolvedAccess {
@@ -51,8 +51,14 @@ function storeLimit(record: StoreLimitRecord): StoreLimit {
   return Object.freeze({ websites, storeViews });
 }
 
+/** What limits, sign-ins and caches of the credential of this access are kept by. */
+export function credentialKey({ credential, personal, user, workspace }: AccessRow): string {
+  const used = credential ?? personal;
+  return used === undefined ? `none:${workspace.id}:${user.id}` : `${used.id}:${used.revision}`;
+}
+
 export async function resolveAccess(row: AccessRow, keyring: Keyring, now: number): Promise<ResolvedAccess> {
-  const { token, user, workspace, grant, store, credential } = row;
+  const { token, user, workspace, grant, store, credential, personal } = row;
   if (token.kind !== 'device' || !isLive(token, now))
     throw new ResolveError('token-not-live', 'The token is not live.');
   if (user.disabledAt !== undefined) throw new ResolveError('user-disabled', 'The user is disabled.');
@@ -62,8 +68,16 @@ export async function resolveAccess(row: AccessRow, keyring: Keyring, now: numbe
     grant.userId !== user.id ||
     grant.workspaceId !== workspace.id ||
     workspace.storeId !== store.id ||
-    workspace.credentialId !== credential.id ||
-    credential.storeId !== store.id ||
+    (workspace.mode === 'shared'
+      ? credential === undefined ||
+        personal !== undefined ||
+        workspace.credentialId !== credential.id ||
+        credential.storeId !== store.id
+      : credential !== undefined || workspace.credentialId !== undefined) ||
+    (personal !== undefined &&
+      (personal.userId !== user.id ||
+        personal.workspaceId !== workspace.id ||
+        personal.storeId !== store.id)) ||
     row.extensions.some((e) => e.workspaceId !== workspace.id)
   )
     throw new ResolveError('inconsistent', 'The records of this access do not belong together.');
@@ -73,19 +87,24 @@ export async function resolveAccess(row: AccessRow, keyring: Keyring, now: numbe
   if (workspace.storeView !== undefined && !STORE_VIEW_RE.test(workspace.storeView))
     return invalid('the store view');
   const limit = grant.storeLimit === undefined ? undefined : storeLimit(grant.storeLimit);
-  let signIn: Credential;
+  // The token of a personal workspace acts as its person, so only one they made themselves is good.
+  if (workspace.mode === 'personal' && token.issuedBy !== user.id)
+    throw new ResolveError('inconsistent', 'The token of a personal workspace was made by somebody else.');
+  let signIn: Credential | undefined;
   try {
-    signIn = await openCredential(keyring, credential, store.url);
+    if (credential !== undefined) signIn = await openCredential(keyring, credential, store.url);
+    else if (personal !== undefined) signIn = await openPersonal(keyring, personal, store.url);
   } catch {
     return invalid('the stored secret cannot be opened');
   }
   const connection: Connection = Object.freeze({
     name: workspace.slug,
     // Changes with every new secret, so that nothing remembered of the old one is used.
-    key: `${credential.id}:${credential.revision}`,
+    key: credentialKey(row),
     url: url.url,
     platform: 'self-managed',
-    credential: signIn,
+    ...(signIn === undefined ? {} : { credential: signIn }),
+    ...(workspace.mode === 'personal' ? { personal: true } : {}),
     ...(workspace.storeView === undefined ? {} : { storeView: workspace.storeView }),
     packs: Object.freeze(
       BUILT_IN_PACKS.map((p) => p.id).filter((p) => workspace.packs.includes(p) && grant.packs.includes(p)),

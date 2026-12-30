@@ -148,7 +148,7 @@ export class StoreSession {
    * integration as a guest there anyway (RESEARCH.md), so it is not given a chance to leak or to change the answer.
    */
   async graphql(request: GraphqlRequest, ctx: CallContext): Promise<Response> {
-    this.#checkPlatform();
+    this.#checkReady();
     const view = request.storeView ?? this.connection.storeView;
     if (view !== undefined && !STORE_VIEW_RE.test(view)) throw badStoreView();
     ctx.budget.spend(1);
@@ -165,7 +165,7 @@ export class StoreSession {
 
   /** The page that names the product and its version. It needs no credential, so none is sent. */
   async version(ctx: CallContext): Promise<Response> {
-    this.#checkPlatform();
+    this.#checkReady();
     ctx.budget.spend(1);
     return send(
       `${this.connection.url}/magento_version`,
@@ -200,7 +200,7 @@ export class StoreSession {
   }
 
   async #authorization(url: string, query: Query, ctx: CallContext): Promise<string> {
-    this.#checkPlatform();
+    this.#checkReady();
     const c = this.connection.credential;
     if (c === undefined)
       throw new SabError(ErrorCode.ConfigMissing, 'This connection has no credential.', {
@@ -212,10 +212,16 @@ export class StoreSession {
     return `Bearer ${(await this.#adminToken(c.username, c.password, ctx)).reveal()}`;
   }
 
-  #checkPlatform(): void {
+  /** Whether anything may be sent for this connection. */
+  #checkReady(): void {
     if (this.connection.platform === 'saas')
       throw new SabError(ErrorCode.NotSupported, 'Adobe Commerce as a Cloud Service is not supported yet.', {
         hint: 'Use a store that runs on premises or on Commerce Cloud.',
+      });
+    // Also for what a guest may see: nothing is sent for a person who has not signed in.
+    if (this.connection.personal === true && this.connection.credential === undefined)
+      throw new SabError(ErrorCode.SignInRequired, 'You have not signed in to this store yet.', {
+        hint: this.#o.loginHint,
       });
   }
 
@@ -227,7 +233,9 @@ export class StoreSession {
 
   async #adminToken(username: string, password: Secret | undefined, ctx: CallContext): Promise<Secret> {
     if (this.#usable(this.#state.token, ctx)) return this.#state.token;
-    const saved = await this.#o.savedLogins?.read(this.connection);
+    const c = this.connection.credential;
+    const saved =
+      (c?.kind === 'admin' ? c.token : undefined) ?? (await this.#o.savedLogins?.read(this.connection));
     if (this.#usable(saved, ctx)) {
       this.#state.blocked = undefined;
       this.#state.token = saved;

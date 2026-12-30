@@ -83,7 +83,7 @@ export function storeRoutes(route: Route): void {
     return { body: store };
   });
 
-  route('POST', '/stores', { action: 'store.create', ownerOnly: true }, async (q) => {
+  route('POST', '/stores', { action: 'store.create', ownerOnly: true, recent: true }, async (q) => {
     const body = await q.body(StoreCreate);
     const url = normaliseStoreUrl(body.url);
     if ('problem' in url) throw invalid('url', url.problem);
@@ -96,7 +96,7 @@ export function storeRoutes(route: Route): void {
     return { status: 201, body: store };
   });
 
-  route('DELETE', '/stores/:id', { action: 'store.delete', ownerOnly: true }, async (q) => {
+  route('DELETE', '/stores/:id', { action: 'store.delete', ownerOnly: true, recent: true }, async (q) => {
     const id = q.id('store');
     await q.deps.storage.stores.delete(id, { audit: q.audit({ targetId: id }) });
     return {};
@@ -113,7 +113,7 @@ export function storeRoutes(route: Route): void {
 
   route('GET', '/credentials/:id', {}, async (q) => ({ body: credentialView(await credentialOf(q)) }));
 
-  route('POST', '/credentials', { action: 'credential.create', ownerOnly: true }, async (q) => {
+  route('POST', '/credentials', { action: 'credential.create', ownerOnly: true, recent: true }, async (q) => {
     const body = await q.body(CredentialCreate);
     const store = await storeOf(q, body.storeId);
     const id = newId('crd', (n) => q.deps.random.bytes(n));
@@ -126,55 +126,75 @@ export function storeRoutes(route: Route): void {
     return { status: 201, body: credentialView(created) };
   });
 
-  route('PUT', '/credentials/:id/secret', { action: 'credential.replace', ownerOnly: true }, async (q) => {
-    const current = await credentialOf(q);
-    const body = await q.body(SecretReplace);
-    if (body.authKind !== current.authKind)
-      throw invalid('authKind', `this credential signs in as "${current.authKind}"; add another for that`);
-    const store = await storeOf(q, current.storeId);
-    const { authKind: _kind, ...next } = await sealNew(q, current.id, store, body);
-    const updated = await q.deps.storage.credentials.replace(current.id, next, { audit: q.audit() });
-    await q.services.access.forgetRefusal(current).catch(() => undefined);
-    return { body: credentialView(updated) };
-  });
+  route(
+    'PUT',
+    '/credentials/:id/secret',
+    { action: 'credential.replace', ownerOnly: true, recent: true },
+    async (q) => {
+      const current = await credentialOf(q);
+      const body = await q.body(SecretReplace);
+      if (body.authKind !== current.authKind)
+        throw invalid('authKind', `this credential signs in as "${current.authKind}"; add another for that`);
+      const store = await storeOf(q, current.storeId);
+      const { authKind: _kind, ...next } = await sealNew(q, current.id, store, body);
+      const updated = await q.deps.storage.credentials.replace(current.id, next, { audit: q.audit() });
+      await q.services.access.forgetRefusal(current).catch(() => undefined);
+      return { body: credentialView(updated) };
+    },
+  );
 
-  route('POST', '/credentials/:id/test', { action: 'credential.test', ownerOnly: true }, async (q) => {
-    const current = await credentialOf(q);
-    const store = await storeOf(q, current.storeId);
-    let credential: Credential;
-    try {
-      credential = await openCredential(q.deps.keyring, current, store.url);
-    } catch {
-      throw new ApiError(500, 'SAB_INTERNAL', 'The stored secret could not be opened.', {
-        hint: 'Check SAB_MASTER_KEY (and SAB_MASTER_KEY_PREVIOUS during a rotation), or replace the secret.',
-      });
-    }
-    let validation: CredentialRecord['validation'];
-    try {
-      validation = await tryCredential(q, store, credential);
-      if (validation.status === 'ok') await q.services.access.forgetRefusal(current);
-    } catch (e) {
-      // For a stored one a refusal is the finding, not a refused request.
-      if (!(e instanceof CredentialRefused)) throw e;
-      validation = { checkedAt: q.deps.clock.now(), status: 'failed', errorCode: e.code };
-    }
-    // The store may have taken a minute.
-    await q.confirm();
-    // Only while the secret is still the one that was tried.
-    const applied = await q.deps.storage.credentials.setValidation(current.id, current.revision, validation, {
-      audit: q.audit(),
-    });
-    if (!applied)
-      throw new ApiError(409, 'SAB_CONFLICT', 'The credential changed while it was being tried.', {
-        hint: 'Test it again.',
-      });
-    return { body: credentialView({ ...current, validation }) };
-  });
+  route(
+    'POST',
+    '/credentials/:id/test',
+    { action: 'credential.test', ownerOnly: true, recent: true },
+    async (q) => {
+      const current = await credentialOf(q);
+      const store = await storeOf(q, current.storeId);
+      let credential: Credential;
+      try {
+        credential = await openCredential(q.deps.keyring, current, store.url);
+      } catch {
+        throw new ApiError(500, 'SAB_INTERNAL', 'The stored secret could not be opened.', {
+          hint: 'Check SAB_MASTER_KEY (and SAB_MASTER_KEY_PREVIOUS during a rotation), or replace the secret.',
+        });
+      }
+      let validation: CredentialRecord['validation'];
+      try {
+        validation = await tryCredential(q, store, credential);
+        if (validation.status === 'ok') await q.services.access.forgetRefusal(current);
+      } catch (e) {
+        // For a stored one a refusal is the finding, not a refused request.
+        if (!(e instanceof CredentialRefused)) throw e;
+        validation = { checkedAt: q.deps.clock.now(), status: 'failed', errorCode: e.code };
+      }
+      // The store may have taken a minute.
+      await q.confirm();
+      // Only while the secret is still the one that was tried.
+      const applied = await q.deps.storage.credentials.setValidation(
+        current.id,
+        current.revision,
+        validation,
+        {
+          audit: q.audit(),
+        },
+      );
+      if (!applied)
+        throw new ApiError(409, 'SAB_CONFLICT', 'The credential changed while it was being tried.', {
+          hint: 'Test it again.',
+        });
+      return { body: credentialView({ ...current, validation }) };
+    },
+  );
 
-  route('DELETE', '/credentials/:id', { action: 'credential.delete', ownerOnly: true }, async (q) => {
-    const current = await credentialOf(q);
-    await q.deps.storage.credentials.delete(current.id, { audit: q.audit() });
-    await q.services.access.forgetRefusal(current).catch(() => undefined);
-    return {};
-  });
+  route(
+    'DELETE',
+    '/credentials/:id',
+    { action: 'credential.delete', ownerOnly: true, recent: true },
+    async (q) => {
+      const current = await credentialOf(q);
+      await q.deps.storage.credentials.delete(current.id, { audit: q.audit() });
+      await q.services.access.forgetRefusal(current).catch(() => undefined);
+      return {};
+    },
+  );
 }

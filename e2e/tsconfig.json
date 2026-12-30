@@ -1,0 +1,7 @@
+{
+  "extends": "../scripts/tsconfig.json",
+  "compilerOptions": {
+    "lib": ["es2023", "dom", "dom.iterable"]
+  },
+  "include": ["."]
+}

@@ -2,9 +2,10 @@
 // `/workspaces` and `/grants`: who may use which store, and how much of it. Admins manage them; only an owner switches
 // customer data on or picks the credential of a workspace, and an admin changes no grant of an owner, of another admin
 // or its own (ADR-0016).
-import { BUILT_IN_PACKS } from '@storeadmin-bridge/core';
+import { BUILT_IN_PACKS, MAX_CATALOGUE_CHARS } from '@storeadmin-bridge/core';
 import type { GrantRecord, StoreLimitRecord, WorkspaceRecord } from '@storeadmin-bridge/storage';
-import { catalogueChars, refuseOversize } from './catalogue.ts';
+import type { z } from 'zod';
+import { catalogueChars, catalogueParts, refuseOversize } from './catalogue.ts';
 import { invalid, notFound } from './errors.ts';
 import { defined, listBody, pageRequest, type Req, type Route } from './frame.ts';
 import {
@@ -59,6 +60,30 @@ const sorted = (limit: StoreLimitRecord): StoreLimitRecord => ({
   storeViews: [...limit.storeViews].sort(),
 });
 
+const sameLimit = (a: StoreLimitRecord | null, b: StoreLimitRecord | undefined): boolean =>
+  JSON.stringify(a === null ? null : sorted(a)) === JSON.stringify(b === undefined ? null : sorted(b));
+
+/** Which store a new workspace is of, and who signs in to it. */
+async function signInFor(
+  q: Req,
+  body: z.output<typeof WorkspaceCreate>,
+): Promise<Pick<WorkspaceRecord, 'mode' | 'storeId' | 'credentialId'>> {
+  if (body.mode === 'personal') {
+    if ((await q.deps.storage.stores.get(body.storeId)) === undefined)
+      throw invalid('storeId', 'no store has that id');
+    return { mode: 'personal', storeId: body.storeId };
+  }
+  const credential = await q.deps.storage.credentials.get(body.credentialId);
+  if (credential === undefined) throw invalid('credentialId', 'no credential has that id');
+  return { mode: 'shared', storeId: credential.storeId, credentialId: credential.id };
+}
+
+/** Customer data that is switched on, or shown of more stores, needs an owner who signed in a moment ago. */
+function widerCustomerData(q: Req, what: string): void {
+  q.requireOwner(what);
+  q.requireRecent();
+}
+
 export function workspaceRoutes(route: Route): void {
   route('GET', '/workspaces', {}, async (q) => ({
     body: listBody(await q.deps.storage.workspaces.list(pageRequest(q.query(PageQuery)))),
@@ -66,18 +91,29 @@ export function workspaceRoutes(route: Route): void {
 
   route('GET', '/workspaces/:id', {}, async (q) => ({ body: await workspaceOf(q) }));
 
+  route('GET', '/workspaces/:id/catalogue', {}, async (q) => {
+    const workspace = await workspaceOf(q);
+    const on = await q.deps.storage.workspaceExtensions.list(workspace.id);
+    return {
+      body: {
+        characters: await catalogueChars(q.services, workspace.packs, on),
+        limit: MAX_CATALOGUE_CHARS,
+        packs: await catalogueParts(q.services, workspace.packs, on),
+      },
+    };
+  });
+
   route('POST', '/workspaces', { action: 'workspace.create', ownerOnly: true }, async (q) => {
     const body = await q.body(WorkspaceCreate);
-    const credential = await q.deps.storage.credentials.get(body.credentialId);
-    if (credential === undefined) throw invalid('credentialId', 'no credential has that id');
+    if (body.customerData) q.requireRecent();
+    const signIn = await signInFor(q, body);
     const packs = body.packs ?? DEFAULT_PACKS;
     refuseOversize(0, await catalogueChars(q.services, packs, []));
     const workspace = await q.deps.storage.workspaces.create(
       {
         slug: body.slug,
         name: body.name,
-        storeId: credential.storeId,
-        credentialId: credential.id,
+        ...signIn,
         ...(body.storeView === undefined ? {} : { storeView: body.storeView }),
         packs,
         customerData: body.customerData,
@@ -91,10 +127,13 @@ export function workspaceRoutes(route: Route): void {
   route('PATCH', '/workspaces/:id', { action: 'workspace.update' }, async (q) => {
     const current = await workspaceOf(q);
     const { customerData, ...body } = await q.body(WorkspacePatch);
-    if (customerData === true && !current.customerData) q.requireOwner(CUSTOMER_DATA);
+    if (customerData === true && !current.customerData) widerCustomerData(q, CUSTOMER_DATA);
     // Which credential a workspace uses decides what its people reach.
     if (body.credentialId !== undefined && body.credentialId !== current.credentialId) {
+      if (current.mode === 'personal')
+        throw invalid('credentialId', 'each person of this workspace has their own login');
       q.requireOwner('change the credential of a workspace');
+      q.requireRecent();
       const credential = await q.deps.storage.credentials.get(body.credentialId);
       if (credential?.storeId !== current.storeId)
         throw invalid('credentialId', 'no credential of this store has that id');
@@ -136,7 +175,7 @@ export function workspaceRoutes(route: Route): void {
   route('POST', '/grants', { action: 'grant.create' }, async (q) => {
     const body = await q.body(GrantCreate);
     q.note({ workspaceId: body.workspaceId });
-    if (body.customerData) q.requireOwner(CUSTOMER_DATA);
+    if (body.customerData) widerCustomerData(q, CUSTOMER_DATA);
     const workspace = await q.deps.storage.workspaces.get(body.workspaceId);
     if (workspace === undefined) throw invalid('workspaceId', 'no workspace has that id');
     if ((await q.deps.storage.users.get(body.userId)) === undefined)
@@ -163,14 +202,19 @@ export function workspaceRoutes(route: Route): void {
     const current = await grantOf(q);
     const body = await q.body(GrantPatch);
     await managedUser(q, current.userId, false);
-    if (body.customerData === true && !current.customerData) q.requireOwner(CUSTOMER_DATA);
+    if (body.customerData === true && !current.customerData) widerCustomerData(q, CUSTOMER_DATA);
     const workspace = await q.deps.storage.workspaces.get(current.workspaceId);
     if (workspace === undefined) throw notFound('workspace');
     await grantable(q, workspace, body.packs, body.extensions);
     const { storeLimit, customerData, ...rest } = body;
     // A wider limit would show the customers of more stores.
-    if (storeLimit !== undefined && current.customerData && body.customerData !== false)
-      q.requireOwner('change the store limit of a grant that shows customer data');
+    if (
+      storeLimit !== undefined &&
+      !sameLimit(storeLimit, current.storeLimit) &&
+      current.customerData &&
+      body.customerData !== false
+    )
+      widerCustomerData(q, 'change the store limit of a grant that shows customer data');
     const grant = await q.deps.storage.grants.update(
       current.id,
       {

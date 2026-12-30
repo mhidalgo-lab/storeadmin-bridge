@@ -8,9 +8,9 @@ export {
   storeUrlProblems,
 } from './addresses.ts';
 export { bootstrapOwner } from './admin/bootstrap.ts';
-export { ADMIN_PATH, adminApi } from './admin/index.ts';
+export { ADMIN_PATH, adminApi, operations } from './admin/index.ts';
 export { createApp } from './app.ts';
-export { appendAudit, purgeAudit, type ToolAuditContext } from './audit.ts';
+export { appendAudit, LONGEST_IDLE_MS, purgeAudit, type ToolAuditContext } from './audit.ts';
 export { checkStores, storeProblems } from './boot.ts';
 export { HttpCode } from './codes.ts';
 export {
@@ -35,5 +35,5 @@ export { createRegistries, type Registries } from './registries.ts';
 export { clientBucket, failureBucket } from './security.ts';
 export { createSecurityLog, type KnownRefusal, type SecurityLog } from './security-log.ts';
 export { type AppServices, createAppServices, type FailedSignIns, WINDOW_MS } from './services.ts';
-export { createStoreAccess, type StoreAccess } from './stores.ts';
+export { createStoreAccess, personalLoginPath, type StoreAccess } from './stores.ts';
 export { createWorkspaces, LOOK, type WorkspaceState, type Workspaces } from './workspaces.ts';

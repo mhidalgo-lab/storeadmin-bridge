@@ -22,6 +22,32 @@ export async function catalogueChars(
   return catalogueSize(tools);
 }
 
+export interface PackSize {
+  readonly id: string;
+  readonly title: string;
+  /** Titles of its tools. */
+  readonly tools: readonly string[];
+  readonly characters: number;
+  readonly on: boolean;
+}
+
+/** Every built-in pack and every extension that is on, with what each adds to the list. */
+export async function catalogueParts(
+  services: AppServices,
+  packs: readonly string[],
+  extensions: readonly Pinned[],
+): Promise<PackSize[]> {
+  const registry = await services.registries.for(extensions);
+  const on = { packs, extensions: extensions.map((e) => e.extensionId) };
+  return registry.packs().map((p) => ({
+    id: p.id,
+    title: p.title,
+    tools: p.tools.map((t) => t.title),
+    characters: catalogueSize(p.tools),
+    on: registry.packOn(p.id, on),
+  }));
+}
+
 export function refuseOversize(before: number, after: number): void {
   if (after > MAX_CATALOGUE_CHARS && after > before)
     throw conflict(

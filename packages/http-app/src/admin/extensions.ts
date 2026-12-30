@@ -12,10 +12,17 @@ import {
 } from '@storeadmin-bridge/core';
 import type { ExtensionVersionRecord, WorkspaceExtensionRecord } from '@storeadmin-bridge/storage';
 import { catalogueChars, type Pinned, refuseOversize } from './catalogue.ts';
-import { diffExtensions, inspection } from './diff.ts';
+import { customerFields, diffExtensions, inspection } from './diff.ts';
 import { ApiError, conflict, invalid, notFound } from './errors.ts';
 import { listBody, pageRequest, type Req, type Route } from './frame.ts';
-import { Digest, ExtensionInstall, ExtensionQuery, ExtensionSet, PreviewQuery } from './schemas.ts';
+import {
+  Digest,
+  ExtensionInstall,
+  ExtensionQuery,
+  ExtensionReview,
+  ExtensionSet,
+  PreviewQuery,
+} from './schemas.ts';
 import { workspaceOf } from './workspaces.ts';
 
 const about = (v: Pick<ExtensionVersionRecord, 'extensionId' | 'version' | 'digest'>) => ({
@@ -53,8 +60,8 @@ const withVersion = (on: readonly WorkspaceExtensionRecord[], v: ExtensionVersio
   { extensionId: v.extensionId, digest: v.digest },
 ];
 
-async function install(q: Req): Promise<object> {
-  const { manifest } = await q.body(ExtensionInstall);
+/** What can be installed, or why not. */
+async function accepted(manifest: string): Promise<{ extension: Extension; warnings: readonly string[] }> {
   const { extension, errors, warnings } = await parseExtension(manifest);
   const refuse = (problems: readonly string[]) =>
     new ApiError(422, 'SAB_INPUT_INVALID', 'The manifest is not accepted.', {
@@ -69,6 +76,42 @@ async function install(q: Req): Promise<object> {
   } catch (error) {
     throw refuse([(error as Error).message]);
   }
+  return { extension, warnings: warnings.map(forTerminal) };
+}
+
+/** Everything a person reads before they install a manifest, and what is new since the newest installed version. */
+async function review(q: Req): Promise<object> {
+  const { extension, warnings } = await accepted((await q.body(ExtensionReview)).manifest);
+  const { extensions } = q.deps.storage;
+  const { id, version, title } = extension.manifest;
+  const versions = (await extensions.list({ extensionId: id, limit: 100 })).items;
+  const newest = [...versions].sort((a, b) => b.installedAt - a.installedAt)[0];
+  const record = newest === undefined ? undefined : await versionOf(q, newest.digest);
+  // One this server can no longer load leaves nothing to compare with.
+  const before = record === undefined ? undefined : await load(record).catch(() => undefined);
+  return {
+    extensionId: id,
+    version,
+    title,
+    digest: extension.digest,
+    installed: (await extensions.byDigest(extension.digest)) !== undefined,
+    ...inspection(extension),
+    characters: catalogueSize(extensionPack(extension).tools),
+    warnings,
+    ...(record === undefined || before === undefined
+      ? {}
+      : {
+          from: { version: record.version, digest: record.digest },
+          changes: diffExtensions(before, extension),
+        }),
+  };
+}
+
+async function install(q: Req): Promise<object> {
+  const { manifest, digest } = await q.body(ExtensionInstall);
+  const { extension, warnings } = await accepted(manifest);
+  if (digest !== undefined && digest !== extension.digest)
+    throw conflict('This is not the text that was reviewed.', 'Review it again.');
   const { id, version, title } = extension.manifest;
   const value = { extensionId: id, version, digest: extension.digest };
   q.note(about(value));
@@ -77,7 +120,7 @@ async function install(q: Req): Promise<object> {
     q.now,
     { audit: q.audit() },
   );
-  return { ...record, warnings: warnings.map(forTerminal) };
+  return { ...record, warnings };
 }
 
 export function extensionRoutes(route: Route): void {
@@ -99,25 +142,53 @@ export function extensionRoutes(route: Route): void {
         ...inspection(extension),
         characters: catalogueSize(extensionPack(extension).tools),
         warnings: (await parseExtension(record.manifest)).warnings.map(forTerminal),
+        usedIn: await q.deps.storage.workspaceExtensions.byDigest(record.digest),
       },
     };
   });
 
-  route('POST', '/extensions', { action: 'extension.install', ownerOnly: true }, async (q) => ({
+  route('POST', '/extensions/review', { ownerOnly: true }, async (q) => ({ body: await review(q) }));
+
+  route('POST', '/extensions', { action: 'extension.install', ownerOnly: true, recent: true }, async (q) => ({
     status: 201,
     body: await install(q),
   }));
 
-  route('DELETE', '/extensions/:digest', { action: 'extension.uninstall', ownerOnly: true }, async (q) => {
-    const record = await versionOf(q, pathDigest(q));
-    q.note(about(record));
-    await q.deps.storage.extensions.uninstall(record.digest, { audit: q.audit() });
-    return {};
-  });
+  route(
+    'DELETE',
+    '/extensions/:digest',
+    { action: 'extension.uninstall', ownerOnly: true, recent: true },
+    async (q) => {
+      const record = await versionOf(q, pathDigest(q));
+      q.note(about(record));
+      await q.deps.storage.extensions.uninstall(record.digest, { audit: q.audit() });
+      return {};
+    },
+  );
 
   route('GET', '/workspaces/:id/extensions', {}, async (q) => {
     const { id } = await workspaceOf(q);
     return { body: { items: await q.deps.storage.workspaceExtensions.list(id) } };
+  });
+
+  // What a grant of customer data would show of each extension that is on.
+  route('GET', '/workspaces/:id/customer-fields', {}, async (q) => {
+    const { id } = await workspaceOf(q);
+    const on = await q.deps.storage.workspaceExtensions.list(id);
+    const records = await q.deps.storage.extensions.byDigests(on.map((e) => e.digest));
+    const items = await Promise.all(
+      on.map(async ({ extensionId, digest }) => {
+        const record = records.find((r) => r.digest === digest);
+        // One this server cannot load has no tools, so it shows nothing.
+        const extension = record && (await load(record).catch(() => undefined));
+        return {
+          extensionId,
+          title: record?.title ?? extensionId,
+          personalData: extension === undefined ? [] : customerFields(extension.manifest),
+        };
+      }),
+    );
+    return { body: { items } };
   });
 
   route('GET', '/workspaces/:id/extensions/preview', {}, async (q) => {

@@ -69,7 +69,7 @@ export default defineProject({
   resolve: {
     alias: {
       ...Object.fromEntries(
-        ['core', 'storage', 'storage-d1', 'auth', 'http-app'].map((name) => [
+        ['core', 'storage', 'storage-d1', 'auth', 'admin-ui', 'http-app'].map((name) => [
           `@storeadmin-bridge/${name}`,
           at(`../../packages/${name}/src/index.ts`),
         ]),

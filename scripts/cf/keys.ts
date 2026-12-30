@@ -3,8 +3,8 @@
 // in a file before it is anywhere else, and no step deletes or overwrites the only copy of one.
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { generateMasterKey, loadKeyring, parseMasterKey } from '../../packages/auth/src/keyring.ts';
-import { openCredential } from '../../packages/auth/src/secrets.ts';
-import type { CredentialRecord } from '../../packages/storage/src/types.ts';
+import { openCredential, openPersonal } from '../../packages/auth/src/secrets.ts';
+import type { CredentialRecord, PersonalAuthKind } from '../../packages/storage/src/types.ts';
 import { SetupError } from './config.ts';
 
 export interface SavedKeys {
@@ -52,10 +52,16 @@ function replaceKeys(path: string, keys: Pick<SavedKeys, 'current' | 'previous'>
 /** One stored credential of each key version, with the address it is bound to. */
 export const SEALED_SQL =
   'SELECT c.id, c.store_id, c.auth_kind, c.username, c.sealed, c.kv, s.url FROM credentials c JOIN stores s ON s.id = c.store_id GROUP BY c.kv';
+/** The same of the store logins of people. Apart, because a database of an older release does not have the table. */
+export const SEALED_PERSONAL_SQL =
+  'SELECT c.id, c.workspace_id, c.user_id, c.store_id, c.auth_kind, c.username, c.sealed, c.kv, s.url FROM personal_credentials c JOIN stores s ON s.id = c.store_id GROUP BY c.kv';
 export interface SealedRow {
   readonly id: string;
   readonly store_id: string;
-  readonly auth_kind: CredentialRecord['authKind'];
+  /** Both only for the login of a person. */
+  readonly workspace_id?: string;
+  readonly user_id?: string;
+  readonly auth_kind: CredentialRecord['authKind'] | PersonalAuthKind;
   readonly username: string | null;
   readonly sealed: string;
   readonly kv: number;
@@ -69,18 +75,27 @@ export async function opens(
 ): Promise<boolean> {
   try {
     const keyring = await loadKeyring(keys);
-    for (const r of rows)
-      await openCredential(
-        keyring,
-        {
-          id: r.id,
-          storeId: r.store_id,
-          authKind: r.auth_kind,
-          sealed: JSON.parse(r.sealed),
-          ...(r.username === null ? {} : { username: r.username }),
-        },
-        r.url,
-      );
+    for (const r of rows) {
+      const { workspace_id: workspaceId, user_id: userId } = r;
+      const record = {
+        id: r.id,
+        storeId: r.store_id,
+        sealed: JSON.parse(r.sealed),
+        ...(r.username === null ? {} : { username: r.username }),
+      };
+      if (workspaceId !== undefined && userId !== undefined)
+        await openPersonal(
+          keyring,
+          { ...record, workspaceId, userId, authKind: r.auth_kind as PersonalAuthKind },
+          r.url,
+        );
+      else
+        await openCredential(
+          keyring,
+          { ...record, authKind: r.auth_kind as CredentialRecord['authKind'] },
+          r.url,
+        );
+    }
     return true;
   } catch {
     return false;

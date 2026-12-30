@@ -26,9 +26,33 @@ describe('the Cron Trigger', () => {
       await storage.audit.append({ at: old, kind: 'auth', action: 'x', outcome: 'ok' });
     await storage.audit.append({ at: now, kind: 'auth', action: 'kept', outcome: 'ok' });
     await storage.limits.hit('k', 1, 1000, old);
+    const user = await storage.users.create({ name: 'Bo', email: 'bo@example.com', role: 'admin' }, old);
+    const token = (hash: string, expiresAt: number) =>
+      storage.tokens.create({ kind: 'admin', userId: user.id, name: hash, hash, expiresAt }, old);
+    await token('a'.repeat(64), old + 1);
+    await token('b'.repeat(64), now + 60_000);
+    // Ended: nobody was there for longer than any idle limit.
+    const identity = await storage.identities.bind(
+      { userId: user.id, provider: 'google', subject: 'sub-1', email: 'bo@example.com' },
+      old,
+    );
+    await storage.sessions.create(
+      {
+        userId: user.id,
+        identityId: identity.id,
+        provider: 'google',
+        secretHash: 'c'.repeat(64),
+        authenticatedAt: old,
+        expiresAt: now + 60_000,
+      },
+      old,
+      { maxPerUser: 20 },
+    );
     expect(await purgeOnce(w.runtime, now, { batch: 2, maxBatches: 2 })).toEqual({
       auditDeleted: 4,
       limitRowsDeleted: 1,
+      sessionsDeleted: 1,
+      tokensDeleted: 1,
     });
     expect((await purgeOnce(w.runtime, now)).auditDeleted).toBe(1);
     expect((await storage.audit.list()).items.map((r) => r.action)).toEqual(['kept']);
@@ -39,10 +63,10 @@ describe('the Cron Trigger', () => {
     const calls: number[] = [];
     const storage = w.runtime.deps.storage;
     // Every batch comes back full.
-    Object.assign(storage.audit, { purge: async () => calls.push(1) && PURGE_BATCH });
-    Object.assign(storage.limits, { purge: async () => calls.push(1) && PURGE_BATCH });
+    for (const table of [storage.audit, storage.limits, storage.sessions, storage.tokens])
+      Object.assign(table, { purge: async () => calls.push(1) && PURGE_BATCH });
     await purgeOnce(w.runtime, Date.now());
-    expect(calls).toHaveLength(2 * PURGE_MAX_BATCHES);
+    expect(calls).toHaveLength(4 * PURGE_MAX_BATCHES);
     // The purge, the heaviest rotation step (rotation.test.ts) and the migration check of a start.
     expect(calls.length + ROTATE_CALLS + D1_COST.perStart).toBeLessThan(SUBREQUESTS.free);
   });

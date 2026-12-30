@@ -11,15 +11,19 @@ export function keyRotationRoutes(route: Route): void {
     const current = keyring.current.version;
     const previous = keyring.versions().filter((v) => v !== current);
     // One page is enough to say that work is left; `more` says the count is not all of it.
-    const page = await storage.credentials.listNotWrappedWith(current, { limit: 100 });
+    const [shared, personal] = await Promise.all([
+      storage.credentials.listNotWrappedWith(current, { limit: 100 }),
+      storage.personalCredentials.listNotWrappedWith(current, { limit: 100 }),
+    ]);
+    const items = [...shared.items, ...personal.items.map((c) => ({ ...c, name: 'personal login' }))];
     const stored = parseRotationStatus(await storage.settings.get(ROTATION_STATUS_KEY));
     const status = stored?.currentVersion === current ? stored : undefined;
     const why = new Map((status?.failed ?? []).map((f) => [f.id, f.code]));
-    const failed = page.items.flatMap((c) => {
+    const failed = items.flatMap((c) => {
       const code = keyring.has(c.sealed.kv) ? why.get(c.id) : 'unknown-version';
       return code === undefined ? [] : [{ id: c.id, name: c.name, code }];
     });
-    const remaining = page.items.length;
+    const remaining = items.length;
     return {
       body: {
         currentVersion: current,
@@ -34,7 +38,7 @@ export function keyRotationRoutes(route: Route): void {
                 ? 'running'
                 : 'pending',
         remaining,
-        more: page.next !== undefined,
+        more: shared.next !== undefined || personal.next !== undefined,
         rewrapped: status?.rewrapped ?? 0,
         failed,
         canRemovePreviousKeys: remaining === 0 && previous.length > 0,

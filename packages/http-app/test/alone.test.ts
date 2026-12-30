@@ -109,7 +109,7 @@ describe('a request that was cancelled', () => {
     t.advance(11 * 60_000);
     await t.post('harbor', p.token, listTools);
     await expect
-      .poll(() => t.storage.profiles.get(p.workspace.id, p.workspace.credentialId, 1))
+      .poll(() => t.storage.profiles.get(p.workspace.id, p.workspace.credentialId as string, 1))
       .toBeDefined();
   });
 });

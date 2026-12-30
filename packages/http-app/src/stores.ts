@@ -11,10 +11,13 @@ import {
   type LoginTurns,
   MAX_GATE_WAIT_MS,
   noRedirects,
+  type Secret,
+  type SignInResult,
   SignInState,
   STRUCTURE_TTL_MS,
   type StoreStructure,
   type Stores,
+  signInAdmin,
   type ToolContext,
   TtlCache,
 } from '@storeadmin-bridge/core';
@@ -25,6 +28,11 @@ export interface StoreAccess {
   storesFor(connection: Connection, caller?: string): Stores;
   /** For trying a secret: it is sent once, whatever is remembered, and nothing is remembered of it. */
   probe(connection: Connection): Stores;
+  /** Signs an admin user in, once, and keeps nothing of it: for a person who gives their own login. */
+  signIn(
+    connection: Connection,
+    login: { readonly username: string; readonly password: Secret; readonly code?: string },
+  ): Promise<SignInResult>;
   /** The password of this revision may be sent again: a try has worked, or the revision is gone. */
   forgetRefusal(credential: { readonly id: string; readonly revision: number }): Promise<void>;
   /** What a tool call gets besides its stores. Made for each call, because its gate may count what the call spends. */
@@ -40,13 +48,18 @@ const TEN_YEARS_MS = 10 * 365 * 86_400_000;
 const LOGIN_WAIT_MS = 5_000;
 const LOGIN_POLL_MS = 250;
 
-const loginHint = () => 'Tell the administrator of this server: its credential must be entered again.';
+/** Where a person adds or renews their own store login (ADR-0019). */
+export const personalLoginPath = (slug: string): string => `/account/workspaces/${slug}/login`;
 const REFUSED_HINT =
   'Tell the administrator of this server: enter the credential again, or test it once the store accepts it.';
 
 export function createStoreAccess(deps: AppDeps): StoreAccess {
   const { clock, config } = deps;
   const fetch = noRedirects(deps.fetch);
+  const loginHint = (connection: Connection): string =>
+    connection.personal === true
+      ? `Open ${new URL(personalLoginPath(connection.name), config.publicUrl).href} in a browser and sign in to the store there.`
+      : 'Tell the administrator of this server: its credential must be entered again.';
   // Each person queues for themselves, for as many slots as the gate gives one person. In one queue for all, those who
   // wait at the gate would keep the others from reaching it.
   const alone = deps.awaitsAcrossRequests === false;
@@ -135,6 +148,8 @@ export function createStoreAccess(deps: AppDeps): StoreAccess {
       }),
     probe: (connection) =>
       createStores([connection], connection.name, { fetch, awaitsOthers: !alone, loginHint }),
+    signIn: (connection, login) =>
+      signInAdmin(connection, login, { fetch, timeoutMs: config.limits.requestTimeoutMs }),
     async forgetRefusal({ id, revision }) {
       const key = `${id}:${revision}`;
       signIns.set(key, new SignInState());

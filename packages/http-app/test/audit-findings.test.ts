@@ -122,7 +122,7 @@ it('whoami with refresh does not go around a pause, and looks at most every ten 
     await t.post('harbor', p.token, call('whoami', { refresh: true }));
   }
   expect(t.requests).toHaveLength(looked);
-  const row = await t.storage.credentials.get(p.workspace.credentialId);
+  const row = await t.storage.credentials.get(p.workspace.credentialId as string);
   t.advance(600_000);
   await t.storage.limits.setBackoff(`bo:${row?.id}:${row?.revision}`, t.deps.clock.now() + 60_000);
   await t.post('harbor', p.token, call('whoami', { refresh: true }));
@@ -228,7 +228,7 @@ it('a credential that was tried by somebody who lost the role meanwhile keeps it
   t = await adminApp();
   const other = await t.signedIn('owner');
   const w = await t.addWorkspace('harbor');
-  const before = (await t.storage.credentials.get(w.credentialId))?.validation;
+  const before = (await t.storage.credentials.get(w.credentialId as string))?.validation;
   const send = t.deps.fetch;
   Object.assign(t.deps, {
     fetch: async (...args: Parameters<typeof send>) => {
@@ -243,7 +243,7 @@ it('a credential that was tried by somebody who lost the role meanwhile keeps it
     headers: { authorization: `Bearer ${other.token}` },
   });
   expect(res.status).toBe(401);
-  expect((await t.storage.credentials.get(w.credentialId))?.validation).toEqual(before);
+  expect((await t.storage.credentials.get(w.credentialId as string))?.validation).toEqual(before);
 });
 
 it('an extension that is left out already does not stand in the way of another', async () => {

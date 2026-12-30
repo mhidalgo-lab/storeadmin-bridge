@@ -6,7 +6,7 @@ export default defineProject({
   // The sources, so that tests need no build.
   resolve: {
     alias: Object.fromEntries(
-      ['core', 'storage', 'storage-sqlite', 'auth'].map((name) => [
+      ['core', 'storage', 'storage-sqlite', 'auth', 'admin-ui'].map((name) => [
         `@storeadmin-bridge/${name}`,
         fileURLToPath(new URL(`../packages/${name}/src/index.ts`, import.meta.url)),
       ]),

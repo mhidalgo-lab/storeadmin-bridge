@@ -67,8 +67,19 @@ export async function readBody(
   req: Request,
   max: number,
 ): Promise<{ text: string } | { problem: 'size' | 'encoding' }> {
+  const all = await readBytes(req, max);
+  if (all === undefined) return { problem: 'size' };
+  try {
+    return { text: new TextDecoder('utf-8', { fatal: true }).decode(all) };
+  } catch {
+    return { problem: 'encoding' };
+  }
+}
+
+/** The body as it came, at most `max` bytes; undefined when it is larger. */
+export async function readBytes(req: Request, max: number): Promise<Uint8Array<ArrayBuffer> | undefined> {
   const reader = req.body?.getReader();
-  if (reader === undefined) return { text: '' };
+  if (reader === undefined) return new Uint8Array(0);
   const chunks: Uint8Array[] = [];
   let total = 0;
   for (;;) {
@@ -77,7 +88,7 @@ export async function readBody(
     total += value.byteLength;
     if (total > max) {
       await reader.cancel().catch(() => undefined);
-      return { problem: 'size' };
+      return undefined;
     }
     chunks.push(value);
   }
@@ -87,11 +98,7 @@ export async function readBody(
     all.set(chunk, at);
     at += chunk.byteLength;
   }
-  try {
-    return { text: new TextDecoder('utf-8', { fatal: true }).decode(all) };
-  } catch {
-    return { problem: 'encoding' };
-  }
+  return all;
 }
 
 export const payloadTooLarge = (): Response =>

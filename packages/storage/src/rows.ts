@@ -8,7 +8,10 @@ import type {
   CredentialValidation,
   ExtensionVersionRecord,
   GrantRecord,
+  IdentityRecord,
+  PersonalCredentialRecord,
   SealedSecret,
+  SessionRecord,
   SqlRow,
   SqlValue,
   StoreRecord,
@@ -37,11 +40,47 @@ export const WORKSPACE_COLS = [
   'slug',
   'name',
   'store_id',
+  'mode',
   'credential_id',
   'store_view',
   'packs',
   'customer_data',
   'created_at',
+] as const;
+export const IDENTITY_COLS = [
+  'id',
+  'user_id',
+  'provider',
+  'subject',
+  'email',
+  'created_at',
+  'last_sign_in_at',
+] as const;
+export const SESSION_COLS = [
+  'id',
+  'user_id',
+  'identity_id',
+  'provider',
+  'secret_hash',
+  'created_at',
+  'authenticated_at',
+  'last_seen_at',
+  'expires_at',
+] as const;
+export const PERSONAL_COLS = [
+  'id',
+  'workspace_id',
+  'user_id',
+  'store_id',
+  'auth_kind',
+  'username',
+  'sealed',
+  'hint',
+  'revision',
+  'validation',
+  'expires_at',
+  'created_at',
+  'updated_at',
 ] as const;
 /** Without the extensions, which live in their own table (`grantSelect`). */
 export const GRANT_COLS = [
@@ -187,11 +226,57 @@ export function mapWorkspace(r: R): WorkspaceRecord {
     slug: str(r, 'slug'),
     name: str(r, 'name'),
     storeId: str(r, 'store_id'),
-    credentialId: str(r, 'credential_id'),
+    mode: str(r, 'mode') as WorkspaceRecord['mode'],
+    credentialId: optStr(r, 'credential_id'),
     storeView: optStr(r, 'store_view'),
     packs: list(r, 'packs'),
     customerData: bool(r, 'customer_data'),
     createdAt: int(r, 'created_at'),
+  });
+}
+
+export function mapIdentity(r: R): IdentityRecord {
+  return compact<IdentityRecord>({
+    id: str(r, 'id'),
+    userId: str(r, 'user_id'),
+    provider: str(r, 'provider') as IdentityRecord['provider'],
+    subject: str(r, 'subject'),
+    email: str(r, 'email'),
+    createdAt: int(r, 'created_at'),
+    lastSignInAt: optInt(r, 'last_sign_in_at'),
+  });
+}
+
+export function mapSession(r: R): SessionRecord {
+  return {
+    id: str(r, 'id'),
+    userId: str(r, 'user_id'),
+    identityId: str(r, 'identity_id'),
+    provider: str(r, 'provider') as SessionRecord['provider'],
+    secretHash: str(r, 'secret_hash'),
+    createdAt: int(r, 'created_at'),
+    authenticatedAt: int(r, 'authenticated_at'),
+    lastSeenAt: int(r, 'last_seen_at'),
+    expiresAt: int(r, 'expires_at'),
+  };
+}
+
+export function mapPersonal(r: R): PersonalCredentialRecord {
+  const validation = optStr(r, 'validation');
+  return compact<PersonalCredentialRecord>({
+    id: str(r, 'id'),
+    workspaceId: str(r, 'workspace_id'),
+    userId: str(r, 'user_id'),
+    storeId: str(r, 'store_id'),
+    authKind: str(r, 'auth_kind') as PersonalCredentialRecord['authKind'],
+    username: optStr(r, 'username'),
+    sealed: JSON.parse(str(r, 'sealed')) as SealedSecret,
+    hint: str(r, 'hint'),
+    revision: int(r, 'revision'),
+    validation: validation === undefined ? undefined : (JSON.parse(validation) as CredentialValidation),
+    expiresAt: optInt(r, 'expires_at'),
+    createdAt: int(r, 'created_at'),
+    updatedAt: int(r, 'updated_at'),
   });
 }
 
@@ -295,6 +380,7 @@ export const ACCESS_SELECT: string = [
   grantSelect('g', 'g_'),
   selectCols(STORE_COLS, 's', 's_'),
   selectCols(CREDENTIAL_COLS, 'c', 'c_'),
+  selectCols(PERSONAL_COLS, 'p', 'p_'),
   ACCESS_EXTENSIONS,
 ].join(', ');
 
@@ -302,13 +388,15 @@ export function mapAccess(r: R): AccessRow {
   const extensions = (JSON.parse(str(r, 'extensions')) as SqlRow[])
     .map(mapWorkspaceExtension)
     .sort((a, b) => (a.extensionId < b.extensionId ? -1 : 1));
-  return {
+  return compact<AccessRow>({
     token: mapToken(subRow(r, 't_')),
     user: mapUser(subRow(r, 'u_')),
     workspace: mapWorkspace(subRow(r, 'w_')),
     grant: mapGrant(subRow(r, 'g_')),
     store: mapStore(subRow(r, 's_')),
-    credential: mapCredential(subRow(r, 'c_')),
+    // The outer joins give nulls where there is none.
+    credential: r['c_id'] === null ? undefined : mapCredential(subRow(r, 'c_')),
+    personal: r['p_id'] === null ? undefined : mapPersonal(subRow(r, 'p_')),
     extensions,
-  };
+  });
 }

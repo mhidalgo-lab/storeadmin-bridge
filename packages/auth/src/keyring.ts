@@ -60,13 +60,20 @@ export function generateMasterKey(version: number, random: Random = webCryptoRan
 }
 
 const KEYS = new WeakMap<Keyring, ReadonlyMap<number, CryptoKey>>();
+/** The same key material as HKDF input, for keys derived for another purpose (sign-in state). */
+const DERIVE = new WeakMap<Keyring, ReadonlyMap<number, CryptoKey>>();
 
 export class Keyring {
   readonly current: { readonly version: number };
 
-  constructor(keys: ReadonlyMap<number, CryptoKey>, currentVersion: number) {
+  constructor(
+    keys: ReadonlyMap<number, CryptoKey>,
+    currentVersion: number,
+    derive: ReadonlyMap<number, CryptoKey> = new Map(),
+  ) {
     this.current = Object.freeze({ version: currentVersion });
     KEYS.set(this, keys);
+    DERIVE.set(this, derive);
     Object.freeze(this);
   }
 
@@ -90,6 +97,14 @@ export function masterKeyFor(keyring: Keyring, version: number): CryptoKey {
     );
   }
   return key;
+}
+
+/** Package-internal: the HKDF input key of a version. Not exported from the package index. */
+export function deriveKeyFor(keyring: Keyring, version: number): CryptoKey {
+  const key = DERIVE.get(keyring)?.get(version);
+  if (key) return key;
+  masterKeyFor(keyring, version); // throws for an unknown version
+  throw new KeyError('unknown-version', 'No key to derive from.', CURRENT_HINT);
 }
 
 async function importKey(raw: Uint8Array): Promise<CryptoKey> {
@@ -121,6 +136,7 @@ export async function loadKeyring(input: { current?: string; previous?: string }
     }
   }
   const keys = new Map<number, CryptoKey>();
+  const derive = new Map<number, CryptoKey>();
   for (const k of parsed) {
     if (keys.has(k.version)) {
       throw new KeyError(
@@ -130,6 +146,10 @@ export async function loadKeyring(input: { current?: string; previous?: string }
       );
     }
     keys.set(k.version, await importKey(k.raw));
+    derive.set(
+      k.version,
+      await crypto.subtle.importKey('raw', k.raw as Uint8Array<ArrayBuffer>, 'HKDF', false, ['deriveKey']),
+    );
   }
-  return new Keyring(keys, current.version);
+  return new Keyring(keys, current.version, derive);
 }

@@ -102,16 +102,20 @@ export const SecretReplace = z.discriminatedUnion('authKind', [
   z.strictObject(admin),
 ]);
 
-export const WorkspaceCreate = z.strictObject({
+const workspace = {
   slug: z.string().refine((s) => SLUG_RE.test(s), {
     message: 'must be 1 to 40 lower-case letters, digits or "-", not starting or ending with "-"',
   }),
   name: text(200),
-  credentialId: RecordId,
   storeView: code.optional(),
   packs: packs.optional(),
   customerData: z.boolean().default(false),
-});
+};
+/** A shared one names a credential, a personal one only a store: each person adds their own login. */
+export const WorkspaceCreate = z.union([
+  z.strictObject({ ...workspace, mode: z.literal('shared').default('shared'), credentialId: RecordId }),
+  z.strictObject({ ...workspace, mode: z.literal('personal'), storeId: RecordId }),
+]);
 export const WorkspacePatch = z
   .strictObject({
     name: text(200).optional(),
@@ -122,7 +126,10 @@ export const WorkspacePatch = z
   })
   .refine(notEmpty, someField);
 
-export const ExtensionInstall = z.strictObject({ manifest: z.string().min(1).max(524_288) });
+const manifest = z.string().min(1).max(524_288);
+export const ExtensionReview = z.strictObject({ manifest });
+/** `digest`: the one that was reviewed; another text is refused. */
+export const ExtensionInstall = z.strictObject({ manifest, digest: Digest.optional() });
 /** The version is always named by its digest, never "latest". */
 export const ExtensionSet = z.strictObject({ digest: Digest, expect: Digest.nullable() });
 
@@ -143,6 +150,27 @@ export const GrantPatch = z
     storeLimit: storeLimit.nullable().optional(),
   })
   .refine(notEmpty, someField);
+
+/** The person's own login of a personal workspace. The password and the code are used once (ADR-0019). */
+export const PersonalLogin = z.discriminatedUnion('authKind', [
+  z.strictObject(oauth),
+  z.strictObject(bearer),
+  z.strictObject({
+    authKind: z.literal('login'),
+    username,
+    password,
+    code: z
+      .string()
+      .transform((s) => s.replace(/\s/g, ''))
+      .refine((s) => /^\d{6,8}$/.test(s), { message: 'must have 6 digits' })
+      .optional(),
+  }),
+]);
+export const OwnTokenCreate = z.strictObject({
+  workspaceId: RecordId,
+  name: text(100),
+  expiresInDays: z.number().int().min(1).max(365).optional(),
+});
 
 export const TokenCreate = z.strictObject({
   kind: z.enum(['device', 'admin']).default('device'),

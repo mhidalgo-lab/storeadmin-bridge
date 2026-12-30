@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: Apache-2.0
+/** @jsxImportSource hono/jsx */
+// What an extension can do and what another version changes. All of it is text of a manifest: escaped, hidden
+// characters written out by `renderPage`, wrapped, and never a link. The types restate the JSON of the admin API.
+import type { Child } from 'hono/jsx';
+import type { JSX } from 'hono/jsx/jsx-runtime';
+import { Badge, Facts } from '../components.tsx';
+
+export interface ToolView {
+  readonly name: string;
+  readonly title: string;
+  readonly description: string;
+  readonly operation: string;
+  readonly request: string;
+  readonly arguments: ReadonlyArray<{
+    readonly name: string;
+    readonly required: boolean;
+    readonly sentAs?: string;
+    readonly values?: readonly string[];
+    readonly description?: string;
+  }>;
+  readonly fields: readonly string[];
+  readonly personalData: readonly string[];
+  readonly storeScope: string;
+}
+
+export interface Inspection {
+  readonly requires: readonly string[];
+  readonly operations: ReadonlyArray<{
+    readonly name: string;
+    readonly request: string;
+    readonly params?: unknown;
+    readonly answer?: unknown;
+    readonly search?: unknown;
+    readonly sort?: unknown;
+  }>;
+  readonly lookups: ReadonlyArray<{ readonly field: string }>;
+  readonly tools: readonly ToolView[];
+}
+
+export interface ExtensionDiff {
+  readonly tools: {
+    readonly added: readonly string[];
+    readonly removed: readonly string[];
+    readonly changed: ReadonlyArray<{ readonly name: string; readonly what: readonly string[] }>;
+  };
+  readonly paths: { readonly added: readonly string[]; readonly removed: readonly string[] };
+  readonly fields: { readonly added: readonly string[]; readonly removed: readonly string[] };
+  readonly personalData: { readonly added: readonly string[]; readonly unmarked: readonly string[] };
+  readonly scope: ReadonlyArray<{ readonly tool: string; readonly from?: string; readonly to: string }>;
+  readonly descriptions: ReadonlyArray<{ readonly tool: string; readonly text: string }>;
+}
+
+function Items(props: { readonly items: readonly Child[]; readonly none?: string }): JSX.Element {
+  return props.items.length === 0 ? (
+    <p class="muted">{props.none ?? 'none'}</p>
+  ) : (
+    <ul class="items">
+      {props.items.map((i) => (
+        <li class="verbatim">{i}</li>
+      ))}
+    </ul>
+  );
+}
+
+const codes = (items: readonly string[]) => items.map((i) => <code>{i}</code>);
+
+/** A heading and a list; a part that newly shows something is framed and says "new". */
+function Part(props: { readonly title: string; readonly items: readonly Child[]; readonly isNew?: boolean }) {
+  const marked = props.isNew === true && props.items.length > 0;
+  return (
+    <div class={marked ? 'newly' : undefined}>
+      <h3>
+        {props.title} {marked ? <Badge tone="error">new</Badge> : null}
+      </h3>
+      <Items items={props.items} />
+    </div>
+  );
+}
+
+export function DiffView(props: { readonly diff: ExtensionDiff }): JSX.Element {
+  const d = props.diff;
+  return (
+    <>
+      <h2>What becomes newly visible</h2>
+      <Part title="Paths and queries of the store" isNew items={codes(d.paths.added)} />
+      <Part title="Fields" isNew items={codes(d.fields.added)} />
+      <Part title="Customer data" isNew items={codes(d.personalData.added)} />
+      <Part
+        title="No longer marked as customer data, so shown to everybody"
+        isNew
+        items={codes(d.personalData.unmarked)}
+      />
+      <Part
+        title="Store scope"
+        isNew
+        items={d.scope.map((s) => `${s.tool}: ${s.from ?? 'not there'} -> ${s.to}`)}
+      />
+      <Part
+        title="Descriptions the model reads"
+        isNew
+        items={d.descriptions.map((t) => (
+          <>
+            <code>{t.tool}</code>
+            {`: ${t.text}`}
+          </>
+        ))}
+      />
+      <h2>Other changes</h2>
+      <Part title="Tools added" items={codes(d.tools.added)} />
+      <Part title="Tools removed" items={codes(d.tools.removed)} />
+      <Part title="Tools changed" items={d.tools.changed.map((c) => `${c.name}: ${c.what.join(', ')}`)} />
+      <Part title="Paths and queries no longer reached" items={codes(d.paths.removed)} />
+      <Part title="Fields no longer shown" items={codes(d.fields.removed)} />
+    </>
+  );
+}
+
+export function InspectionView(props: { readonly inspection: Inspection }): JSX.Element {
+  const i = props.inspection;
+  return (
+    <>
+      <h2>Store modules it needs</h2>
+      <Items items={codes(i.requires)} />
+      <h2>Requests it can make</h2>
+      <Items
+        items={i.operations.map((o) => (
+          <>
+            <code>{o.name}</code>: <code>{o.request}</code>
+            {(['params', 'answer', 'search', 'sort'] as const).map((k) =>
+              o[k] === undefined ? null : (
+                <>
+                  <br />
+                  {`${k}: `}
+                  <code>{JSON.stringify(o[k])}</code>
+                </>
+              ),
+            )}
+          </>
+        ))}
+      />
+      <h2>Labels it looks up</h2>
+      <Items items={i.lookups.map((l) => <code>{JSON.stringify(l)}</code>)} />
+      <h2>Tools</h2>
+      {i.tools.map((t) => (
+        <section class="card">
+          <h3 class="verbatim">{t.name}</h3>
+          <Facts
+            items={[
+              ['Title', t.title],
+              ['Description', <span class="verbatim">{t.description}</span>],
+              ['Request', <code>{t.request}</code>],
+              ['Store scope', t.storeScope],
+              [
+                'Arguments',
+                <Items
+                  items={t.arguments.map((a) =>
+                    [
+                      a.name,
+                      a.required ? ' (required)' : '',
+                      a.sentAs === undefined ? '' : `, sent as ${a.sentAs}`,
+                      a.values === undefined ? '' : `, one of ${a.values.join(', ')}`,
+                      a.description === undefined ? '' : `: ${a.description}`,
+                    ].join(''),
+                  )}
+                />,
+              ],
+              ['Fields', <Items items={codes(t.fields)} />],
+              ['Customer data', <Items items={codes(t.personalData)} />],
+            ]}
+          />
+        </section>
+      ))}
+    </>
+  );
+}

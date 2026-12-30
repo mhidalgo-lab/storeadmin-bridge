@@ -18,12 +18,21 @@ import { generateMasterKey } from '../../packages/auth/src/keyring.ts';
 import { hashToken, newToken } from '../../packages/auth/src/tokens.ts';
 import { email as emailRules, userName as nameRules } from '../../packages/http-app/src/admin/schemas.ts';
 import { newId } from '../../packages/storage/src/ids.ts';
-import { buildConfig, databasesOf, type Json, readJsonc, SetupError, varsOf } from './config.ts';
+import {
+  buildConfig,
+  databasesOf,
+  type Json,
+  readJsonc,
+  refuseSecretVars,
+  SetupError,
+  varsOf,
+} from './config.ts';
 import {
   finishRotation,
   opens,
   readKeys,
   rotateKey,
+  SEALED_PERSONAL_SQL,
   SEALED_SQL,
   type SealedRow,
   writeNewKeys,
@@ -201,10 +210,16 @@ function vault(wrangler: Wrangler, db: D1, config: string) {
       return json<Array<{ name: string }>>('Listing the secrets of the Worker', r).map((s) => s.name);
     },
     async sealed(): Promise<SealedRow[]> {
-      const r = await db.query(SEALED_SQL);
-      // A database the Worker has not used yet has no tables.
-      if (/no such table/i.test(r.stdout + r.stderr)) return [];
-      return json<Array<{ results: SealedRow[] }>>('Looking for stored credentials', r)[0]?.results ?? [];
+      const rows: SealedRow[] = [];
+      for (const sql of [SEALED_SQL, SEALED_PERSONAL_SQL]) {
+        const r = await db.query(sql);
+        // A database the Worker has not used yet has no tables, and one of an older release not the second.
+        if (/no such table/i.test(r.stdout + r.stderr)) continue;
+        rows.push(
+          ...(json<Array<{ results: SealedRow[] }>>('Looking for stored credentials', r)[0]?.results ?? []),
+        );
+      }
+      return rows;
     },
     async put(key: string): Promise<void> {
       const r = await wrangler(['secret', 'put', 'SAB_MASTER_KEY', '--config', config], key);
@@ -312,6 +327,7 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     return options.rotateKey === true ? rotateKey(change) : finishRotation(change);
   }
 
+  refuseSecretVars(existing);
   const base = readJsonc(join(workerDir, 'wrangler.jsonc'));
   if (base === undefined) throw new SetupError('apps/worker/wrangler.jsonc is missing.');
   // A later run without options means the same deployment, not a second one with the default names.
@@ -413,6 +429,12 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
   out(`  export SAB_ADMIN_URL=${publicUrl}`);
   out('  export SAB_ADMIN_TOKEN=<your admin token>');
   out('Then add a store: docs/guide/cloudflare.md.');
+  out('');
+  out('For the panel, set up a sign-in provider (same guide, "Sign-in and the panel"). Its client secret is');
+  out('never written to a file. Store it with:');
+  out(
+    '  pnpm --filter @storeadmin-bridge/worker exec wrangler secret put SAB_GOOGLE_CLIENT_SECRET --config wrangler.deploy.jsonc',
+  );
 
   // 5. The first owner.
   if (options.skipOwner === true) return;

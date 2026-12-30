@@ -2,6 +2,7 @@
 
 import { createSqlStorage, MIGRATIONS, SCHEMA_VERSION, StorageError } from '@storeadmin-bridge/storage';
 import { describe, expect, it } from 'vitest';
+import { describeUpgradeContract } from '../../storage/test/upgrade-contract.ts';
 import { openSqliteDriver } from '../src/index.ts';
 
 const names = async (d: ReturnType<typeof openSqliteDriver>, type: string): Promise<string[]> =>
@@ -43,6 +44,9 @@ describe('migrations', () => {
         'tokens',
         'users',
         'workspaces',
+        'identities',
+        'sessions',
+        'personal_credentials',
       ].sort(),
     );
     const idx = await names(d, 'index');
@@ -57,6 +61,12 @@ describe('migrations', () => {
       'audit_workspace',
       'audit_user',
       'credentials_kv',
+      'identities_provider_subject',
+      'identities_user',
+      'personal_credentials_workspace_user',
+      'tokens_revoked',
+      'tokens_expiry',
+      'workspaces_id_store_mode',
     ]) {
       expect(idx).toContain(i);
     }
@@ -105,7 +115,15 @@ describe('migrations', () => {
       0,
     );
     const ws = await s.workspaces.create(
-      { slug: 'w', name: 'W', storeId: a.id, credentialId: cred.id, packs: [], customerData: false },
+      {
+        slug: 'w',
+        name: 'W',
+        storeId: a.id,
+        mode: 'shared',
+        credentialId: cred.id,
+        packs: [],
+        customerData: false,
+      },
       0,
     );
     const user = await s.users.create({ name: 'Ada', email: 'ada@example.com', role: 'member' }, 0);
@@ -121,4 +139,45 @@ describe('migrations', () => {
       await expect(d.run({ sql })).rejects.toThrow(/FOREIGN KEY/);
     await s.close();
   });
+
+  it('lets no login exist outside a personal workspace of its store, with a grant', async () => {
+    const d = openSqliteDriver(':memory:');
+    const s = createSqlStorage(d);
+    await s.migrate();
+    const a = await s.stores.create({ name: 'a', url: 'https://a.example.com/' }, 0);
+    const b = await s.stores.create({ name: 'b', url: 'https://b.example.com/' }, 0);
+    const sealed = { v: 1, kv: 1, dk: 'a', iv: 'b', ct: 'c' } as const;
+    await s.credentials.create(
+      { id: 'crd_a', storeId: a.id, name: 'ops', authKind: 'bearer', sealed, hint: 'abcd' },
+      0,
+    );
+    const workspace = { name: 'W', storeId: a.id, packs: [], customerData: false } as const;
+    const shared = await s.workspaces.create(
+      { ...workspace, slug: 's', mode: 'shared', credentialId: 'crd_a' },
+      0,
+    );
+    const personal = await s.workspaces.create({ ...workspace, slug: 'p', mode: 'personal' }, 0);
+    const user = await s.users.create({ name: 'Ada', email: 'ada@example.com', role: 'member' }, 0);
+    const other = await s.users.create({ name: 'Bo', email: 'bo@example.com', role: 'member' }, 0);
+    for (const w of [shared, personal])
+      await s.grants.create(
+        { workspaceId: w.id, userId: user.id, packs: [], extensions: [], customerData: false },
+        0,
+      );
+    const insert = (ws: string, uid: string, sto: string, mode = 'personal') =>
+      d.run({
+        sql: `INSERT INTO personal_credentials (id, workspace_id, user_id, store_id, mode, auth_kind, sealed, kv, hint,
+          revision, created_at, updated_at) VALUES ('pcr_a', ?, ?, ?, ?, 'bearer', '{}', 1, 'h', 1, 0, 0)`,
+        params: [ws, uid, sto, mode],
+      });
+    await expect(insert(shared.id, user.id, a.id)).rejects.toThrow(/FOREIGN KEY/);
+    await expect(insert(shared.id, user.id, a.id, 'shared')).rejects.toThrow(/CHECK/);
+    await expect(insert(personal.id, user.id, b.id)).rejects.toThrow(/FOREIGN KEY/);
+    await expect(insert(personal.id, other.id, a.id)).rejects.toThrow(/FOREIGN KEY/);
+    await insert(personal.id, user.id, a.id);
+    await expect(d.run({ sql: 'DELETE FROM grants' })).rejects.toThrow(/FOREIGN KEY/);
+    await s.close();
+  });
 });
+
+describeUpgradeContract('sqlite', async () => openSqliteDriver(':memory:'));

@@ -13,6 +13,7 @@ import {
   loadKeyring,
   rotateCredentials,
   sealCredential,
+  sealPersonal,
 } from '../../packages/auth/src/index.ts';
 import { createLogger, DEFAULT_LIMITS, webCryptoRandom } from '../../packages/core/src/index.ts';
 import { bootstrapOwner } from '../../packages/http-app/src/admin/bootstrap.ts';
@@ -317,6 +318,35 @@ describe('run again', () => {
     expect(rows('SELECT * FROM users')).toHaveLength(1);
   });
 
+  it('keeps the sign-in settings of the operator, and refuses a secret among them', async () => {
+    await setup();
+    const signIn = {
+      SAB_GOOGLE_CLIENT_ID: 'invented-client-id',
+      SAB_LOGIN_ALLOW_DOMAINS: 'example.com',
+      SAB_CF_ACCESS_TEAM: 'harbor-lane',
+    };
+    const path = join(dir, 'wrangler.deploy.jsonc');
+    writeFileSync(path, JSON.stringify({ ...config(), vars: { ...config().vars, ...signIn } }));
+    await setup();
+    expect(config().vars).toMatchObject(signIn);
+    expect(printed()).toContain('wrangler secret put SAB_GOOGLE_CLIENT_SECRET');
+
+    for (const name of ['SAB_GOOGLE_CLIENT_SECRET', 'SAB_GITHUB_CLIENT_SECRET', 'SAB_OIDC_CLIENT_SECRET']) {
+      const added = JSON.stringify({ ...config(), vars: { ...config().vars, [name]: 'invented-secret-7' } });
+      writeFileSync(path, added);
+      const before = account.calls.length;
+      const refused = await setup().catch((e: Error) => e);
+      expect(refused).toBeInstanceOf(SetupError);
+      expect((refused as Error).message).toContain(name);
+      expect((refused as Error).message).not.toContain('invented-secret-7');
+      // Refused before the file is written or anything is deployed.
+      expect(readFileSync(path, 'utf8')).toBe(added);
+      expect(account.calls.slice(before).map((c) => c.args[0])).toEqual(['whoami']);
+      const { [name]: _gone, ...vars } = config().vars;
+      writeFileSync(path, JSON.stringify({ ...config(), vars }));
+    }
+  });
+
   it('limits requests at the edge, with a number of its own that stays the same', async () => {
     await setup({ name: 'bridge' });
     const [limit] = config().ratelimits;
@@ -481,6 +511,27 @@ describe('what belongs to somebody else', () => {
   });
 });
 
+/** The store login of a person in the fake D1, on a server without any shared credential. */
+async function storePersonal(current: string): Promise<void> {
+  const storage = openSqliteStorage(dbFile);
+  const user = await storage.users.create({ name: 'Bo', email: 'bo@example.com', role: 'member' }, NOW);
+  const { id: storeId, url } = await storage.stores.create({ name: 'a', url: 'https://a.example' }, NOW);
+  const rights = { packs: [], customerData: false };
+  const { id: workspaceId } = await storage.workspaces.create(
+    { slug: 'own', name: 'own', storeId, mode: 'personal', ...rights },
+    NOW,
+  );
+  await storage.grants.create({ workspaceId, userId: user.id, extensions: [], ...rights }, NOW);
+  const owner = { id: `pcr_${'a'.repeat(26)}`, workspaceId, userId: user.id, storeId };
+  const sealed = await sealPersonal(
+    await loadKeyring({ current }),
+    { ...owner, storeUrl: url },
+    { kind: 'bearer', token: 'token-of-the-test' },
+  );
+  await storage.personalCredentials.set({ ...owner, ...sealed }, null, NOW);
+  await storage.close();
+}
+
 /** Seals one credential in the fake D1. */
 async function store(current: string): Promise<void> {
   const storage = openSqliteStorage(dbFile);
@@ -536,6 +587,22 @@ describe('changing the master key', () => {
     // And once more.
     await setup({ rotateKey: true });
     expect(worker()).toEqual({ SAB_MASTER_KEY: expect.stringMatching(/^v3:/), SAB_MASTER_KEY_PREVIOUS: v2 });
+  });
+
+  it('minds the store logins of people when there is nothing else', async () => {
+    await setup();
+    const v1 = account.secrets.get('SAB_MASTER_KEY') as string;
+    await storePersonal(v1);
+    const path = join(dir, '.sab-master-key.env');
+    writeFileSync(path, `SAB_MASTER_KEY=${generateMasterKey(1)}\n`);
+    await expect(setup({ rotateKey: true })).rejects.toThrow(/does not open/);
+    writeFileSync(path, `SAB_MASTER_KEY=${v1}\n`);
+    await setup({ rotateKey: true });
+    await expect(setup({ finishRotation: true })).rejects.toThrow(/not sealed with version 2 yet/);
+    expect(worker()['SAB_MASTER_KEY_PREVIOUS']).toBe(v1);
+    await reseal();
+    await setup({ finishRotation: true });
+    expect(worker()['SAB_MASTER_KEY_PREVIOUS']).toBeUndefined();
   });
 
   it('goes on with the same keys after an upload that failed', async () => {

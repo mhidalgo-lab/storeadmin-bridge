@@ -25,7 +25,8 @@
   },
   "dependencies": {
     "@storeadmin-bridge/core": "workspace:*",
-    "@storeadmin-bridge/storage": "workspace:*"
+    "@storeadmin-bridge/storage": "workspace:*",
+    "jose": "6.3.1"
   },
   "devDependencies": {
     "fast-check": "4.11.0",

@@ -10,14 +10,15 @@ it protects, and what not: [threat model](../THREAT-MODEL.md). All settings:
 |---|---|
 | Store | An address, such as `https://store.example.com` |
 | Credential | How the server signs in to a store: an integration, or an admin user without two-factor sign-in |
-| Workspace | What people connect to: one store with one credential. Staging and production are two |
+| Workspace | What people connect to: one store with one credential, or with a [login of each person](#personal-workspaces). Staging and production are two |
 | Grant | What one person may use of a workspace: packs, extensions, some websites or store views, customer data |
 | Token | The key of one person for one workspace. Shown once |
 
 Roles: an **owner** manages everything; an **admin** manages members, their grants and tokens, and the packs and extensions
 of workspaces; a **member** only uses workspaces.
 
-Instead of a server of your own it can run on [Cloudflare](cloudflare.md).
+With a sign-in provider the server also has a [panel](#sign-in-and-the-panel) for the browser. Instead of a server of your own
+it can run on [Cloudflare](cloudflare.md).
 
 You need Node 24 or later (`npm install -g storeadmin-bridge`) or Docker, a name with https in front of the server, and an
 integration in each store: [how to make one](getting-started.md#1-create-an-integration-in-the-store).
@@ -97,7 +98,8 @@ With nginx, set `proxy_set_header Host $host;`, `X-Forwarded-For $proxy_add_x_fo
 `X-Forwarded-Proto $scheme`, and `proxy_read_timeout 130s`. Then:
 
 - Set `SAB_TRUSTED_PROXIES=127.0.0.1` (or the address of the proxy), so that wrong tokens are counted for each client.
-- Allow `/admin/` only from your network, if you can.
+- With the [panel](#sign-in-and-the-panel), people need `/auth/`, `/account/`, `/assets/` and `/w/` (`/` only redirects to
+  `/account`). `/admin/` holds the admin screens and the admin API: allow it only from your network, if you can.
 - **Close private networks for outgoing connections of this server** in its firewall, unless your stores are there. The
   server refuses private addresses itself, but a name can change between its check and the connection.
 
@@ -211,6 +213,69 @@ storeadmin-bridge serve
 
 Old backups still need the old key. If it leaked together with a database, make new integrations in the stores too.
 
+## Sign-in and the panel
+
+With at least one sign-in provider the server has a panel in the browser, at `SAB_PUBLIC_URL`. Owners and admins manage
+the server there, including the extension library, and everybody connects their clients and, on a
+[personal workspace](#personal-workspaces), adds their own store login. Without a provider there is no panel and
+everything above works as before. Sessions need https.
+
+**Enable only providers that check that a person owns their email address**: every enabled provider is trusted for every
+address. Set the variables of a provider and start the server again. A provider that is half set stops the start. All
+settings: [configuration](../reference/configuration.md#the-team-server).
+
+| Provider | Register this callback address | Variables |
+|---|---|---|
+| Google (OAuth client, "Web application") | `<public URL>/auth/callback/google` | `SAB_GOOGLE_CLIENT_ID`, `SAB_GOOGLE_CLIENT_SECRET`; optionally `SAB_GOOGLE_HOSTED_DOMAIN` |
+| GitHub (OAuth app) | `<public URL>/auth/callback/github` | `SAB_GITHUB_CLIENT_ID`, `SAB_GITHUB_CLIENT_SECRET` |
+| OpenID Connect (confidential client, authorization code) | `<public URL>/auth/callback/oidc` | `SAB_OIDC_ISSUER`, `SAB_OIDC_CLIENT_ID`, `SAB_OIDC_CLIENT_SECRET`; optionally `SAB_OIDC_LABEL`, `SAB_OIDC_SCOPES` |
+| Cloudflare Access | none | `SAB_CF_ACCESS_TEAM`, `SAB_CF_ACCESS_AUD` |
+
+`<public URL>` is `SAB_PUBLIC_URL`, such as `https://bridge.example.com`. Keep client secrets where you keep the master
+key, not in files of the project. With Docker, pass each variable with `-e`.
+
+**Cloudflare Access** works when your server is reached through Cloudflare. In Zero Trust, add a self-hosted application
+for the host name with the path `/auth/start/cf-access`, and a policy for who may sign in. Give the server your team name
+and the application's audience (AUD) tag. The server checks the signed header Access adds, and asks your team for the
+time of the login. **Do not put `/w/`, `/admin/api/` or `/healthz` behind Access**: clients and the command line send
+tokens, not Access sessions.
+
+**Who may sign in.** The first owner signs in with the email given to `admin init`. Anybody else signs in with the email
+you added them with (`admin user add`, or People in the panel). With `SAB_LOGIN_ALLOW_DOMAINS=example.com`, a verified
+address of that domain makes a new member, who sees nothing until given a grant. Every other sign-in is refused with the
+same page; the log says why.
+
+**Sensitive changes** (stores, credentials, roles, own store logins and the like) need a sign-in of the last ten minutes.
+GitHub, and Google without `auth_time`, cannot prove one, so the trip to the provider counts;
+`SAB_REAUTH_REQUIRE_PROOF=true` refuses those instead. An OpenID Connect provider has to send `auth_time`.
+
+On the command line:
+
+- `admin user show <email>` tells which identity a person signs in with.
+- `admin user unbind <email>` removes it and ends their sessions. Their next sign-in binds again, by verified email.
+- `admin session end-all` signs every browser out, yours included. Tokens keep working: revoke those apart.
+
+## Personal workspaces
+
+In a personal workspace nobody shares a credential. Each person adds their own login in the panel, under My workspaces:
+the four values of an integration, a bearer token, or their admin user of the store with the code of Google Authenticator
+where the store asks for one. **The password and the code are used once and not kept.** When the store's token ends, the
+person signs in again. So a personal workspace needs a sign-in provider.
+
+<!-- check-guide -->
+```sh
+storeadmin-bridge admin workspace add --slug own --name "Own logins" --personal --store staging --packs catalog
+storeadmin-bridge admin grant add --workspace own --user ada@example.com --packs catalog
+storeadmin-bridge admin user show ada@example.com
+storeadmin-bridge admin personal-login list
+storeadmin-bridge admin session end-all --yes
+```
+
+The mode of a workspace never changes. Only the person can use their login, so nobody else can make a device token for
+them there. Owners and admins see that a login exists and can take it away, with `admin personal-login delete <id>`.
+Removing the grant, the workspace or the person removes it too. [Changing the master key](#12-change-the-master-key)
+covers these logins.
+
 ## When something does not work
 
 | It says | What to do |
@@ -219,6 +284,9 @@ Old backups still need the old key. If it leaked together with a database, make 
 | 421 `SAB_HOST_REFUSED` | The proxy changes `Host`, or `SAB_PUBLIC_URL` is another address |
 | 429 `SAB_RATE_LIMITED` | More than 300 requests a minute for a person or 120 for a device: wait |
 | `SAB_RATE_LIMITED` in an answer | The store is busy or asked for a pause. Raise `SAB_CONCURRENCY` only if the store can take it |
+| Every sign-in ends on the same refusal | The log line `sign-in refused` names the reason |
+| `SAB_SIGN_IN_REQUIRED` in an answer | The person has no store login in that workspace, or it ended: they add it in the panel |
+| A personal login cannot be opened at start | `admin personal-login delete <id>`, with the id the message names |
 | 503 `SAB_WORKSPACE_UNAVAILABLE` | The log names the reason, such as an address that is no longer allowed |
 | `SAB_STORE_NOT_GRANTED` | The person asked for a store view outside their limit, or its code was renamed in the store |
 | It does not start | It names the setting, or the store or credential that is wrong. The `admin` commands still work |

@@ -9,6 +9,7 @@ import {
   type Keyring,
   loadKeyring,
   newToken,
+  parseIdentityConfig,
   sealCredential,
 } from '@storeadmin-bridge/auth';
 import {
@@ -56,6 +57,10 @@ export interface TestOptions {
   /** Answers before the shop does. */
   readonly handler?: Handler;
   readonly deps?: Partial<AppDeps>;
+  /** The `SAB_*` variables of a sign-in: the app then has the panel. */
+  readonly identity?: Readonly<Record<string, string>>;
+  /** The clock stands still until `advance`, so that limits can be tested to the millisecond. */
+  readonly frozen?: boolean;
 }
 
 export interface Person {
@@ -110,7 +115,8 @@ export async function testApp(options: TestOptions = {}): Promise<TestApp> {
   const requests: FakeRequest[] = [];
   const logs: string[] = [];
   let offset = 0;
-  const clock = { now: () => Date.now() + offset };
+  const started = Date.now();
+  const clock = { now: () => (options.frozen === true ? started : Date.now()) + offset };
   const answer = shopHandler(options.shop ?? shopData());
   const fetch: FetchLike = async (url, init) => {
     const u = new URL(url);
@@ -153,6 +159,9 @@ export async function testApp(options: TestOptions = {}): Promise<TestApp> {
       requestTimeoutMs: 30_000,
       rateLimits: DEFAULT_RATE_LIMITS,
       auditRetentionDays: 90,
+      ...(options.identity === undefined
+        ? {}
+        : { testMode: true, identity: parseIdentityConfig(options.identity, { testMode: true }) }),
       ...options.config,
     },
   };
@@ -205,9 +214,19 @@ export async function testApp(options: TestOptions = {}): Promise<TestApp> {
     },
     async addWorkspace(slug, over = {}) {
       const storeId = over.storeId ?? (await t.addStore());
-      const credentialId = over.credentialId ?? (await t.addCredential(storeId));
+      const credentialId =
+        over.mode === 'personal' ? undefined : (over.credentialId ?? (await t.addCredential(storeId)));
       return storage.workspaces.create(
-        { slug, name: slug, packs: PACKS, customerData: false, ...over, storeId, credentialId },
+        {
+          slug,
+          name: slug,
+          mode: 'shared',
+          packs: PACKS,
+          customerData: false,
+          ...over,
+          storeId,
+          ...(credentialId === undefined ? {} : { credentialId }),
+        },
         clock.now(),
       );
     },

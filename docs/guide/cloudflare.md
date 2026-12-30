@@ -83,6 +83,38 @@ Each person adds `https://<your address>/w/staging/mcp` with their token as a he
 claude mcp add --transport http staging https://<your address>/w/staging/mcp --header "Authorization: Bearer $BRIDGE_TOKEN"
 ```
 
+## Sign-in and the panel
+
+The panel and who may sign in are as in the [self-hosting guide](self-hosting.md#sign-in-and-the-panel), with the same
+variables and callback addresses (`https://<your address>/auth/callback/google`, `github` or `oidc`). The first owner
+signs in with the email given to setup. If you will use your own domain, set it up first.
+
+1. Register the callback address at the provider.
+2. Store the client secret as a secret of the Worker. Type it when asked:
+
+   ```sh
+   pnpm --filter @storeadmin-bridge/worker exec wrangler secret put SAB_GOOGLE_CLIENT_SECRET --config wrangler.deploy.jsonc
+   ```
+
+3. Add the rest to `vars` of `apps/worker/wrangler.deploy.jsonc`, and run `pnpm cf:setup` right away:
+
+   ```jsonc
+   "vars": {
+     "SAB_PUBLIC_URL": "<as setup wrote it>",
+     "SAB_PLAN": "<as setup wrote it>",
+     "SAB_GOOGLE_CLIENT_ID": "<client id>"
+   }
+   ```
+
+Between steps 2 and 3 the provider is half set, and the Worker answers 503. Never put a client secret in the file: setup
+refuses it. Later runs of setup keep your variables, and the secret stays with the Worker.
+
+**Cloudflare Access** has no secret: add `SAB_CF_ACCESS_TEAM` and `SAB_CF_ACCESS_AUD` to `vars`, and protect only the path
+`/auth/start/cf-access` of the Worker's host. Do not put `/w/`, `/admin/api/` or `/healthz` behind Access.
+
+People need `/auth/`, `/account/`, `/assets/` and `/w/`. `/admin/` holds the admin screens and the admin API: you may
+close it with a rule of your zone or with Access, but the command line needs `/admin/api/` with its token.
+
 ## Your own domain
 
 The domain has to be a zone of your Cloudflare account. **DNS records the host name has now are replaced**, also when another
@@ -113,7 +145,7 @@ Every request, also one with a wrong token, costs database work. So a
 [rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) named
 `EDGE_RATE_LIMIT` is checked first. Setup adds it: 600 requests a minute from one client address, and `429` above that.
 
-An office behind one address shares the limit. To change it, edit `limit` in `apps/worker/wrangler.deploy.jsonc` and run
+Pages of the panel and their files count too. An office behind one address shares the limit. To change it, edit `limit` in `apps/worker/wrangler.deploy.jsonc` and run
 `pnpm cf:setup` again:
 
 ```jsonc
@@ -200,7 +232,7 @@ The database cannot be used without the key, but delete the integrations in your
 | `the database holds credentials` | The Worker lost its secret. Give the key it had with `--key-file` |
 | `This account already has` | See the message: other names, the missing file, or `--adopt` |
 | `does not have the database` | Another Cloudflare account: set `CLOUDFLARE_ACCOUNT_ID` |
-| 503 `SAB_SERVER_BUSY` on every request | The Worker could not start: `wrangler tail` names the setting |
+| 503 `SAB_SERVER_BUSY` on every request | The Worker could not start: `wrangler tail` names the setting, such as a provider that is half set |
 | 421 `SAB_HOST_REFUSED` | The address is not `SAB_PUBLIC_URL`: use that one, or change it with `--public-url` |
 | `exceededCpu`, or errors about daily D1 limits | The Free plan is too small for your use: move to Paid, `pnpm cf:setup --plan paid` |
 | 401 `SAB_UNAUTHENTICATED` and the other tool errors | As in the [self-hosting guide](self-hosting.md#when-something-does-not-work) |

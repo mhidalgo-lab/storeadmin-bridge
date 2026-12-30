@@ -1,15 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { AccessRow, CredentialRecord, GrantRecord, WorkspaceRecord } from '@storeadmin-bridge/storage';
+import type {
+  AccessRow,
+  CredentialRecord,
+  GrantRecord,
+  PersonalCredentialRecord,
+  WorkspaceRecord,
+} from '@storeadmin-bridge/storage';
 import { describe, expect, it } from 'vitest';
 import {
   type CredentialSecrets,
   generateMasterKey,
   loadKeyring,
   openCredential,
+  openPersonal,
   ResolveError,
   resolveAccess,
   seal,
   sealCredential,
+  sealPersonal,
 } from '../src/index.ts';
 
 const NOW = 1_800_000_000_000;
@@ -42,6 +50,7 @@ const workspace = (over: Partial<WorkspaceRecord> = {}): WorkspaceRecord => ({
   slug: 'harbor-lane',
   name: 'Harbor Lane',
   storeId: 'sto_1',
+  mode: 'shared',
   credentialId: ID,
   packs: ['catalog', 'orders', 'stock'],
   customerData: true,
@@ -285,5 +294,68 @@ describe('sealed credentials', () => {
       await expect(sealCredential(keyring, { id: ID, ...STORE }, bad as never)).rejects.toThrow(
         /does not hold/,
       );
+  });
+});
+
+describe('sealed store logins of people', () => {
+  const OWNER = {
+    id: 'pcr_00000000000000000000000001',
+    workspaceId: 'wsp_1',
+    userId: 'usr_1',
+    storeId: 'sto_1',
+    username: 'jane',
+  };
+  const URL_ = 'https://store.example.com';
+  const TOKEN = 'invented-login-token-0042';
+  const make = async (): Promise<PersonalCredentialRecord> => ({
+    ...OWNER,
+    revision: 1,
+    createdAt: 1,
+    updatedAt: 1,
+    ...(await sealPersonal(keyring, { ...OWNER, storeUrl: URL_ }, { kind: 'login', token: TOKEN })),
+  });
+  const ofPerson = async (
+    over: Partial<PersonalCredentialRecord> = {},
+    token: Partial<AccessRow['token']> = {},
+  ) => {
+    const { credential: _none, ...rest } = await row({
+      workspace: { mode: 'personal' },
+      token: { issuedBy: 'usr_1', ...token },
+    });
+    const { credentialId: _id, ...personalWorkspace } = rest.workspace;
+    return { ...rest, workspace: personalWorkspace, personal: { ...(await make()), ...over } };
+  };
+
+  it('open only for the record, person, workspace, store, address, kind and user name', async () => {
+    const r = await make();
+    const opened = await openPersonal(keyring, r, URL_);
+    expect(opened).toMatchObject({ kind: 'admin', username: 'jane' });
+    for (const over of [
+      { id: 'pcr_00000000000000000000000002' },
+      { userId: 'usr_2' },
+      { workspaceId: 'wsp_2' },
+      { storeId: 'sto_2' },
+      { username: 'john' },
+      { authKind: 'bearer' as const },
+    ])
+      await expect(openPersonal(keyring, { ...r, ...over }, URL_)).rejects.toThrow();
+    await expect(openPersonal(keyring, r, 'https://other.example.com')).rejects.toThrow();
+  });
+
+  it('are not credentials of the server, and the other way round', async () => {
+    const r = await make();
+    await expect(openCredential(keyring, { ...r, authKind: 'bearer' }, URL_)).rejects.toThrow();
+  });
+
+  it('sign in as the person of the token, and never with the login of another one', async () => {
+    const got = await resolveAccess(await ofPerson(), keyring, NOW);
+    expect(got.connection).toMatchObject({ personal: true, credential: { kind: 'admin', username: 'jane' } });
+    await failure(resolveAccess(await ofPerson({ userId: 'usr_2' }), keyring, NOW));
+    await failure(resolveAccess(await ofPerson({ workspaceId: 'wsp_2' }), keyring, NOW));
+    await failure(resolveAccess(await ofPerson({}, { issuedBy: 'usr_9' }), keyring, NOW));
+    const { personal: _p, ...without } = await ofPerson();
+    const none = await resolveAccess(without, keyring, NOW);
+    expect(none.connection.credential).toBeUndefined();
+    expect(none.connection.personal).toBe(true);
   });
 });

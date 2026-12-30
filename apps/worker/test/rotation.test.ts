@@ -12,7 +12,7 @@ import {
 import { newId } from '@storeadmin-bridge/storage';
 import { describe, expect, it } from 'vitest';
 import { bootRuntime, type WorkerRuntime } from '../src/boot.ts';
-import { RETRY_AFTER_ATTENTION_MS, ROTATE_PER_RUN, rotateOnce } from '../src/rotation.ts';
+import { RETRY_AFTER_ATTENTION_MS, ROTATE_CALLS, ROTATE_PER_RUN, rotateOnce } from '../src/rotation.ts';
 import { PUBLIC_URL, world } from './world.ts';
 
 const NEXT = generateMasterKey(2);
@@ -89,7 +89,7 @@ describe('master-key rotation on the Cron Trigger', () => {
     expect(await report(t.runtime)).toMatchObject({ state: 'pending', remaining: ROTATE_PER_RUN + 3 });
     const first = await t.run();
     expect(first.status).toMatchObject({ state: 'running', rewrapped: ROTATE_PER_RUN });
-    expect(first.calls).toBeLessThanOrEqual(2 * ROTATE_PER_RUN + 4);
+    expect(first.calls).toBeLessThanOrEqual(ROTATE_CALLS);
     expect(await report(t.runtime)).toMatchObject({ state: 'running', canRemovePreviousKeys: false });
     expect((await t.run()).status).toMatchObject({ state: 'complete', rewrapped: ROTATE_PER_RUN + 3 });
     expect(await report(t.runtime)).toMatchObject({
@@ -100,7 +100,8 @@ describe('master-key rotation on the Cron Trigger', () => {
       canRemovePreviousKeys: true,
     });
     const idle = await t.run();
-    expect(idle).toEqual({ status: undefined, calls: 2 });
+    // The status, and a look at both kinds of secret.
+    expect(idle).toEqual({ status: undefined, calls: 3 });
     const rows = (await t.runtime.deps.storage.audit.list()).items.filter((r) => r.action === 'key.rotate');
     expect(rows).toHaveLength(1);
   });

@@ -62,6 +62,10 @@ export function toolViews(m: Manifest): ToolView[] {
   });
 }
 
+/** `tool.field` of what is shown only where customer data is allowed. */
+export const customerFields = (m: Manifest): string[] =>
+  toolViews(m).flatMap((t) => t.fields.filter((f) => marked(t.personalData, f)).map((f) => `${t.name}.${f}`));
+
 /** Everything of an extension, as `extension check` prints it. */
 export function inspection(extension: Extension): object {
   const { manifest: m } = extension;
@@ -73,6 +77,7 @@ export function inspection(extension: Extension): object {
       ...(op.params === undefined ? {} : { params: op.params }),
       ...(op.answer === undefined ? {} : { answer: op.answer }),
       ...('rest' in op && op.search !== undefined ? { search: op.search } : {}),
+      ...('rest' in op && op.sort !== undefined ? { sort: op.sort } : {}),
     })),
     lookups: Object.entries(m.lookups ?? {}).map(([field, l]) => ({ field, ...l })),
     tools: toolViews(m),

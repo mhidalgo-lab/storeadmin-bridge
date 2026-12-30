@@ -52,7 +52,7 @@ Phase 8 blocks nothing: without a SaaS tenant it ships as experimental, or waits
 
 ## Task index
 
-Phases 0 to 4 have task files. Later phases get theirs when they start, so they can use what was learned.
+Phases 0 to 5 have task files. Later phases get theirs when they start, so they can use what was learned.
 
 ### Phase 0: Foundations and spikes
 
@@ -120,12 +120,12 @@ Phases 0 to 4 have task files. Later phases get theirs when they start, so they 
 
 | ID | Task | Priority | Depends on |
 |---|---|---|---|
-| P5-01 | Port sign-in, sessions, roles and the panel | high | P3-10 |
-| P5-02 | Extension library: upload, review of the tools and paths it adds, version diff | high | P5-01 |
-| P5-03 | Workspace screen: pack and extension switches, settings, catalogue size | high | P5-02 |
-| P5-04 | Grant screen: which packs and extensions each person gets | high | P5-03 |
-| P5-05 | Members bring their own integration token or admin login, with the one-time code asked in the browser | high | P5-01 |
-| P5-06 | Browser tests, security review, docs, release | high | all of the phase |
+| P5-01 | [Port sign-in, sessions, roles and the panel](tasks/phase-5/P5-01-sign-in-and-panel.md) | high | P3-10 |
+| P5-02 | [Extension library: upload, review of the tools and paths it adds, version diff](tasks/phase-5/P5-02-extension-library.md) | high | P5-01 |
+| P5-03 | [Workspace screen: pack and extension switches, settings, catalogue size](tasks/phase-5/P5-03-workspace-screen.md) | high | P5-02 |
+| P5-04 | [Grant screen: which packs and extensions each person gets](tasks/phase-5/P5-04-grant-screen.md) | high | P5-03 |
+| P5-05 | [Members bring their own integration token or admin login, with the one-time code asked in the browser](tasks/phase-5/P5-05-personal-store-logins.md) | high | P5-01 |
+| P5-06 | [Browser tests, security review, docs, release](tasks/phase-5/P5-06-fifth-release.md) | high | all of the phase |
 
 ### Phase 6: OAuth 2.1
 

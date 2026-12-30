@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { createLogger } from '@storeadmin-bridge/core';
 import { describe, expect, it } from 'vitest';
 import { BOOT_WAIT_MS, bootRuntime, IsolateBoot, type WorkerRuntime } from '../src/boot.ts';
 import worker, { notReady } from '../src/index.ts';
@@ -144,6 +145,30 @@ describe('the start of an isolate', () => {
     expect(await deps.storage.schemaVersion()).toBeGreaterThan(0);
     await env.DB?.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (999, 0)').run();
     await expect(bootRuntime(env)).rejects.toThrow('newer');
+  });
+});
+
+describe('sign-in on the Worker', () => {
+  it('serves the panel with its assets, and warns about what a provider cannot do', async () => {
+    const lines: string[] = [];
+    const env = await testEnv({
+      SAB_GOOGLE_CLIENT_ID: 'invented-client-id',
+      SAB_GOOGLE_CLIENT_SECRET: 'invented-client-secret-7',
+      SAB_REAUTH_REQUIRE_PROOF: 'true',
+    });
+    const { app } = await bootRuntime(env, { logger: createLogger({ sink: (line) => lines.push(line) }) });
+    const page = await app.request(`${PUBLIC_URL}/auth/sign-in`);
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    const asset = /\/assets\/[\w.-]+\.css/.exec(html)?.[0];
+    expect((await app.request(`${PUBLIC_URL}${asset}`)).status).toBe(200);
+    expect(lines.join()).toContain('only Google can prove a recent sign-in');
+    expect(lines.join() + html).not.toContain('invented-client-secret-7');
+  });
+
+  it('has no panel without a provider', async () => {
+    const { app } = await bootRuntime(await testEnv());
+    expect((await app.request(`${PUBLIC_URL}/auth/sign-in`)).status).toBe(404);
   });
 });
 
