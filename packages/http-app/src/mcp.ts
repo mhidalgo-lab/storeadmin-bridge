@@ -272,7 +272,11 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
     }
 
     const { connection } = access;
-    const { profiles, labels } = await services.workspaces.for(row, connection);
+    const { profiles, labels } = await services.workspaces.for(
+      row,
+      connection,
+      (parsedBody as { method?: unknown } | undefined)?.method === 'tools/call',
+    );
     const callerKey = `u:${access.userId}`;
     const stores = services.access.storesFor(connection, callerKey);
     const toolset = new Toolset({

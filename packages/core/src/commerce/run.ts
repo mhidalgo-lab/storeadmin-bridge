@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Runs one operation on one store, built in or from an extension: request, retries, limits, and an answer reduced to
 // its declared fields (ADR-0004, ADR-0010). The only way for a tool to read a store.
-import type { ToolContext } from '../context.ts';
+import type { GiveBack, ToolContext } from '../context.ts';
 import { ErrorCode, isSabError, SabError } from '../errors.ts';
 import { isPaged, type Operation } from '../extensions/manifest.ts';
 import { readCapped, retryAfterMs, throwIfStopped, waitUnlessStopped } from '../http/read.ts';
@@ -87,7 +87,8 @@ async function throughGate(
   const gate = ctx.gate;
   if (gate === undefined) return send();
   const key = connectionKey(session.connection);
-  let release: () => Promise<void>;
+  let release: GiveBack;
+  let pause: number | undefined;
   try {
     release = await gate.enter(key, ctx.callerKey, ctx.signal);
   } catch (error) {
@@ -105,12 +106,10 @@ async function throughGate(
   try {
     const got = await send();
     const asked = got.status === 429 || got.status === 503 ? got.headers.get('retry-after') : null;
-    const wait = retryAfterMs(asked, ctx.clock.now());
-    // Before the slot is given back, so that nobody slips in ahead of the pause.
-    if (wait !== undefined) await gate.backoff(key, wait).catch(() => undefined);
+    pause = retryAfterMs(asked, ctx.clock.now());
     return got;
   } finally {
-    await release().catch(() => undefined);
+    await release(pause).catch(() => undefined);
   }
 }
 

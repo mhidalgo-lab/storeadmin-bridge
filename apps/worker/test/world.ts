@@ -42,6 +42,8 @@ export interface World {
   addExtension(yaml: string): Promise<string>;
   /** One `tools/call` as the client of the token, with everything it left running done. */
   call(token: string, name: string, args?: Record<string, unknown>): Promise<string>;
+  /** One `tools/list`, in the same way. */
+  list(token: string): Promise<string>;
   /** Another isolate on the same database: nothing parsed or remembered yet. */
   restart(): Promise<World>;
 }
@@ -118,6 +120,17 @@ async function start(workerEnv: WorkerEnv, seed: boolean): Promise<World> {
     workspaceId = workspace.id;
   }
   let people = (await storage.users.count()) + 1;
+  const send = async (request: Request): Promise<string> => {
+    const running: Promise<unknown>[] = [];
+    const res = await runtime.app.fetch(request, undefined, {
+      waitUntil: (p: Promise<unknown>) => running.push(p),
+      passThroughOnException() {},
+      props: {},
+    });
+    const text = await res.text();
+    await Promise.all(running);
+    return text;
+  };
   return {
     runtime,
     env: workerEnv,
@@ -159,22 +172,13 @@ async function start(workerEnv: WorkerEnv, seed: boolean): Promise<World> {
       await storage.workspaceExtensions.set({ workspaceId, digest, expect: null }, clock.now());
       return digest;
     },
-    async call(token, name, args = {}) {
-      const running: Promise<unknown>[] = [];
-      const res = await runtime.app.fetch(mcpRequest(token, name, args), undefined, {
-        waitUntil: (p: Promise<unknown>) => running.push(p),
-        passThroughOnException() {},
-        props: {},
-      });
-      const text = await res.text();
-      await Promise.all(running);
-      return text;
-    },
+    call: (token, name, args) => send(mcpRequest(token, name, args)),
+    list: (token) => send(message(token, 'tools/list', {})),
     restart: () => start(workerEnv, false),
   };
 }
 
-export const mcpRequest = (token: string, name: string, args: Record<string, unknown> = {}): Request =>
+const message = (token: string, method: string, params: Record<string, unknown>): Request =>
   new Request(`${PUBLIC_URL}/w/harbor/mcp`, {
     method: 'POST',
     headers: {
@@ -182,5 +186,8 @@ export const mcpRequest = (token: string, name: string, args: Record<string, unk
       accept: 'application/json, text/event-stream',
       authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   });
+
+export const mcpRequest = (token: string, name: string, args: Record<string, unknown> = {}): Request =>
+  message(token, 'tools/call', { name, arguments: args });

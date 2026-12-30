@@ -4,7 +4,7 @@
 // !! MEASURED NUMBERS. When this test fails, a change made a tool call cost more (or less) calls to D1: put what it
 // !! measured into `D1_COST` in src/plans.ts, and look at what the Free plan then allows.
 import { sealCredential } from '@storeadmin-bridge/auth';
-import { createUpstreamGate } from '@storeadmin-bridge/core';
+import { builtInRegistry, createUpstreamGate } from '@storeadmin-bridge/core';
 import { describe, expect, it } from 'vitest';
 import { CLAIMS } from '../../../packages/core/test/harness/extension.ts';
 import { D1_COST, derivedCallBudget, heaviestCall, PLANS, SUBREQUESTS } from '../src/plans.ts';
@@ -98,8 +98,9 @@ describe('what one invocation costs in calls to D1', () => {
     const { storage, clock } = w.runtime.deps;
     const gate = createUpstreamGate(storage.limits, { concurrency: 1 }, clock);
     w.count.reset();
-    await gate.backoff('x', 1_000);
-    expect(w.count.d1).toBe(D1_COST.perPause);
+    await (await gate.enter('x'))(1_000);
+    expect(w.count.d1).toBe(D1_COST.perStoreRequest);
+    expect(await storage.limits.backoffUntil('bo:x', clock.now())).toBeDefined();
   });
 
   it('matches the constant for the sign-in of an admin user', async () => {
@@ -124,16 +125,25 @@ describe('what one invocation costs in calls to D1', () => {
     );
   });
 
-  it('keeps the first call on the Free plan, with its look at the store, within 50', async () => {
+  it('looks at the store on Free with the list of tools, never beside a call', async () => {
     const w = await world({ SAB_PLAN: 'free' });
     const token = await w.person();
     w.count.reset();
-    expect(await w.call(token, 'search_orders')).not.toContain('"isError":true');
-    // The call and the look that began with it, on a store never seen.
-    expect(w.count.store).toBeGreaterThanOrEqual(4);
+    expect(await w.call(token, 'whoami')).not.toContain('"isError":true');
+    expect(w.count.store).toBe(0);
+    w.count.reset();
+    await w.list(token);
+    expect(w.count.store).toBe(3);
     expect(w.started + w.count.d1 + w.count.store).toBeLessThanOrEqual(
-      heaviestCall('free', PLANS.free.callBudget, PLANS.free.gate),
+      heaviestCall('free', 0, PLANS.free.gate),
     );
+  });
+
+  it('offers every built-in tool on Free', () => {
+    const costs = builtInRegistry()
+      .list()
+      .map((t) => t.cost);
+    expect(Math.max(...costs)).toBeLessThanOrEqual(PLANS.free.callBudget);
   });
 
   it('keeps the heaviest invocation of each plan within its limit', () => {

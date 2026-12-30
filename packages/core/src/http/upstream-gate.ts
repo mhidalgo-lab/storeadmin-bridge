@@ -7,7 +7,7 @@
 //   bo:<connectionKey>           everybody waits after the store asked for a pause.
 // All four are decided in one step of the store, because on some hosts each question to the database is counted.
 // Core does not depend on the storage package: `GateStore` repeats part of the shape of its `LimitStore`.
-import type { Clock, UpstreamGate } from '../context.ts';
+import type { Clock, GiveBack, UpstreamGate } from '../context.ts';
 import { ErrorCode, SabError } from '../errors.ts';
 import { DEFAULT_CONCURRENCY, MAX_CONCURRENCY } from './limiter.ts';
 import { throwIfStopped, waitUnlessStopped } from './read.ts';
@@ -34,8 +34,7 @@ export type GateAnswer =
 /** Structurally a part of the storage package's `LimitStore`. */
 export interface GateStore {
   take(request: GateRequest, now: number): Promise<GateAnswer>;
-  release(ids: readonly string[]): Promise<void>;
-  setBackoff(key: string, until: number): Promise<void>;
+  release(ids: readonly string[], pause?: { readonly key: string; readonly until: number }): Promise<void>;
 }
 
 export interface GatePolicy {
@@ -45,8 +44,6 @@ export interface GatePolicy {
   readonly leaseTtlMs?: number;
   /** How long `enter` may wait for a lease or a pause before it refuses. Default 3 s, at most 10 s. */
   readonly maxWaitMs?: number;
-  /** Pause when `backoff` is given no time. Default 2 s. A real `Retry-After` is kept up to 120 s. */
-  readonly defaultBackoffMs?: number;
   /** Time between checks while waiting for a lease. Default 100 ms. */
   readonly pollMs?: number;
   /**
@@ -62,7 +59,6 @@ export interface GatePolicy {
 export const DEFAULT_LEASE_TTL_MS = 90_000;
 export const DEFAULT_GATE_WAIT_MS = 3_000;
 export const MAX_GATE_WAIT_MS = 10_000;
-export const DEFAULT_GATE_BACKOFF_MS = 2_000;
 /** Longest pause stored after the store asked for one; `enter` still never waits past `maxWaitMs`. */
 export const MAX_GATE_BACKOFF_MS = 120_000;
 const DEFAULT_POLL_MS = 100;
@@ -102,11 +98,6 @@ export function createUpstreamGate(store: GateStore, policy: GatePolicy, clock: 
     policy.maxWaitMs ?? DEFAULT_GATE_WAIT_MS,
     MAX_GATE_WAIT_MS,
   );
-  const defaultBackoffMs = positiveInt(
-    'Gate default back-off',
-    policy.defaultBackoffMs ?? DEFAULT_GATE_BACKOFF_MS,
-    MAX_GATE_WAIT_MS,
-  );
   const pollMs = positiveInt('Gate poll interval', policy.pollMs ?? DEFAULT_POLL_MS, MAX_GATE_WAIT_MS);
   const sleep = policy.sleep ?? sleepTimer;
 
@@ -115,9 +106,9 @@ export function createUpstreamGate(store: GateStore, policy: GatePolicy, clock: 
   let waited = false;
 
   /** What could not be given back expires by itself. */
-  const giveBack = async (ids: readonly string[]) => {
+  const giveBack = async (ids: readonly string[], pause?: { key: string; until: number }) => {
     try {
-      await store.release(ids);
+      await store.release(ids, pause);
     } catch {
       // Best effort.
     }
@@ -150,10 +141,12 @@ export function createUpstreamGate(store: GateStore, policy: GatePolicy, clock: 
           if (got.taken) {
             ticket = undefined;
             let held: readonly string[] = got.leaseIds;
-            const release = async () => {
+            const release: GiveBack = async (pauseMs = 0) => {
               const ids = held;
               held = [];
-              if (ids.length > 0) await giveBack(ids);
+              const until = clock.now() + Math.min(MAX_GATE_BACKOFF_MS, pauseMs);
+              if (ids.length > 0)
+                await giveBack(ids, pauseMs > 0 ? { key: request.pauseKey, until } : undefined);
             };
             // The time limit may have passed while the store was asked.
             if (signal?.aborted) await release();
@@ -192,16 +185,6 @@ export function createUpstreamGate(store: GateStore, policy: GatePolicy, clock: 
         if (ticket !== undefined) await giveBack([ticket]);
       }
     },
-
-    async backoff(connectionKey, retryAfterMs) {
-      const wait = Math.min(MAX_GATE_BACKOFF_MS, Math.max(0, retryAfterMs ?? defaultBackoffMs));
-      if (wait === 0) return;
-      try {
-        await store.setBackoff(`bo:${connectionKey}`, clock.now() + wait);
-      } catch {
-        // Best effort: this caller still honours Retry-After itself.
-      }
-    },
   };
 }
 
@@ -231,11 +214,9 @@ export function memoryGateStore(): GateStore {
       if (ticket !== undefined) leases.delete(ticket);
       return { taken: true, leaseIds: slots.map((s) => add(s.key, now + ttlMs)) };
     },
-    async release(ids) {
+    async release(ids, pause) {
       for (const id of ids) leases.delete(id);
-    },
-    async setBackoff(key, until) {
-      if (until > (pauses.get(key) ?? 0)) pauses.set(key, until);
+      if (pause !== undefined) pauses.set(pause.key, Math.max(pause.until, pauses.get(pause.key) ?? 0));
     },
   };
 }

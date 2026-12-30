@@ -19,22 +19,20 @@ export const D1_COST = Object.freeze({
   perStart: 2,
   /** A tool call that sends nothing to the store, on a token not seen for a minute, with one extension to read. */
   perCall: 8,
-  /** Every request to the store: its slots taken and given back. */
+  /** Every request to the store: its slots taken and given back, with the pause when the store asks for one. */
   perStoreRequest: 2,
   /** Every time no slot is free, for a store request or for a sign-in. */
   perRefusal: 2,
   /** A sign-in of an admin user: its turn taken and given back. */
   perSignIn: 2,
-  /** An answer that asks to wait (429 or 503): the pause is written. */
-  perPause: 1,
 });
 
 /** A request to the store with its calls to D1. */
 const PER_REQUEST = 1 + D1_COST.perStoreRequest;
-/** One of the call budget at its dearest: the store asks to wait, and the request is sent again. */
-const PER_BUDGET = PER_REQUEST + D1_COST.perPause;
 /** The requests of a look at the store: the fourth reads the list of endpoints. */
 const LOOK_REQUESTS = { free: 3, paid: 4 } as const;
+/** The most `SAB_CALL_BUDGET` takes on any host. */
+const MOST_CALL_BUDGET = 100;
 /** A sign-in waits at most this long for another one (http-app/src/stores.ts). */
 const LOGIN_WAIT_MS = 5_000;
 
@@ -48,29 +46,31 @@ export interface PlanGate {
 /** The slots not found by one gate, and its place in line given back. A tool call and a look each have a gate. */
 const waiting = (gate: PlanGate): number => (gate.maxRefusals + 1) * D1_COST.perRefusal + 1;
 
-/**
- * Signing in an admin user, in an isolate with no token: the call and the look each take a turn, the second after
- * waiting for the first, and one of them sends the password.
- */
-function signIn(gate: PlanGate): number {
+/** A look goes on beside a tool call on Paid only: Free looks when a client asks for the list of tools. */
+const LOOKS_BESIDE_CALLS = { free: false, paid: true } as const;
+
+/** Signing in an admin user: `turns` of this invocation, waiting for another one, and a refusal to remember. */
+function signIn(gate: PlanGate, turns: number): number {
   const polls = Math.min(gate.maxRefusals, Math.ceil(Math.min(LOGIN_WAIT_MS, gate.maxWaitMs) / gate.pollMs));
-  return 2 * D1_COST.perSignIn + polls * D1_COST.perRefusal + 1;
+  return turns * (D1_COST.perSignIn + polls * D1_COST.perRefusal + 1);
 }
 
-/**
- * The most subrequests one invocation can make: a tool call at its budget, on a cold isolate, and the look at the store
- * that goes on beside it.
- */
+/** The most subrequests one invocation can make, on a cold isolate: a tool call at its budget, or a look at the store. */
 export function heaviestCall(plan: PlanName, callBudget: number, gate: PlanGate): number {
-  const call = D1_COST.perStart + D1_COST.perCall + callBudget * PER_BUDGET + waiting(gate);
+  const start = D1_COST.perStart + D1_COST.perCall;
+  const call = callBudget * PER_REQUEST + waiting(gate);
   // Its requests, the password it may be the one to send, and the write of what was found.
   const look = LOOK_REQUESTS[plan] * PER_REQUEST + 1 + 1 + waiting(gate);
-  return call + signIn(gate) + look;
+  return LOOKS_BESIDE_CALLS[plan]
+    ? start + call + look + signIn(gate, 2)
+    : start + Math.max(call, look) + signIn(gate, 1);
 }
 
+/** The largest budget whose heaviest invocation fits the plan. */
 export function derivedCallBudget(plan: PlanName, gate: PlanGate): number {
-  const left = SUBREQUESTS[plan] - heaviestCall(plan, 0, gate);
-  return Math.max(1, Math.floor(left / PER_BUDGET));
+  let budget = 1;
+  while (budget < MOST_CALL_BUDGET && heaviestCall(plan, budget + 1, gate) <= SUBREQUESTS[plan]) budget++;
+  return budget;
 }
 
 export interface PlanPreset {
@@ -85,11 +85,9 @@ export interface PlanPreset {
   readonly look?: AppConfig['look'];
 }
 
-/** The most `SAB_CALL_BUDGET` takes on any host. */
-const MOST_CALL_BUDGET = 100;
 const FREE_BYTES = 1_048_576;
-/** Free cannot afford to look often: once, after long enough for the other request to have ended. */
-const FREE_GATE: PlanGate = { pollMs: 1_500, maxWaitMs: 3_000, maxRefusals: 1 };
+/** Free cannot afford to ask often. */
+const FREE_GATE: PlanGate = { pollMs: 1_000, maxWaitMs: 3_000, maxRefusals: 2 };
 const PAID_GATE: PlanGate = { pollMs: 300, maxWaitMs: 5_000, maxRefusals: 100 };
 
 export const PLANS: Readonly<Record<PlanName, PlanPreset>> = Object.freeze({
@@ -100,12 +98,12 @@ export const PLANS: Readonly<Record<PlanName, PlanPreset>> = Object.freeze({
     gate: FREE_GATE,
     responseBytes: FREE_BYTES,
     // The list of endpoints is megabytes of JSON.
-    look: { endpoints: false, maxResponseBytes: FREE_BYTES },
+    look: { endpoints: false, maxResponseBytes: FREE_BYTES, besideCalls: LOOKS_BESIDE_CALLS.free },
   },
   paid: {
     name: 'paid',
     callBudget: DEFAULT_LIMITS.callBudget,
-    maxCallBudget: Math.min(MOST_CALL_BUDGET, derivedCallBudget('paid', PAID_GATE)),
+    maxCallBudget: derivedCallBudget('paid', PAID_GATE),
     gate: PAID_GATE,
     responseBytes: DEFAULT_LIMITS.maxResponseBytes,
   },

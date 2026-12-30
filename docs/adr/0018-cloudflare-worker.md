@@ -76,7 +76,8 @@ Who can do that can already write to the database.
 
 ## Consequences
 
-- `free` serves fewer tools and is for trying it out or a small team; the guide says what is missing.
+- `free` has every built-in tool, with a call budget of 8, and is for trying it out or a small team. For that it looks at a store
+  only when a client asks for the list of tools, and a pause a store asks for is written together with giving back the slot.
 - An isolate that starts reads and parses the extensions of the workspace again. Parsed ones are kept by digest.
 - Moving a database from `serve` to a Worker is not covered: people set the Worker up again.
 

@@ -347,7 +347,8 @@ export class Profiles {
 
   /** The store does not have an endpoint its profile lists: it was changed since. */
   routeMissing(name: string): void {
-    if (this.#known.get(name)?.reads !== undefined) void this.#askAgain(name, AGAIN_MS);
+    if (this.#o.endpoints !== false && this.#known.get(name)?.reads !== undefined)
+      void this.#askAgain(name, AGAIN_MS);
   }
 
   /** Looks now, because a person asked. Right after another look it answers with that one. */

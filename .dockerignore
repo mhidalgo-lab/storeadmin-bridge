@@ -18,7 +18,3 @@ docs
 *.md
 docker/*
 !docker/pnpm
-# Local files of the Worker, its master key among them.
-**/.dev.vars
-**/.sab-master-key.env
-**/.wrangler

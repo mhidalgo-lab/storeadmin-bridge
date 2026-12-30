@@ -25,7 +25,7 @@ describe('the settings of the Worker', () => {
     expect(c.app.publicUrl).toBe('https://bridge.example.com');
     expect(c.app.limits.callBudget).toBe(PLANS.free.callBudget);
     expect(c.app.limits.maxResponseBytes).toBe(1_048_576);
-    expect(c.app.look).toEqual({ endpoints: false, maxResponseBytes: 1_048_576 });
+    expect(c.app.look).toEqual({ endpoints: false, maxResponseBytes: 1_048_576, besideCalls: false });
     expect(c.app.allowPrivateAddresses).toBe(false);
   });
 

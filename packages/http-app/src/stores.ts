@@ -95,8 +95,8 @@ export function createStoreAccess(deps: AppDeps): StoreAccess {
             ticket = undefined;
             return {
               async end(refused) {
-                if (refused) await limits.setBackoff(refusedKey(connection), clock.now() + TEN_YEARS_MS);
-                await limits.release(got.leaseIds);
+                const pause = { key: refusedKey(connection), until: clock.now() + TEN_YEARS_MS };
+                await limits.release(got.leaseIds, refused ? pause : undefined);
               },
             };
           }

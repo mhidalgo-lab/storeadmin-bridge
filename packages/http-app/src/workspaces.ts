@@ -21,7 +21,7 @@ export interface WorkspaceState {
 
 export interface Workspaces {
   /** The connection of the person who asks is only a source of the address and the credential. */
-  for(row: AccessRow, connection: Connection): Promise<WorkspaceState>;
+  for(row: AccessRow, connection: Connection, toolCall: boolean): Promise<WorkspaceState>;
 }
 
 export function createWorkspaces(deps: AppDeps, access: StoreAccess): Workspaces {
@@ -39,7 +39,7 @@ export function createWorkspaces(deps: AppDeps, access: StoreAccess): Workspaces
     clock,
   });
   return {
-    async for(row, connection) {
+    async for(row, connection, toolCall) {
       const { workspace, credential } = row;
       const key = JSON.stringify([
         workspace.id,
@@ -91,7 +91,7 @@ export function createWorkspaces(deps: AppDeps, access: StoreAccess): Workspaces
       }
       if (alone) state = { ...state, profiles: state.profiles.forRequest() };
       // Looks in the background when nothing is known or what is known is old.
-      state.profiles.touch(connectionKey(connection));
+      if (!toolCall || config.look?.besideCalls !== false) state.profiles.touch(connectionKey(connection));
       return state;
     },
   };

@@ -45,7 +45,12 @@ export interface AppConfig extends StoreUrlPolicy {
   readonly rateLimits: RateLimits;
   readonly auditRetentionDays: number;
   /** How a store is looked at. Default: everything, in answers of up to 16 MiB. */
-  readonly look?: { readonly endpoints?: boolean; readonly maxResponseBytes?: number };
+  readonly look?: {
+    readonly endpoints?: boolean;
+    readonly maxResponseBytes?: number;
+    /** False: none begins beside a tool call, for hosts that count what one request sends. Default true. */
+    readonly besideCalls?: boolean;
+  };
 }
 
 export interface AppDeps {
