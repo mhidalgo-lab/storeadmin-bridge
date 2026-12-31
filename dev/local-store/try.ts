@@ -2,14 +2,12 @@
 // Calls one tool from the source against a local store, with every pack on and customer data hidden:
 // node dev/local-store/try.ts [commerce] <tool> '<json arguments>' [--customer-data] [--website=<code>]
 
-import { Client } from '@modelcontextprotocol/client';
-import { InMemoryTransport } from '@modelcontextprotocol/server';
 import {
   BUILT_IN_PACKS,
-  buildMcpServer,
   builtInRegistry,
   createBudget,
   DEFAULT_LIMITS,
+  isSabError,
   outboundFetch,
   Secret,
   StoreSession,
@@ -41,33 +39,27 @@ const session = new StoreSession({
   fetch: outboundFetch,
   loginHint: '',
 });
-let budget = createBudget(DEFAULT_LIMITS.callBudget);
-const server = buildMcpServer({
-  tools: builtInRegistry().list(),
-  contextFor: (): ToolContext => {
-    budget = createBudget(DEFAULT_LIMITS.callBudget);
-    return {
-      requestId: '0123456789abcdef',
-      clock: systemClock,
-      random: webCryptoRandom,
-      logger: silentLogger,
-      budget,
-      limits: DEFAULT_LIMITS,
-      stores: { connections: [session.connection], defaultName: 'local', session: () => session },
-      grantedTools: [],
-    };
-  },
-});
-const client = new Client({ name: 'try', version: '0.0.0' });
-const [a, b] = InMemoryTransport.createLinkedPair();
-await Promise.all([server.connect(a), client.connect(b)]);
-const started = Date.now();
-const r = (await client.callTool({
-  name: words[0] ?? 'whoami',
-  arguments: JSON.parse(words[1] ?? '{}'),
-})) as {
-  content: Array<{ text: string }>;
+const budget = createBudget(DEFAULT_LIMITS.callBudget);
+const ctx: ToolContext = {
+  requestId: '0123456789abcdef',
+  clock: systemClock,
+  random: webCryptoRandom,
+  logger: silentLogger,
+  budget,
+  limits: DEFAULT_LIMITS,
+  stores: { connections: [session.connection], defaultName: 'local', session: () => session },
+  grantedTools: [],
 };
-console.log(r.content[0]?.text);
+const tool = builtInRegistry()
+  .list()
+  .find((t) => t.name === words[0]);
+if (tool === undefined) throw new Error('There is no such tool.');
+const started = Date.now();
+try {
+  const out = await tool.handler(tool.inputSchema.parse(JSON.parse(words[1] ?? '{}')), ctx);
+  console.log(out.text);
+} catch (error) {
+  if (!isSabError(error)) throw error;
+  console.log(error.code, error.message, error.hint ?? '', error.details ?? '');
+}
 console.log(`(${budget.used} requests, ${Date.now() - started} ms)`);
-await client.close();
