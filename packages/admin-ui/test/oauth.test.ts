@@ -87,7 +87,7 @@ describe('consent page', () => {
         user: { name: 'Ada', role: 'member', csrf: 'csrf-1' },
         returnTo: { href, label: 'app.example' },
       });
-    const html = page('https://app.example/cb?code=a&state="><script>'.replace('"><script>', '%22'));
+    const html = page('https://app.example/cb?code=a&state=%22');
     expect(html).toContain(
       '<meta http-equiv="refresh" content="0;url=https://app.example/cb?code=a&amp;state=%22"',
     );

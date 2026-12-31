@@ -65,6 +65,7 @@ describe('validateRedirectUri', () => {
       'https://a.example%2f@evil.test/cb',
       'https://a.example?x=1#y',
       'https://a.example.:/',
+      'com.example.app://[x',
       'javascript:alert(1)',
       'JAVASCRIPT:alert(1)',
       'data:text/html,x',

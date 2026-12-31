@@ -170,6 +170,8 @@ export function validateRedirectUri(
   }
   if (schemeForbidden(scheme)) return refuse('scheme not allowed');
   if (text.length === scheme.length + 1) return refuse('nothing after the scheme');
+  // The page that leads back needs an address that a browser can read.
+  if (!URL.canParse(text)) return refuse('not a URL');
   return { ok: true };
 }
 

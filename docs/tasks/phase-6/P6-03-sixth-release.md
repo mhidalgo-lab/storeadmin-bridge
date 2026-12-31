@@ -35,6 +35,8 @@ One code review and two security audits, by reviewers who did not write the code
 | Failed sign-ins were counted differently with OAuth off | low | As before |
 | Special IPv6 ranges counted as public | low | Refused |
 | Disabling an app is about one client id; a narrower host list does not end connections; a link can use up a person's ten new apps | low | Written down: ADR-0020, T27, T29, guide |
+| An app address that no browser can read gave an error after Approve (found when the fixes were checked) | low | Refused when it registers |
+| Every request without an account to `/oauth/token` and `/oauth/authorize` writes a row for its limit | low | Left: about what the Free plan of Cloudflare allows in requests anyway |
 
 ## Not checked
 
