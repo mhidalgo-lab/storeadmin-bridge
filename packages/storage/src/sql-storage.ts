@@ -9,10 +9,11 @@ import { createIdentityStorage } from './identity-storage.ts';
 import { newId, secureRandom } from './ids.ts';
 import { createLimitStore } from './limits.ts';
 import { MIGRATIONS, MIGRATIONS_TABLE, migrationBatch } from './migrations.ts';
+import { createOAuthStore } from './oauth.ts';
 import { createPersonalStorage } from './personal-storage.ts';
 import {
-  ACCESS_SELECT,
   AUDIT_COLS,
+  accessSql,
   CREDENTIAL_COLS,
   grantSelect,
   mapAccess,
@@ -786,6 +787,8 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
         input.kind === 'device' ? input.workspaceId !== undefined : input.workspaceId === undefined,
         'tokens.workspaceId',
       );
+      // The device of an app is made by a consent only, which checks the client.
+      need(input.oauthClientId === undefined, 'tokens.oauthClientId');
       const tid = id('tkn');
       const values: SqlValue[] = [
         tid,
@@ -861,8 +864,11 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
       }),
     async purge(before, max) {
       need(isInt(max) && max > 0, 'tokens.purge max');
+      // A device that codes or tokens still point at stays until `oauth.purge` has removed them.
       const res = await driver.run({
-        sql: 'DELETE FROM tokens WHERE id IN (SELECT id FROM tokens WHERE revoked_at < ? OR expires_at < ? LIMIT ?)',
+        sql: `DELETE FROM tokens WHERE id IN (SELECT t.id FROM tokens t WHERE (t.revoked_at < ? OR t.expires_at < ?)
+          AND NOT EXISTS (SELECT 1 FROM oauth_codes c WHERE c.device_id = t.id)
+          AND NOT EXISTS (SELECT 1 FROM oauth_tokens o WHERE o.device_id = t.id) LIMIT ?)`,
         params: [before, before, max],
       });
       return res.changes;
@@ -993,22 +999,10 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
     tokens,
     audit,
     async access(tokenHash, workspaceSlug, now): Promise<AccessRow | undefined> {
-      return one(
-        `SELECT ${ACCESS_SELECT}
-         FROM tokens t
-         JOIN users u ON u.id = t.user_id
-         JOIN workspaces w ON w.slug = ? AND w.id = t.workspace_id
-         JOIN grants g ON g.workspace_id = w.id AND g.user_id = u.id
-         JOIN stores s ON s.id = w.store_id
-         LEFT JOIN credentials c ON c.id = w.credential_id
-         LEFT JOIN personal_credentials p ON p.workspace_id = w.id AND p.user_id = u.id AND p.store_id = w.store_id
-         WHERE t.hash = ? AND t.kind = 'device' AND t.revoked_at IS NULL
-           AND (t.expires_at IS NULL OR t.expires_at > ?) AND u.disabled_at IS NULL`,
-        [workspaceSlug, tokenHash, now],
-        mapAccess,
-      );
+      return one(accessSql('tokens t', 't.hash = ?'), [workspaceSlug, tokenHash, now], mapAccess);
     },
     limits: createLimitStore(driver, id),
+    oauth: createOAuthStore(driver, sql, id),
     settings: {
       async get(key) {
         return one('SELECT value FROM settings WHERE key = ?', [key], (r) => String(r['value']));

@@ -7,11 +7,13 @@ import {
   bearerToken,
   hashToken,
   isLive,
+  oauthSecretKind,
   type ResolvedAccess,
   ResolveError,
   resolveAccess,
   timingSafeEqualHex,
   tokenKind,
+  wwwAuthenticate,
 } from '@storeadmin-bridge/auth';
 import {
   buildMcpServer,
@@ -41,7 +43,9 @@ import {
   unauthorized,
 } from './http.ts';
 import { createLineThrottle, suppressedField } from './line-throttle.ts';
-import { capResponse, failureBucket } from './security.ts';
+import { issuedHere } from './oauth/issued.ts';
+import { oauthServed } from './oauth/settings.ts';
+import { capResponse, failureBucket, parsePublicUrl } from './security.ts';
 import { type AppServices, WINDOW_MS } from './services.ts';
 
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
@@ -93,10 +97,20 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
   const touched = new TtlCache<true>({ max: 5_000, ttlMs: WINDOW_MS, clock });
   const sayRefused = createLineThrottle(clock);
 
+  // While OAuth is served every 401 names where an app starts (RFC 9728).
+  const served = oauthServed(config);
+  const origin = parsePublicUrl(config.publicUrl).origin;
+
+  interface Refused {
+    readonly address: string | undefined;
+    readonly slug: string;
+    /** The token as it came; undefined when there was none. */
+    readonly token: string | undefined;
+  }
+
   const refuse = async (
     reason: string,
-    address: string | undefined,
-    slug: string,
+    { address, slug, token }: Refused,
     row?: AccessRow,
     counts = true,
   ): Promise<Response> => {
@@ -110,24 +124,41 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
         ...(address === undefined ? {} : { address }),
         ...suppressedField(held),
       });
+    const answer = () =>
+      unauthorized(served ? wwwAuthenticate(origin, slug, { invalidToken: token !== undefined }) : undefined);
     // Without credentials nothing was guessed, and any web page can make a browser send that.
-    if (!counts) return unauthorized();
+    if (!counts) return answer();
     try {
-      if (await services.failures.failed(address))
-        await appendAudit(storage, logger, {
+      const record = (who: { userId?: string; tokenId?: string; workspaceId?: string }) =>
+        appendAudit(storage, logger, {
           at: clock.now(),
           kind: 'auth',
           action: 'token.refused',
           outcome: 'refused',
           errorCode: HttpCode.Unauthenticated,
-          ...(row === undefined
-            ? {}
-            : { userId: row.user.id, tokenId: row.token.id, workspaceId: row.workspace.id }),
+          ...who,
         });
+      if (served && token !== undefined && (await issuedHere(storage, token))) {
+        // A token of ours that no longer works is not a failed sign-in (ADR-0020). An access token ends every hour, so
+        // only a personal one leaves a row.
+        const known =
+          tokenKind(token) === undefined ? undefined : await storage.tokens.byHash(await hashToken(token));
+        if (known !== undefined && (await services.failures.once(`ar:t:${known.id}`)))
+          await record({
+            userId: known.userId,
+            tokenId: known.id,
+            ...(known.workspaceId === undefined ? {} : { workspaceId: known.workspaceId }),
+          });
+      } else if (await services.failures.failed(address))
+        await record(
+          row === undefined
+            ? {}
+            : { userId: row.user.id, tokenId: row.token.id, workspaceId: row.workspace.id },
+        );
     } catch (error) {
       logger.error('could not record a refusal', { error });
     }
-    return unauthorized();
+    return answer();
   };
 
   /** Per device, then per person, before anything is built. Undefined: within both. */
@@ -180,11 +211,13 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
     }
 
     const token = bearerToken(req.headers.get('authorization'));
-    if (token === undefined || tokenKind(token) !== 'device' || !SLUG_RE.test(slug))
+    const from: Refused = { address, slug, token };
+    // The access token of an approved app (ADR-0020).
+    const ofApp = served && token !== undefined && oauthSecretKind(token) === 'access';
+    if (token === undefined || (tokenKind(token) !== 'device' && !ofApp) || !SLUG_RE.test(slug))
       return refuse(
         'malformed credentials or workspace name',
-        address,
-        slug,
+        from,
         undefined,
         req.headers.has('authorization'),
       );
@@ -193,21 +226,24 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
       const at = clock.now();
       let found: AccessRow | undefined;
       try {
-        found = await storage.access(hash, slug, at);
+        found = ofApp ? await storage.oauth.access(hash, slug, at) : await storage.access(hash, slug, at);
       } catch (error) {
         logger.error('access lookup failed', { error });
         return busy();
       }
       if (found === undefined)
-        return refuse('no live token, enabled user and grant for this workspace', address, slug);
+        return refuse('no live token, enabled user and grant for this workspace', from);
       if (
         found.token.kind !== 'device' ||
         !isLive(found.token, at) ||
-        !timingSafeEqualHex(found.token.hash, hash) ||
+        // The row of an app is its device, found by the access token; nobody has the text of its own hash.
+        (ofApp
+          ? found.token.oauthClientId === undefined
+          : found.token.oauthClientId !== undefined || !timingSafeEqualHex(found.token.hash, hash)) ||
         found.workspace.slug !== slug ||
         found.user.disabledAt !== undefined
       )
-        return refuse('inconsistent access row', address, slug, found);
+        return refuse('inconsistent access row', from, found);
       return found;
     };
     let row = await signIn();

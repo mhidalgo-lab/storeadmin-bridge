@@ -6,7 +6,7 @@ import { type CredentialSecrets, hashToken, newToken, sealCredential } from '@st
 import { createLogger, parseExtension, webCryptoRandom } from '@storeadmin-bridge/core';
 import { newId } from '@storeadmin-bridge/storage';
 import { shopData, shopHandler } from '../../../packages/core/test/harness/shop.ts';
-import { bootRuntime, type WorkerRuntime } from '../src/boot.ts';
+import { type BootOptions, bootRuntime, type WorkerRuntime } from '../src/boot.ts';
 import type { WorkerEnv } from '../src/env.ts';
 import { emptyD1 } from './d1-shim.ts';
 
@@ -48,12 +48,12 @@ export interface World {
   restart(): Promise<World>;
 }
 
-export async function world(over: Record<string, unknown> = {}): Promise<World> {
+export async function world(over: Record<string, unknown> = {}, boot: BootOptions = {}): Promise<World> {
   const workerEnv = await testEnv(over);
-  return start(workerEnv, true);
+  return start(workerEnv, true, boot);
 }
 
-async function start(workerEnv: WorkerEnv, seed: boolean): Promise<World> {
+async function start(workerEnv: WorkerEnv, seed: boolean, boot: BootOptions): Promise<World> {
   const count = {
     d1: 0,
     store: 0,
@@ -65,6 +65,7 @@ async function start(workerEnv: WorkerEnv, seed: boolean): Promise<World> {
   const logs: string[] = [];
   const answer = shopHandler(shopData());
   const runtime = await bootRuntime(workerEnv, {
+    ...boot,
     logger: createLogger({ sink: (line) => logs.push(line) }),
     onUsage: (u) => {
       count.d1 += u.calls;
@@ -175,7 +176,7 @@ async function start(workerEnv: WorkerEnv, seed: boolean): Promise<World> {
     },
     call: (token, name, args) => send(mcpRequest(token, name, args)),
     list: (token) => send(message(token, 'tools/list', {})),
-    restart: () => start(workerEnv, false),
+    restart: () => start(workerEnv, false, boot),
   };
 }
 

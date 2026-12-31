@@ -25,6 +25,7 @@ const token = {
   expiresAt: 1,
   lastUsedAt: 2,
   status: 'live' as const,
+  app: true,
 };
 const credential = {
   id: H,
@@ -97,6 +98,7 @@ export const PROPS = {
     workspace: { id: H, slug: H, name: H, mode: 'personal', login: 'none' },
     mcpUrl: H,
     snippets: ui.clientSnippets({ name: H, url: H, token: H }),
+    oauth: true,
     created: { token: H, name: H, expiresAt: 0 },
   } satisfies ui.ConnectProps,
   personalLoginPage: {
@@ -106,7 +108,16 @@ export const PROPS = {
   } satisfies ui.PersonalLoginProps,
   devicesPage: {
     ...frame,
-    items: [{ id: H, name: H, workspaceName: H, createdAt: 0, status: 'live' }],
+    items: [
+      {
+        id: H,
+        name: H,
+        workspaceName: H,
+        createdAt: 0,
+        status: 'live',
+        app: { kind: 'cimd', name: H, verifiedHost: H },
+      },
+    ],
     next: H,
   } satisfies ui.DevicesProps,
   sessionsPage: {
@@ -114,6 +125,40 @@ export const PROPS = {
     items: [{ id: H, provider: H, createdAt: 0, lastSeenAt: 0, current: false }],
     next: H,
   } satisfies ui.SessionsProps,
+  consentPage: {
+    app: { kind: 'cimd', name: H, verifiedHost: H },
+    returnTo: { kind: 'native', label: H },
+    workspace: { name: H, slug: H, storeName: H },
+    packs: [{ id: H, title: H }],
+    extensions: [{ id: H, title: H, version: H }],
+    offerCustomerData: true,
+    storeLimit: { websites: [H], storeViews: [H] },
+    personalLogin: { state: 'none', href: '/account/workspaces/shop/login' },
+    person: { name: H, email: H, role: 'member' },
+    days: 90,
+    form: { action: '/oauth/authorize', csrf: H, request: H },
+  } satisfies ui.ConsentPageProps,
+  oauthErrorPage: {
+    code: 'request_expired',
+    user,
+    returnTo: { href: H, label: H },
+  } satisfies ui.OAuthErrorPageProps,
+  returnPage: {
+    approved: true,
+    user,
+    returnTo: { href: 'https://app.example/cb?code=a', label: H },
+  },
+  appsPage: {
+    ...frame,
+    items: [
+      { id: 'a', kind: 'cimd', name: H, verifiedHost: H, liveDevices: 1, createdAt: 0, lastUsedAt: 1 },
+      { id: 'b', kind: 'dcr', name: H, liveDevices: 0, createdAt: 0, disabledAt: 2 },
+    ],
+    next: H,
+    served: false,
+    selfRegistration: true,
+    clientHosts: [H],
+  } satisfies ui.AppsPageProps,
   overviewPage: {
     ...frame,
     has: { store: true, credential: false, workspace: false, person: false, grant: false },

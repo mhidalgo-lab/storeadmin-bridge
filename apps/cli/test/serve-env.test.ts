@@ -105,6 +105,17 @@ describe('serve environment', () => {
     expect(message).not.toContain('private-value');
   });
 
+  it('lets apps connect only when told to, and only with a sign-in', () => {
+    const provider = { ...BASE, SAB_GITHUB_CLIENT_ID: 'id', SAB_GITHUB_CLIENT_SECRET: 'private-value' };
+    expect(parseServeEnv(provider).app.oauth).toEqual({ enabled: false, clientHosts: [] });
+    expect(
+      parseServeEnv({ ...provider, SAB_OAUTH: 'true', SAB_OAUTH_CLIENT_HOSTS: 'app.example, *.example.com' })
+        .app.oauth,
+    ).toEqual({ enabled: true, clientHosts: ['app.example', '*.example.com'] });
+    expect(fails({ ...BASE, SAB_OAUTH: 'true' })).toContain('SAB_OAUTH');
+    expect(fails({ ...provider, SAB_OAUTH: 'yes' })).toContain('SAB_OAUTH');
+  });
+
   it('reads every form of the listen address', () => {
     expect(parseListen('8080')).toEqual({ host: '127.0.0.1', port: 8080 });
     expect(parseListen(':8080')).toEqual({ host: '127.0.0.1', port: 8080 });

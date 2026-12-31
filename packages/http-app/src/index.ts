@@ -31,6 +31,7 @@ export {
 } from './http.ts';
 export { createLineThrottle, type LineThrottle, suppressedField } from './line-throttle.ts';
 export type { AppVariables } from './mcp.ts';
+export { OAuthAudit, oauthServed } from './oauth/settings.ts';
 export { createRegistries, type Registries } from './registries.ts';
 export { clientBucket, failureBucket } from './security.ts';
 export { createSecurityLog, type KnownRefusal, type SecurityLog } from './security-log.ts';

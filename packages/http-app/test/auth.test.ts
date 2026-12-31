@@ -74,6 +74,15 @@ describe('every refused sign-in is the same 401', () => {
     expect((await t.post('harbor', p.token, listTools)).status).toBe(200);
   });
 
+  it('counts a revoked token too while OAuth is off', async () => {
+    t = await testApp(from('203.0.113.7'));
+    const p = await t.person();
+    const [row] = (await t.storage.tokens.list({ limit: 1 })).items;
+    await t.storage.tokens.revoke(row?.id as string, t.deps.clock.now());
+    for (let i = 0; i < 31; i++) await t.post('harbor', p.token, listTools);
+    expect((await t.post('harbor', p.token, listTools)).status).toBe(429);
+  });
+
   it('counts a private address that the host tells apart, and no loopback or unknown one', async () => {
     for (const [address, status] of [
       ['10.0.0.7', 429],

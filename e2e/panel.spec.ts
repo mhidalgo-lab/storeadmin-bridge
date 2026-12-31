@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The panel's core flows in a real browser, one story from a new owner to a member whose client calls a tool. It runs
 // with JavaScript and without it: the panel must work without it.
+import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { expect, type Page, test } from '@playwright/test';
@@ -267,6 +268,79 @@ test('the member revokes a device, and its token stops working', async () => {
   member.expectClean();
 });
 
+/** What an app sends the browser to, and the secret it keeps for the exchange. */
+function askAccess(slug: string): { path: string; verifier: string; state: string } {
+  const verifier = randomBytes(32).toString('base64url');
+  const state = randomBytes(12).toString('base64url');
+  const query = new URLSearchParams({
+    response_type: 'code',
+    client_id: `${env('E2E_APP_URL')}/app.json`,
+    redirect_uri: `${env('E2E_APP_URL')}/callback`,
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+    code_challenge_method: 'S256',
+    resource: `${env('E2E_BASE_URL')}/w/${slug}/mcp`,
+    scope: 'store:read',
+    state,
+  });
+  return { path: `/oauth/authorize?${query}`, verifier, state };
+}
+
+test('an app asks for access: declined it gets nothing, approved it can call until it is ended', async () => {
+  const first = askAccess('harbor');
+  await grace.goto(first.path);
+  await heading(grace, 'Allow this app to read your store?');
+  await expect(grace.getByText('Example Notes', { exact: true })).toBeVisible();
+  await expect(grace.getByText('Harbor shared')).toBeVisible();
+  // The workspace does not allow customer data, so there is no box to tick.
+  await expect(grace.getByRole('checkbox')).toHaveCount(0);
+  await checkPage(grace);
+  await grace.getByRole('button', { name: 'Decline' }).click();
+  await expect(grace).toHaveURL(/\/done\?/);
+  const declined = new URL(grace.url()).searchParams;
+  expect(declined.get('error')).toBe('access_denied');
+  expect(declined.get('state')).toBe(first.state);
+  expect(declined.has('code')).toBe(false);
+
+  const second = askAccess('harbor');
+  await grace.goto(second.path);
+  await grace.getByRole('button', { name: 'Approve' }).click();
+  await expect(grace).toHaveURL(/\/done\?/);
+  const approved = new URL(grace.url()).searchParams;
+  expect(approved.get('state')).toBe(second.state);
+  const exchanged = await fetch(`${env('E2E_BASE_URL')}/oauth/token`, {
+    method: 'POST',
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code: approved.get('code') ?? '',
+      client_id: `${env('E2E_APP_URL')}/app.json`,
+      redirect_uri: `${env('E2E_APP_URL')}/callback`,
+      code_verifier: second.verifier,
+      resource: `${env('E2E_BASE_URL')}/w/harbor/mcp`,
+    }),
+  });
+  expect(exchanged.status).toBe(200);
+  const pair = (await exchanged.json()) as { access_token: string; refresh_token: string };
+  tokens['app'] = pair.access_token;
+  tokens['app-refresh'] = pair.refresh_token;
+  const client = await connect(pair.access_token, 'harbor');
+  const orders = await client.callTool({ name: 'search_orders', arguments: {} });
+  await client.close();
+  expect(orders.isError ?? false).toBe(false);
+
+  await grace.goto('/account/devices');
+  const row = grace.getByRole('row').filter({ hasText: 'Example Notes' });
+  await checkPage(grace);
+  const id = (await row.getByRole('checkbox').getAttribute('id'))?.replace(/-confirm$/, '') ?? '';
+  await confirmAndSend(grace, id, 'Revoke');
+  await flash(grace, 'Revoked.');
+  await expect(connect(pair.access_token, 'harbor')).rejects.toThrow();
+  member.expectClean();
+
+  await admin.goto('/admin/apps');
+  await expect(admin.getByRole('row').filter({ hasText: 'Example Notes' })).toBeVisible();
+  owner.expectClean();
+});
+
 test('a forged POST and one without its confirmation change nothing, and a member is kept out', async () => {
   await admin.goto('/admin/users');
   const csrf = (await admin.locator('input[name="_csrf"]').first().getAttribute('value')) ?? '';
@@ -291,7 +365,13 @@ test('a forged POST and one without its confirmation change nothing, and a membe
 
 test('the audit tells what happened and holds no secret', async () => {
   await admin.goto('/admin/audit');
-  for (const action of ['signin.ok', 'signin.refused', 'personal-credential.set', 'token.create'])
+  for (const action of [
+    'signin.ok',
+    'signin.refused',
+    'personal-credential.set',
+    'token.create',
+    'oauth.consent',
+  ])
     await expect(admin.getByRole('cell').getByText(action, { exact: true }).first()).toBeVisible();
   const page = await admin.content();
   for (const secret of [SHARED_TOKEN, ADMIN.password, ...Object.values(tokens)])

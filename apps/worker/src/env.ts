@@ -5,7 +5,10 @@ import {
   IDENTITY_ENV_KEYS,
   type IdentityConfig,
   IdentityConfigError,
+  OAUTH_ENV_KEYS,
+  type OAuthConfig,
   parseIdentityConfig,
+  parseOAuthConfig,
 } from '@storeadmin-bridge/auth';
 import { DEFAULT_CONCURRENCY, DEFAULT_LIMITS, MAX_CONCURRENCY } from '@storeadmin-bridge/core';
 import {
@@ -42,6 +45,8 @@ export const WORKER_ENV_KEYS = [
   'SAB_PLAN',
   // Sign-in with identity providers (ADR-0019); client secrets are secrets of the Worker.
   ...IDENTITY_ENV_KEYS,
+  // OAuth for MCP clients (ADR-0020).
+  ...OAUTH_ENV_KEYS,
 ] as const;
 
 const NOT_ON_WORKERS: Readonly<Record<string, string>> = {
@@ -103,12 +108,16 @@ function publicUrl(value: string | undefined): string {
   return url.origin;
 }
 
-/** The sign-in settings, from variables and secrets alike; a half configured provider names what is missing. */
-function identityFrom(env: WorkerEnv, testMode: boolean): IdentityConfig {
+/**
+ * The sign-in settings, from variables and secrets alike, and whether apps may use them; a half configured provider names
+ * what is missing.
+ */
+function signInFrom(env: WorkerEnv, testMode: boolean): { identity: IdentityConfig; oauth: OAuthConfig } {
   const values: Record<string, string | undefined> = {};
-  for (const name of IDENTITY_ENV_KEYS) values[name] = text(env, name);
+  for (const name of [...IDENTITY_ENV_KEYS, ...OAUTH_ENV_KEYS]) values[name] = text(env, name);
   try {
-    return parseIdentityConfig(values, { testMode });
+    const identity = parseIdentityConfig(values, { testMode });
+    return { identity, oauth: parseOAuthConfig(values, { signIn: identity.providers.length > 0 }) };
   } catch (error) {
     if (error instanceof IdentityConfigError) throw new WorkerConfigError(error.message);
     throw error;
@@ -143,7 +152,7 @@ export function parseWorkerEnv(env: WorkerEnv): WorkerConfig {
   const app: AppConfig = {
     publicUrl: publicUrl(text(env, 'SAB_PUBLIC_URL')),
     testMode,
-    identity: identityFrom(env, testMode),
+    ...signInFrom(env, testMode),
     allowedDomains,
     allowPrivateAddresses: false,
     limits: { ...DEFAULT_LIMITS, maxResponseBytes: plan.responseBytes, callBudget },

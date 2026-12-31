@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describeStorageContract, type StorageHandle } from '../../storage/test/contract.ts';
 import { describeIdentityContract } from '../../storage/test/identity-contract.ts';
+import { describeOAuthContract } from '../../storage/test/oauth-contract.ts';
 import { describePersonalContract } from '../../storage/test/personal-contract.ts';
 import { openSqliteStorage } from '../src/index.ts';
 
@@ -23,4 +24,5 @@ for (const [name, make] of [
   describeStorageContract(name, make);
   describeIdentityContract(name, make);
   describePersonalContract(name, make);
+  describeOAuthContract(name, make);
 }

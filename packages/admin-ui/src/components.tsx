@@ -58,6 +58,7 @@ export const NAV_ITEMS: readonly NavItem[] = Object.freeze([
   { href: '/admin/extensions', label: 'Extensions', minRole: 'admin' },
   { href: '/admin/users', label: 'People', minRole: 'admin' },
   { href: '/admin/tokens', label: 'Tokens', minRole: 'admin' },
+  { href: '/admin/apps', label: 'Apps', minRole: 'admin' },
   { href: '/admin/audit', label: 'Audit', minRole: 'admin' },
   { href: '/account', label: 'My workspaces', minRole: 'member' },
   { href: '/account/devices', label: 'My devices', minRole: 'member' },
@@ -68,7 +69,12 @@ export const NAV_ITEMS: readonly NavItem[] = Object.freeze([
 // Document and layout
 
 /** `<html>` with the stylesheet and the optional script (both same-origin, hashed, with SRI). */
-export function Document(props: { readonly title: string; readonly children?: Child }): JSX.Element {
+export function Document(props: {
+  readonly title: string;
+  /** Where the page goes by itself, at once. Passed `appReturnHref`. */
+  readonly forwardTo?: string | undefined;
+  readonly children?: Child;
+}): JSX.Element {
   return (
     <html lang="en">
       <head>
@@ -76,6 +82,9 @@ export function Document(props: { readonly title: string; readonly children?: Ch
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="robots" content="noindex, nofollow" />
         <meta name="color-scheme" content="light dark" />
+        {props.forwardTo === undefined ? null : (
+          <meta http-equiv="refresh" content={`0;url=${props.forwardTo}`} />
+        )}
         <title>{`${props.title} - storeadmin-bridge`}</title>
         <link rel="stylesheet" href={assetHref(ASSETS.css)} integrity={ASSETS.css.integrity} />
         <script src={assetHref(ASSETS.js)} integrity={ASSETS.js.integrity} defer></script>
@@ -93,13 +102,14 @@ export interface LayoutProps {
   readonly current?: string | undefined;
   readonly flash?: FlashMessage | null | undefined;
   readonly problem?: Problem | undefined;
+  readonly forwardTo?: string | undefined;
   readonly children?: Child;
 }
 
 export function Layout(props: LayoutProps): JSX.Element {
   const user = props.user;
   return (
-    <Document title={props.title}>
+    <Document title={props.title} forwardTo={props.forwardTo}>
       <a class="skip-link" href="#main">
         Skip to content
       </a>

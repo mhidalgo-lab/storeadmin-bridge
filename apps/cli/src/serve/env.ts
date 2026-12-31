@@ -5,7 +5,10 @@ import {
   IDENTITY_ENV_KEYS,
   type IdentityConfig,
   IdentityConfigError,
+  OAUTH_ENV_KEYS,
+  type OAuthConfig,
   parseIdentityConfig,
+  parseOAuthConfig,
 } from '@storeadmin-bridge/auth';
 import { DEFAULT_CONCURRENCY, DEFAULT_LIMITS, MAX_CONCURRENCY } from '@storeadmin-bridge/core';
 import {
@@ -34,6 +37,8 @@ export const SERVE_ENV_KEYS = [
   'SAB_LOG_LEVEL',
   // Sign-in with identity providers (ADR-0019).
   ...IDENTITY_ENV_KEYS,
+  // OAuth for MCP clients (ADR-0020).
+  ...OAUTH_ENV_KEYS,
 ] as const;
 
 export const DEFAULT_LISTEN = '127.0.0.1:8787';
@@ -85,10 +90,11 @@ const list = (value: string | undefined): string[] =>
     .map((v) => v.trim())
     .filter((v) => v !== '');
 
-/** The sign-in settings; a half configured provider names what is missing. */
-function identityFrom(env: Env, testMode: boolean): IdentityConfig {
+/** The sign-in settings, and whether apps may use them; a half configured provider names what is missing. */
+function signInFrom(env: Env, testMode: boolean): { identity: IdentityConfig; oauth: OAuthConfig } {
   try {
-    return parseIdentityConfig(env, { testMode });
+    const identity = parseIdentityConfig(env, { testMode });
+    return { identity, oauth: parseOAuthConfig(env, { signIn: identity.providers.length > 0 }) };
   } catch (error) {
     if (error instanceof IdentityConfigError) throw new ConfigError(error.message);
     throw error;
@@ -125,7 +131,7 @@ export function parseServeEnv(env: Env): ServeConfig {
   const app: AppConfig = {
     publicUrl: parsePublicUrlSetting(publicUrl),
     testMode,
-    identity: identityFrom(env, testMode),
+    ...signInFrom(env, testMode),
     allowedDomains,
     allowPrivateAddresses: flag(env, 'SAB_ALLOW_PRIVATE_ADDRESSES'),
     limits: { ...DEFAULT_LIMITS, callBudget: int(env, 'SAB_CALL_BUDGET', DEFAULT_LIMITS.callBudget, 100) },

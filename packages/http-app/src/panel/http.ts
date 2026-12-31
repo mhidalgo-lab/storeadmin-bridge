@@ -31,10 +31,22 @@ export const setCookie = (name: string, value: string, secure: boolean, maxAgeSe
 export const clearCookie = (name: string, secure: boolean): string => setCookie(name, '', secure, 0);
 
 const MAX_RETURN = 500;
+/**
+ * The one longer address: the request of an app that a person without a session came with (ADR-0020). Sealed, it still
+ * fits a cookie of 4096 bytes.
+ */
+const MAX_AUTHORIZE_RETURN = 2048;
+const AUTHORIZE = '/oauth/authorize?';
 
-/** A page of the panel to go on to, or the fallback: never another site, the admin API or a sign-in route. */
+/**
+ * A page of the panel, or the authorization request of an app, to go on to; else the fallback: never another site, the
+ * admin API or a sign-in route.
+ */
 export function safeReturn(value: string | null | undefined, fallback = '/account'): string {
-  if (!value || value.length > MAX_RETURN) return fallback;
+  if (!value) return fallback;
+  const authorize = value.startsWith(AUTHORIZE);
+  const max = authorize ? MAX_AUTHORIZE_RETURN : MAX_RETURN;
+  if (value.length > max) return fallback;
   if (!value.startsWith('/') || value.startsWith('//') || /[\\\p{Cc}]/u.test(value)) return fallback;
   let url: URL;
   let path: string;
@@ -46,10 +58,11 @@ export function safeReturn(value: string | null | undefined, fallback = '/accoun
     return fallback;
   }
   if (url.origin !== 'https://panel.invalid') return fallback;
-  if (!/^\/(?:account|admin)(?:\/|$)/.test(path) || /^\/admin\/api(?:\/|$)/.test(path)) return fallback;
+  const panel = /^\/(?:account|admin)(?:\/|$)/.test(path) && !/^\/admin\/api(?:\/|$)/.test(path);
+  if (authorize ? url.pathname !== '/oauth/authorize' : !panel) return fallback;
   // Encoding makes it longer, and it has to fit the state cookie.
   const out = `${url.pathname}${url.search}`;
-  return out.length > MAX_RETURN ? fallback : out;
+  return out.length > max ? fallback : out;
 }
 
 const enc = new TextEncoder();

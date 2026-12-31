@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The jobs of the Cron Trigger (ADR-0018): a step of key rotation at every run, and in one hour of the day the purge of old audit
-// rows and tokens and of ended sessions and limits. Both are bounded so that one run fits the Free plan; what is left waits
+// rows, tokens and codes, and of ended sessions and limits. Both are bounded so that one run fits the Free plan; what is left waits
 // for the next one.
 import { LONGEST_IDLE_MS } from '@storeadmin-bridge/http-app';
 import type { WorkerRuntime } from './boot.ts';
@@ -9,7 +9,7 @@ import { rotateOnce } from './rotation.ts';
 
 /** Rows per DELETE, and DELETEs per kind and run: one D1 call each. */
 export const PURGE_BATCH = 2_000;
-export const PURGE_MAX_BATCHES = 6;
+export const PURGE_MAX_BATCHES = 5;
 
 const DAY_MS = 86_400_000;
 
@@ -39,6 +39,8 @@ export async function purgeOnce(
   readonly limitRowsDeleted: number;
   readonly sessionsDeleted: number;
   readonly tokensDeleted: number;
+  /** Codes and tokens of apps, and apps nobody uses. */
+  readonly oauthDeleted: number;
 }> {
   const { storage } = runtime.deps;
   const before = now - runtime.config.app.auditRetentionDays * DAY_MS;
@@ -54,9 +56,11 @@ export async function purgeOnce(
   const auditDeleted = await attempt((max) => storage.audit.purge(before, max));
   const limitRowsDeleted = await attempt((max) => storage.limits.purge(now, max));
   const sessionsDeleted = await attempt((max) => storage.sessions.purge(now, now - LONGEST_IDLE_MS, max));
+  // Before the tokens: a device goes after what belongs to it.
+  const oauthDeleted = await attempt((max) => storage.oauth.purge(now, before, now - DAY_MS, max));
   const tokensDeleted = await attempt((max) => storage.tokens.purge(before, max));
   if (failure !== undefined) throw failure;
-  return { auditDeleted, limitRowsDeleted, sessionsDeleted, tokensDeleted };
+  return { auditDeleted, limitRowsDeleted, sessionsDeleted, tokensDeleted, oauthDeleted };
 }
 
 export async function runScheduled(

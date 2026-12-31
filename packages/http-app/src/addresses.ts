@@ -74,6 +74,7 @@ function isPrivateV4(o: readonly number[]): boolean {
     (a === 169 && b === 254) ||
     (a === 172 && b >= 16 && b <= 31) ||
     (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+    (a === 192 && b === 88 && c === 99) ||
     (a === 192 && b === 168) ||
     (a === 198 && (b === 18 || b === 19)) ||
     (a === 198 && b === 51 && c === 100) ||
@@ -102,6 +103,12 @@ export function isPrivateAddress(ip: string): boolean {
   if ((first & 0xffc0) === 0xfec0) return true; // site local
   if ((first & 0xff00) === 0xff00) return true; // multicast
   if (first === 0x2001 && g[1] === 0x0db8) return true; // documentation
+  // Teredo, ORCHID and the rest of the protocol assignments: none is a host of the internet.
+  if (first === 0x2001 && (g[1] ?? 0) < 0x0200) return true;
+  if (first === 0x3fff && (g[1] ?? 0) < 0x1000) return true; // documentation
+  if (first === 0x5f00) return true; // segment routing
+  if (first === 0x64 && g[1] === 0xff9b) return true; // NAT64 of a local network
+  if (g.slice(0, 4).every((x) => x === 0)) return true; // reserved, IPv4-translated among them
   if (first === 0x0100 && g.slice(1, 4).every((x) => x === 0)) return true; // discard
   if (first === 0x2002)
     return isPrivateV4([(g[1] ?? 0) >> 8, (g[1] ?? 0) & 255, (g[2] ?? 0) >> 8, (g[2] ?? 0) & 255]); // 6to4

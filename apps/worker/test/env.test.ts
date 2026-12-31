@@ -89,4 +89,13 @@ describe('the settings of the Worker', () => {
     expect(message).toContain('SAB_OIDC_ISSUER');
     expect(message).not.toContain('secret-value');
   });
+
+  it('lets apps connect only when told to, and only with a sign-in', () => {
+    const access = { SAB_CF_ACCESS_TEAM: 'example-team', SAB_CF_ACCESS_AUD: 'a'.repeat(64) };
+    expect(parseWorkerEnv(env(access)).app.oauth).toEqual({ enabled: false, clientHosts: [] });
+    expect(
+      parseWorkerEnv(env({ ...access, SAB_OAUTH: true, SAB_OAUTH_CLIENT_HOSTS: 'app.example' })).app.oauth,
+    ).toEqual({ enabled: true, clientHosts: ['app.example'] });
+    expect(refused({ SAB_OAUTH: 'true' })).toContain('SAB_OAUTH');
+  });
 });

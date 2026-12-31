@@ -53,6 +53,7 @@ describe('the Cron Trigger', () => {
       limitRowsDeleted: 1,
       sessionsDeleted: 1,
       tokensDeleted: 1,
+      oauthDeleted: 0,
     });
     expect((await purgeOnce(w.runtime, now)).auditDeleted).toBe(1);
     expect((await storage.audit.list()).items.map((r) => r.action)).toEqual(['kept']);
@@ -63,10 +64,10 @@ describe('the Cron Trigger', () => {
     const calls: number[] = [];
     const storage = w.runtime.deps.storage;
     // Every batch comes back full.
-    for (const table of [storage.audit, storage.limits, storage.sessions, storage.tokens])
+    for (const table of [storage.audit, storage.limits, storage.sessions, storage.tokens, storage.oauth])
       Object.assign(table, { purge: async () => calls.push(1) && PURGE_BATCH });
     await purgeOnce(w.runtime, Date.now());
-    expect(calls).toHaveLength(4 * PURGE_MAX_BATCHES);
+    expect(calls).toHaveLength(5 * PURGE_MAX_BATCHES);
     // The purge, the heaviest rotation step (rotation.test.ts) and the migration check of a start.
     expect(calls.length + ROTATE_CALLS + D1_COST.perStart).toBeLessThan(SUBREQUESTS.free);
   });

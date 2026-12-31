@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // `/account`: own workspaces and how to connect, own store login, devices and browsers.
 import {
+  type AppIdentity,
   accountWorkspacesPage,
   CSRF_FIELD,
   clientSnippets,
@@ -13,6 +14,7 @@ import {
   TOKEN_PLACEHOLDER,
 } from '@storeadmin-bridge/admin-ui';
 import type { SessionRecord, TokenRecord, WorkspaceMode } from '@storeadmin-bridge/storage';
+import { oauthServed } from '../../oauth/settings.ts';
 import type { Form, Problem, Screens, View } from '../frame.ts';
 import { clearCookie, html, redirect } from '../http.ts';
 import { after, confirmed, done, frameOf, tokenStatus, wholeNumber } from './common.ts';
@@ -68,6 +70,7 @@ async function connect(view: View, o: Connect = {}, known?: OwnWorkspace): Promi
       ...(mode === 'personal' ? { login: stateOf(workspace.login, view.kit.deps.clock.now()) } : {}),
     },
     mcpUrl: url,
+    oauth: oauthServed(view.kit.deps.config),
     snippets: clientSnippets({
       name: serverName(slug),
       url,
@@ -116,11 +119,12 @@ function loginBody(form: Form): Record<string, string> {
 }
 
 async function devices(view: View, problem?: Problem): Promise<string> {
-  const page = await view.run<{ items: (TokenRecord & { workspaceName?: string })[]; next?: string }>(
-    'GET',
-    '/own/tokens',
-    { query: { limit: ROWS, after: problem === undefined ? after(view) : undefined } },
-  );
+  const page = await view.run<{
+    items: (TokenRecord & { workspaceName?: string; app?: AppIdentity })[];
+    next?: string;
+  }>('GET', '/own/tokens', {
+    query: { limit: ROWS, after: problem === undefined ? after(view) : undefined },
+  });
   const now = view.kit.deps.clock.now();
   return devicesPage({
     ...frameOf(view, problem),
@@ -132,6 +136,7 @@ async function devices(view: View, problem?: Problem): Promise<string> {
       ...(t.lastUsedAt === undefined ? {} : { lastUsedAt: t.lastUsedAt }),
       ...(t.expiresAt === undefined ? {} : { expiresAt: t.expiresAt }),
       status: tokenStatus(t, now),
+      ...(t.app === undefined ? {} : { app: t.app }),
     })),
     next: page.next,
   });

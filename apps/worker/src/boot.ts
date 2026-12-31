@@ -31,6 +31,8 @@ export interface WorkerRuntime {
 export interface BootOptions {
   /** Requests to stores; the platform's `fetch` by default. */
   readonly fetch?: AppDeps['fetch'];
+  readonly identityFetch?: AppDeps['identityFetch'];
+  readonly clientMetadataFetch?: AppDeps['clientMetadataFetch'];
   readonly onUsage?: D1DriverOptions['onUsage'];
   readonly logger?: Logger;
   readonly clock?: AppDeps['clock'];
@@ -62,6 +64,10 @@ export async function bootRuntime(env: WorkerEnv, options: BootOptions = {}): Pr
     config: config.app,
     // The platform's `fetch` is handed over to the wrapper that never follows a redirect (core outbound.ts).
     fetch: options.fetch ?? noRedirects(fetch),
+    ...(options.identityFetch === undefined ? {} : { identityFetch: options.identityFetch }),
+    ...(options.clientMetadataFetch === undefined
+      ? {}
+      : { clientMetadataFetch: options.clientMetadataFetch }),
     clock: options.clock ?? systemClock,
     random: webCryptoRandom,
     logger,

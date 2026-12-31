@@ -144,12 +144,24 @@ export interface TokenRow {
   readonly expiresAt?: number | undefined;
   readonly lastUsedAt?: number | undefined;
   readonly status: 'live' | 'expired' | 'revoked';
+  /** Made by approving an app (ADR-0020), not by a person copying a token. */
+  readonly app?: boolean | undefined;
 }
 
 function tokenColumns(csrf: string): Column<TokenRow>[] {
   return [
     { header: 'Name', cell: (t) => t.name },
-    { header: 'Kind', cell: (t) => t.kind },
+    {
+      header: 'Kind',
+      cell: (t) =>
+        t.app === true ? (
+          <>
+            {t.kind} <Badge tone="info">approved app</Badge>
+          </>
+        ) : (
+          t.kind
+        ),
+    },
     { header: 'Person', cell: (t) => <a href={`${USERS}/${enc(t.userId)}`}>{t.userName}</a> },
     {
       header: 'Workspace',

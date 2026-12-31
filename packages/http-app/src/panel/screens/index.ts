@@ -4,6 +4,7 @@ import type { Screens } from '../frame.ts';
 import { accountScreens } from './account.ts';
 import { extensionScreens } from './extensions.ts';
 import { grantScreens } from './grants.ts';
+import { oauthScreens } from './oauth.ts';
 import { peopleScreens } from './people.ts';
 import { resourceScreens } from './resources.ts';
 import { workspaceScreens } from './workspaces.ts';
@@ -15,4 +16,5 @@ export function screens(on: Screens): void {
   workspaceScreens(on);
   extensionScreens(on);
   grantScreens(on);
+  oauthScreens(on);
 }

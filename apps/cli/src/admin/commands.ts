@@ -164,6 +164,7 @@ const USER_COLUMNS = ['id', 'email', 'name', 'role', 'disabledAt'];
 const CREDENTIAL_COLUMNS = ['id', 'name', 'authKind', 'username', 'hint', 'validation'];
 const WORKSPACE_COLUMNS = ['id', 'slug', 'name', 'mode', 'packs', 'customerData', 'storeView'];
 const TOKEN_COLUMNS = ['id', 'kind', 'name', 'userId', 'workspaceId', 'expiresAt', 'revokedAt', 'lastUsedAt'];
+const APP_COLUMNS = ['id', 'name', 'kind', 'verifiedHost', 'liveDevices', 'lastUsedAt', 'disabledAt'];
 const LOGIN_COLUMNS = ['id', 'workspaceId', 'userId', 'authKind', 'expiresAt', 'updatedAt'];
 const AUDIT_COLUMNS = ['at', 'kind', 'action', 'outcome', 'userId', 'workspaceId', 'targetId', 'errorCode'];
 
@@ -617,6 +618,50 @@ const signIns: Command[] = [
   },
 ];
 
+const apps: Command[] = [
+  {
+    words: 'app list',
+    usage: '',
+    run: async (c) => printList(c, await all(c, '/oauth/clients'), APP_COLUMNS),
+  },
+  {
+    words: 'app disable',
+    usage: '<app id> [--yes]',
+    args: 1,
+    flags: { yes: 'boolean' },
+    async run(c) {
+      const app = await find(c, '/oauth/clients', arg(c), 'id', 'app');
+      const ask = `Disable ${oneLine(String(app['name'] ?? app['id']))}? ${String(app['liveDevices'])} connection(s) of it end now.`;
+      if (!(await confirmed(c, ask))) return 1;
+      return print(c, await call(c, 'POST', `/oauth/clients/${id(app)}/disable`));
+    },
+  },
+  {
+    words: 'app enable',
+    usage: '<app id>',
+    args: 1,
+    run: async (c) =>
+      print(
+        c,
+        await call(
+          c,
+          'POST',
+          `/oauth/clients/${id(await find(c, '/oauth/clients', arg(c), 'id', 'app'))}/enable`,
+        ),
+      ),
+  },
+  {
+    words: 'app self-registration',
+    usage: 'on|off',
+    args: 1,
+    async run(c) {
+      const to = arg(c);
+      if (to !== 'on' && to !== 'off') throw new UsageError('Say on or off.');
+      return print(c, await call(c, 'PUT', '/oauth/settings', { selfRegistration: to === 'on' }));
+    },
+  },
+];
+
 const GRANT_FLAGS: FlagSpec = {
   packs: 'many',
   extensions: 'many',
@@ -819,6 +864,7 @@ const keys: Command[] = [
 export const COMMANDS: readonly Command[] = [
   ...users,
   ...signIns,
+  ...apps,
   ...stores,
   ...workspaces,
   ...extensions,

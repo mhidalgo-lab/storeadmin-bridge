@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CLIENT_IDS,
   clientSnippets,
+  oauthSnippets,
   type SnippetInput,
   serverName,
   TOKEN_PLACEHOLDER,
@@ -132,6 +133,27 @@ describe('client snippets', () => {
       expect(s.code, s.id).not.toContain('sabd_');
     }
     for (const s of clientSnippets(input)) expect(s.code.split(input.token).length - 1, s.id).toBe(1);
+  });
+
+  it('signing in: the address alone, in the shape each client reads, and no token', () => {
+    const all = oauthSnippets(input);
+    const codeOf = (id: string): string => all.find((s) => s.id === id)?.code ?? '';
+    expect(all.map((s) => s.id)).toEqual(['claude-ai', 'claude-code', 'vscode', 'cursor']);
+    expect(codeOf('claude-ai')).toBe(input.url);
+    expect(argv(codeOf('claude-code'))).toEqual([
+      'claude',
+      'mcp',
+      'add',
+      '--transport',
+      'http',
+      input.name,
+      input.url,
+    ]);
+    expect(JSON.parse(codeOf('vscode'))).toEqual({
+      servers: { [input.name]: { type: 'http', url: input.url } },
+    });
+    expect(JSON.parse(codeOf('cursor'))).toEqual({ mcpServers: { [input.name]: { url: input.url } } });
+    for (const s of all) expect(s.code).not.toMatch(/sabd_|Authorization/);
   });
 
   it('server names are safe in a shell word and in JSON', () => {

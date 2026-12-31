@@ -52,7 +52,7 @@ Phase 8 blocks nothing: without a SaaS tenant it ships as experimental, or waits
 
 ## Task index
 
-Phases 0 to 5 have task files. Later phases get theirs when they start, so they can use what was learned.
+Phases 0 to 6 have task files. Later phases get theirs when they start, so they can use what was learned.
 
 ### Phase 0: Foundations and spikes
 
@@ -131,9 +131,9 @@ Phases 0 to 5 have task files. Later phases get theirs when they start, so they 
 
 | ID | Task | Priority | Depends on |
 |---|---|---|---|
-| P6-01 | Port the authorization server, metadata, registration and consent | high | P5-06 |
-| P6-02 | Consent shows the packs and extensions being granted | high | P6-01 |
-| P6-03 | Real-client matrix, review, release | high | P6-02 |
+| P6-01 | [Port the authorization server, metadata, registration and consent](tasks/phase-6/P6-01-authorization-server.md) | high | P5-06 |
+| P6-02 | [Consent shows the packs and extensions being granted](tasks/phase-6/P6-02-consent-and-apps.md) | high | P6-01 |
+| P6-03 | [Real-client matrix, review, release](tasks/phase-6/P6-03-sixth-release.md) | high | P6-02 |
 
 ### Phase 7: Tool breadth
 

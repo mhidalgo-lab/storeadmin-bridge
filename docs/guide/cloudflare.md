@@ -83,6 +83,8 @@ Each person adds `https://<your address>/w/staging/mcp` with their token as a he
 claude mcp add --transport http staging https://<your address>/w/staging/mcp --header "Authorization: Bearer $BRIDGE_TOKEN"
 ```
 
+With OAuth switched on, claude.ai and other apps connect without a token: [Apps with OAuth](connect-apps.md).
+
 ## Sign-in and the panel
 
 The panel and who may sign in are as in the [self-hosting guide](self-hosting.md#sign-in-and-the-panel), with the same
