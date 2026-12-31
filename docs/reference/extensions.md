@@ -21,7 +21,8 @@ The reference for `storeadmin-bridge/v1` (ADR-0014). To turn one on: [configurat
 
 ## Operations
 
-A REST operation is `rest: GET /V1/...`; a GraphQL one is `graphql: query (...) { ... }`.
+A REST operation is `rest: GET /V1/...`; a GraphQL one is `graphql: query (...) { ... }`. A REST operation may also be `POST`
+or `PUT`: see [Writes](#writes).
 
 | Key | Meaning |
 |---|---|
@@ -56,7 +57,7 @@ with the field `value`, and so is each row of a list of them.
 `answer` has `format` (`json`, or `json-string` for JSON inside a string), `rows` (where the list is), `keyed` (the rows
 are an object keyed by name, or a list of such objects; without `rows` it is the whole answer), `total` and
 `error` (a field present only when a 200 answer is really a failure). The value of `error` is shown whatever the connection
-allows, so its name must say that it is one: `error`, `error_message`, `fault`.
+allows, so its name must say that it is one: `error`, `errors`, `fault`.
 
 A GraphQL query may not rename fields (`title: email`): the person who reviews it must see the real names.
 
@@ -114,6 +115,76 @@ What happens for a person limited to some store views:
 | `hidden` | The tool is not offered to them. Use it when the answer does not say which store it belongs to |
 | `global` | Offered to everybody: the data belongs to no store. Gives a warning |
 
+## Writes
+
+An extension can declare changes to the store. A person approves each one ([ADR-0023](../adr/0023-opt-in-writes.md)), and
+they are off until the writes of that extension are allowed: `write_extensions` next to `writes` in the
+[configuration](configuration.md). Its reading tools work either way. A person limited to some stores never gets them.
+
+```yaml
+operations:
+  claim:
+    rest: GET /V1/acme/claims/{id}
+    params: { id: { type: integer, argument: claim_id } }
+  save_claim:
+    rest: PUT /V1/acme/claims/{id}
+    params: { id: { type: integer, argument: claim_id } }
+    body:
+      claim.status: { enum: [open, closed], argument: status }
+      claim.note: { type: string, argument: note, maxLength: 1000, optional: true }
+      claim.notify_customer: { type: boolean, argument: notify_customer }
+      claim.source: { value: assistant }
+    answer: { error: error }
+tools:
+  update_claim:
+    title: Update a claim
+    description: Changes the status of one warranty claim. To read claims use search_claims.
+    operation: save_claim
+    fields: [status, updated_at]
+    storeScope: hidden
+    write:
+      scope: all
+      before: claim
+      compare: { claim.status: status }
+      confirm:
+        - { title: Send an e-mail to the customer, when: notify_customer }
+```
+
+### The operation
+
+`body` lists every key that is sent, by dotted path: 1 to 20 of them, and nothing else is ever sent. A value is one of:
+
+| Value | Meaning |
+|---|---|
+| `{ value: x }` | A constant: a string, number or boolean |
+| `{ type: string }` | An argument. Up to 200 characters, or `maxLength` up to 5000 |
+| `{ type: integer }`, `{ type: number }` | An argument, 0 or more |
+| `{ type: boolean }` | An argument |
+| `{ enum: [a, b] }` | An argument with fixed values |
+
+Arguments take `argument` (default: the path with `_` for the dots), `description`, and `optional: true`, and then the key is
+left out when the argument is. There are no lists, nulls, templates or free objects. A key cannot be inside another one, and
+names such as `__proto__`, `constructor` or a secret are refused.
+
+The paths follow the rules of reading. Parameters are all in the path: no `in: query`, `use`, `search` or `sort`. Of
+`answer`, only `error` applies: a 200 answer with that field means the store refused. Nothing else of the answer is shown.
+
+### The tool
+
+`write` is required when the operation writes, and `storeScope` must be `hidden`.
+
+| Key of `write` | Meaning |
+|---|---|
+| `scope` | Required. `all`: the whole store. `store_view`: the view of the argument `store_view`, which the call must give |
+| `before` | The operation that reads one record and shows the present state. Its arguments must be arguments of this tool |
+| `compare` | `body.path: field`, for a preview that shows before and after on one line |
+| `confirm` | Up to 5 boxes of their own, each `title` and optionally `when`: a boolean argument that is not optional |
+| `irreversible` | `true` when it cannot be undone: the tool is marked destructive and gets a box of its own |
+
+`fields` and `personalData` are those of `before`: they are shown before the change and read again after it. Where customer
+data is off, the preview says that a value is hidden. What the caller sends is always shown. A change that only creates
+something may leave `before` out, with a `POST` and no `fields`; the preview then says that no present state is shown.
+
 ## Lookups
 
 ```yaml
@@ -139,7 +210,9 @@ is `tests.yaml` next to the manifest unless you name another. Unknown keys are r
 | `answers` | By operation name, the body the store answers with. Another status: `{ http_status: 404, body: ... }`. `store_views` replaces the invented `default` (1) and `fr` (2) |
 | `expect.rows` | Number of rows. One record is 1 |
 | `expect.error` | The error code. Without it the call must succeed |
-| `expect.shows`, `expect.hides` | Texts that must, and must not, be in the answer |
+| `expect.shows`, `expect.hides` | Texts that must, and must not, be in the answer. For a write, in the preview too |
+| `approval` | A tool that writes: `approve` (default) or `decline`, as the person |
+| `expect.request` | A tool that writes: `method`, `path` from `/V1`, `scope` (`all` or a view) and `body` of the one request sent |
 
 A case fails when the tool asks for something it has no answer for. Fields, tools and operations that no case covers are
 warnings.

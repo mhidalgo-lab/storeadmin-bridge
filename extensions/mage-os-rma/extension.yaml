@@ -1,7 +1,7 @@
 # Returns for the Mage-OS RMA module (unofficial). Written from the module's public source.
 apiVersion: storeadmin-bridge/v1
 id: mage-os-rma
-version: 0.1.0
+version: 0.2.0
 title: Returns for Mage-OS RMA (unofficial)
 
 requires:
@@ -34,6 +34,21 @@ operations:
     params: { rmaId: { type: integer, argument: return_id } }
     search: { is_visible_to_customer: [eq] }
     sort: [created_at]
+  # The one change, and what shows which return it is for. Off until the writes of this extension are allowed.
+  return_by_id:
+    rest: GET /V1/rma/{entityId}
+    params: { entityId: { type: integer, argument: return_id } }
+  add_comment:
+    rest: POST /V1/rma/{rmaId}/comments
+    params: { rmaId: { type: integer, argument: return_id } }
+    body:
+      comment.comment: { type: string, argument: comment, maxLength: 2000, description: The text of the comment }
+      comment.is_visible_to_customer:
+        type: boolean
+        argument: visible_to_customer
+        description: Whether the customer can read it. false for an internal note
+      comment.author_type: { value: admin }
+      comment.author_name: { value: Store team }
   # Only used by the lookups below.
   statuses: { rest: GET /V1/rma/status/search, search: {} }
   reasons: { rest: GET /V1/rma/reason/search, search: {} }
@@ -85,3 +100,16 @@ tools:
     fields: [entity_id, author_type, author_name, comment, is_visible_to_customer, created_at]
     personalData: [author_name, comment]   # free text can hold anything
     storeScope: hidden
+  add_return_comment:
+    title: Add a return comment
+    description: >-
+      Adds a comment to one return: an internal note, or a message that the customer can read. Takes the return's
+      entity_id, not its number. To read the comments use list_return_comments.
+    operation: add_comment
+    fields: [increment_id, order_id, status_id]
+    storeScope: hidden
+    write:
+      scope: all
+      before: return_by_id
+      confirm:
+        - { title: The customer can read this comment in their account, when: visible_to_customer }
