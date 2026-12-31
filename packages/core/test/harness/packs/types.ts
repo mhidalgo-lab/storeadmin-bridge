@@ -19,6 +19,8 @@ export interface PackFixture {
   };
   /** One call of each tool that works, the most expensive way (tools.test.ts). */
   readonly calls: ReadonlyArray<readonly [tool: string, args: Row]>;
+  /** The same for each tool that changes something (tools-writes.test.ts). */
+  readonly writeCalls?: ReadonlyArray<readonly [tool: string, args: Row]>;
   /** Tools that show codes, numbers and our own words only, never text of the store. */
   readonly silent?: readonly string[];
   /** Calls of each tool for a person limited to one website: what they may see, and attempts on the other (store-limit.test.ts). */

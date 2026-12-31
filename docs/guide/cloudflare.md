@@ -1,6 +1,6 @@
 # The team server on Cloudflare
 
-Unofficial and not affiliated with Adobe. The server only reads.
+Unofficial and not affiliated with Adobe. The server only reads, until you switch on [changes](writes.md).
 
 The same team server as [`storeadmin-bridge serve`](self-hosting.md), on a Cloudflare Worker with a D1 database: nothing
 of yours has to run or to be updated at night. Words, roles, grants and tokens are as in the
@@ -140,6 +140,12 @@ zone needs it.
 Settings that are not secrets go in `vars` of `apps/worker/wrangler.deploy.jsonc`; then run `pnpm cf:setup` again. It keeps `vars`, `ratelimits`,
 `observability`, `placement`, `limits`, `logpush`, `tail_consumers` and `account_id`; the rest comes from the release. Names:
 [configuration](../reference/configuration.md#on-cloudflare).
+
+### Changes to the store
+
+Off by default. Put `"SAB_WRITES": "true"` in `vars`, run `pnpm cf:setup` again, and switch it on for a workspace and a person:
+[self-hosting](self-hosting.md#changes-to-the-store). On Free, a tool that writes is offered only when it needs at most 6 requests to
+the store; the others need Paid. No built-in tool needs more; some of an extension may.
 
 ### The limit at the edge
 

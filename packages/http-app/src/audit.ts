@@ -159,7 +159,7 @@ export const LONGEST_IDLE_MS = DAY_MS;
  * shared limits (they only grow otherwise), `batch` at a time so no statement runs long. Returns how many audit rows went.
  */
 export async function purgeAudit(
-  storage: Pick<Storage, 'audit' | 'limits' | 'oauth' | 'sessions' | 'tokens'>,
+  storage: Pick<Storage, 'audit' | 'limits' | 'oauth' | 'pendingWrites' | 'sessions' | 'tokens'>,
   retentionDays: number,
   now: number,
   batch = 1000,
@@ -181,6 +181,7 @@ export async function purgeAudit(
     () => storage.tokens.purge(before, batch),
     () => storage.sessions.purge(now, now - LONGEST_IDLE_MS, batch),
     () => storage.limits.purge(now, batch),
+    () => storage.pendingWrites.purge(now, batch),
   ])
     for (let pass = 0; pass < 100_000; pass++) if ((await purge()) < batch) break;
   return total;

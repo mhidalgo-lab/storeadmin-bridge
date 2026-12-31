@@ -43,6 +43,7 @@ export interface ReturnTarget {
 export const REQUEST_FIELD = 'request';
 export const DECISION_FIELD = 'decision';
 export const CUSTOMER_DATA_FIELD = 'customerData';
+export const WRITES_FIELD = 'writes';
 
 export interface ConsentPageProps {
   readonly app: AppIdentity;
@@ -53,6 +54,8 @@ export interface ConsentPageProps {
   readonly extensions: readonly { readonly id: string; readonly title: string; readonly version: string }[];
   /** The box, not ticked. False: workspace or grant do not allow it, and the page says that none is shown. */
   readonly offerCustomerData: boolean;
+  /** The box for proposing changes, not ticked. Absent: nothing here lets this person do that. */
+  readonly offerWrites?: { readonly clientApproves: boolean };
   /** Codes the grant is limited to. */
   readonly storeLimit?: { readonly websites: readonly string[]; readonly storeViews: readonly string[] };
   /** Personal workspaces: whether this person has added their own store login, and where to. */
@@ -243,6 +246,17 @@ export function consentPage(props: ConsentPageProps): string {
           <p>
             Customer data is hidden: this app does not get names, addresses or other details of customers.
           </p>
+        )}
+        {props.offerWrites === undefined ? null : (
+          <Checkbox
+            name={WRITES_FIELD}
+            label="Also let this app propose changes to the store"
+            hint={
+              props.offerWrites.clientApproves
+                ? 'A person approves each change. In this workspace the app itself may ask you, and this server cannot tell your answer from one the app gives by itself: tick this only for an app you trust to change the store.'
+                : 'Nothing changes until you approve it on a page of this server, one change at a time.'
+            }
+          />
         )}
         {/* Enter in a form presses its first submit button, so Decline comes first: a stray key never approves. */}
         <div class="actions">

@@ -64,7 +64,7 @@ describe('registry', () => {
     ['name', { name: 'GetThing' }, /snake_case/],
     ['title', { title: '' }, /title/],
     ['description', { description: 'short' }, /description/],
-    ['kind', { kind: 'write' as never }, /only read tools/],
+    ['kind', { kind: 'write' as never }, /needs a write spec/],
     ['pack', { pack: 'My Pack' }, /pack id/],
     ['store scope', { storeScope: undefined as never }, /storeScope/],
     ['cost', { cost: -1 }, /cost/],
@@ -72,6 +72,17 @@ describe('registry', () => {
     ['one-time code argument', { inputSchema: z.object({ otp: z.string() }) }, /secret-like/],
   ])('refuses a bad %s', (_what, over, message) => {
     expect(() => new ToolRegistry().register(tool(over as Partial<ToolDefinition>))).toThrow(message);
+  });
+
+  it('wants two write operations of a tool that chooses between them', () => {
+    const real = builtInRegistry()
+      .list()
+      .find((t) => t.name === 'update_stock') as ToolDefinition;
+    const write = { ...(real.write as NonNullable<ToolDefinition['write']>) };
+    const one = real.needs?.filter((op) => !('write' in op) || op.id === 'stock.save_item');
+    expect(() => new ToolRegistry().register({ ...real, needs: one as never })).toThrow(/at least two/);
+    delete (write as { alternatives?: true }).alternatives;
+    expect(() => new ToolRegistry().register({ ...real, write })).toThrow(/exactly one/);
   });
 
   it('refuses a second tool with the same name, whatever pack it comes from', () => {

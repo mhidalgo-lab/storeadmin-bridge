@@ -1,6 +1,6 @@
 # ADR-0011: Read-only v1; writes as an opt-in later phase
 
-- Status: accepted (inherited from mirakl-bridge, ADR-0010)
+- Status: accepted (inherited from mirakl-bridge, ADR-0010); writes since phase 9: ADR-0023
 - Date: 2026-12-29
 
 ## Decision

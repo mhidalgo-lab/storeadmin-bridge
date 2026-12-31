@@ -11,6 +11,7 @@ import {
   oauthErrorPage,
   REQUEST_FIELD,
   returnPage,
+  WRITES_FIELD,
 } from '@storeadmin-bridge/admin-ui';
 import {
   cimdHost,
@@ -18,6 +19,7 @@ import {
   csrfMatches,
   hashToken,
   isDcrClientId,
+  isRecentAuth,
   MAX_LIVE_TOKENS_PER_USER,
   newDeviceHash,
   newOAuthSecret,
@@ -32,7 +34,13 @@ import {
   sealAuthorizationRequest,
   slugFromResource,
 } from '@storeadmin-bridge/auth';
-import { BUILT_IN_PACKS, CORE_PACK, newRequestId } from '@storeadmin-bridge/core';
+import {
+  BUILT_IN_PACKS,
+  CORE_PACK,
+  newRequestId,
+  normaliseStoreUrl,
+  platformOf,
+} from '@storeadmin-bridge/core';
 import {
   type GrantRecord,
   type OAuthClientRecord,
@@ -72,15 +80,22 @@ interface SealedRequest {
   readonly resource: string;
   /** The page offered the box. */
   readonly customerData: boolean;
+  /** The same for the box of changes. */
+  readonly writes: boolean;
   /** One form, one answer. */
   readonly nonce: string;
 }
 
 function sealedRequest(p: Record<string, unknown> | undefined): SealedRequest | undefined {
   if (p === undefined) return undefined;
-  const { clientId, redirectUri, state, codeChallenge, resource, customerData, nonce } = p;
+  const { clientId, redirectUri, state, codeChallenge, resource, customerData, writes, nonce } = p;
   const texts = [clientId, redirectUri, codeChallenge, resource, nonce];
-  if (!texts.every((t) => typeof t === 'string') || typeof customerData !== 'boolean') return undefined;
+  if (
+    !texts.every((t) => typeof t === 'string') ||
+    typeof customerData !== 'boolean' ||
+    typeof writes !== 'boolean'
+  )
+    return undefined;
   if (state !== undefined && typeof state !== 'string') return undefined;
   return p as unknown as SealedRequest;
 }
@@ -265,6 +280,18 @@ export function mountAuthorize(app: OAuthApp, kit: OAuthKit): void {
     return grant === undefined ? undefined : { workspace, grant };
   }
 
+  /** Every level but the token allows changes here: only then is the box offered and taken. */
+  function mayWrite(workspace: WorkspaceRecord, grant: GrantRecord, storeUrl: string | undefined): boolean {
+    const on = deps.config.writes;
+    if (on === undefined || workspace.writes !== true || grant.writes !== true || storeUrl === undefined)
+      return false;
+    const url = normaliseStoreUrl(storeUrl);
+    if ('problem' in url) return false;
+    return (
+      platformOf(url.url) !== 'saas' || (on.experimental === true && workspace.writesExperimental === true)
+    );
+  }
+
   /** What the app gets: the same that the workspace and the grant allow a device token of this person. */
   async function consentProps(
     live: Live,
@@ -301,6 +328,9 @@ export function mountAuthorize(app: OAuthApp, kit: OAuthKit): void {
       ).map(({ id, title }) => ({ id, title })),
       extensions: versions.map(({ extensionId, title, version }) => ({ id: extensionId, title, version })),
       offerCustomerData: workspace.customerData && grant.customerData,
+      ...(mayWrite(workspace, grant, store?.url)
+        ? { offerWrites: { clientApproves: workspace.writeApproval === 'client' } }
+        : {}),
       ...(grant.storeLimit === undefined ? {} : { storeLimit: grant.storeLimit }),
       ...(personalLogin === undefined ? {} : { personalLogin }),
       person: { name: live.user.name, email: live.user.email, role: live.user.role },
@@ -354,6 +384,14 @@ export function mountAuthorize(app: OAuthApp, kit: OAuthKit): void {
       return refused('access_denied', req.redirectUri, 'access_denied', req.state, live);
 
     const shown = await consentProps(live, access.workspace, access.grant, now);
+    // Where the client approves, now or later, the app could write by itself: a session that somebody left open must not be
+    // enough to give that.
+    if (shown.offerWrites !== undefined && !isRecentAuth(live.session.authenticatedAt, now)) {
+      const back = safeReturn(`${url.pathname}${url.search}`, '');
+      return back === ''
+        ? page('invalid_request', live)
+        : redirect(`/auth/reauth?${new URLSearchParams({ return: back })}`);
+    }
     const request: SealedRequest = {
       clientId: req.clientId,
       redirectUri: req.redirectUri,
@@ -361,6 +399,7 @@ export function mountAuthorize(app: OAuthApp, kit: OAuthKit): void {
       codeChallenge: req.codeChallenge,
       resource: req.resource,
       customerData: shown.offerCustomerData,
+      writes: shown.offerWrites !== undefined,
       nonce: newRequestId(deps.random),
     };
     const host = client.kind === 'cimd' ? cimdHost(client.clientId) : undefined;
@@ -446,6 +485,10 @@ export function mountAuthorize(app: OAuthApp, kit: OAuthKit): void {
     if (access === undefined) return refused('access_denied', redirectUri, 'access_denied', state, live);
 
     const code = newOAuthSecret('code', deps.random);
+    const writes =
+      request.writes &&
+      one(WRITES_FIELD) === 'true' &&
+      mayWrite(access.workspace, access.grant, (await storage.stores.get(access.workspace.storeId))?.url);
     try {
       await storage.oauth.consent(
         {
@@ -462,6 +505,7 @@ export function mountAuthorize(app: OAuthApp, kit: OAuthKit): void {
             one(CUSTOMER_DATA_FIELD) === 'true' &&
             access.workspace.customerData &&
             access.grant.customerData,
+          writes,
           code: {
             hash: await hashToken(code),
             redirectUri,

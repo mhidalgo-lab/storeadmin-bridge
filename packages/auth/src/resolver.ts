@@ -8,9 +8,11 @@ import {
   type Credential,
   fitsPlatform,
   normaliseStoreUrl,
+  type Platform,
   platformOf,
   STORE_VIEW_RE,
   type StoreLimit,
+  type WriteSwitches,
 } from '@storeadmin-bridge/core';
 import type { AccessRow, StoreLimitRecord } from '@storeadmin-bridge/storage';
 import type { Keyring } from './keyring.ts';
@@ -59,7 +61,39 @@ export function credentialKey({ credential, personal, user, workspace }: AccessR
   return used === undefined ? `none:${workspace.id}:${user.id}` : `${used.id}:${used.revision}`;
 }
 
-export async function resolveAccess(row: AccessRow, keyring: Keyring, now: number): Promise<ResolvedAccess> {
+/** What the deployment allows of changes (ADR-0023). Absent: none. */
+export interface DeploymentWrites {
+  /** Also to stores on the Cloud Service, where no change was ever checked. */
+  readonly experimental: boolean;
+}
+
+/** What this connection may change, only when the deployment, the workspace, the grant and the token all allow it. */
+function writeSwitches(
+  row: AccessRow,
+  platform: Platform,
+  deployment: DeploymentWrites | undefined,
+): WriteSwitches | undefined {
+  const { workspace, grant, token, extensions } = row;
+  if (deployment === undefined || workspace.writes !== true || grant.writes !== true || token.writes !== true)
+    return undefined;
+  const saas = platform === 'saas';
+  if (saas && !(deployment.experimental && workspace.writesExperimental === true)) return undefined;
+  return Object.freeze({
+    ...(saas ? { experimental: true } : {}),
+    extensions: Object.freeze(
+      extensions
+        .filter((e) => e.writes === true && grant.extensions.includes(e.extensionId))
+        .map((e) => e.extensionId),
+    ),
+  });
+}
+
+export async function resolveAccess(
+  row: AccessRow,
+  keyring: Keyring,
+  now: number,
+  deployment?: DeploymentWrites,
+): Promise<ResolvedAccess> {
   const { token, user, workspace, grant, store, credential, personal } = row;
   if (token.kind !== 'device' || !isLive(token, now))
     throw new ResolveError('token-not-live', 'The token is not live.');
@@ -102,6 +136,7 @@ export async function resolveAccess(row: AccessRow, keyring: Keyring, now: numbe
   const platform = platformOf(url.url);
   if (signIn !== undefined && !fitsPlatform(signIn.kind, platform))
     return invalid('the kind of sign-in does not fit the store');
+  const writes = writeSwitches(row, platform, deployment);
   const connection: Connection = Object.freeze({
     name: workspace.slug,
     // Changes with every new secret, so that nothing remembered of the old one is used.
@@ -120,6 +155,7 @@ export async function resolveAccess(row: AccessRow, keyring: Keyring, now: numbe
     customerData:
       workspace.customerData === true && grant.customerData === true && token.customerData === true,
     ...(limit === undefined ? {} : { storeLimit: limit }),
+    ...(writes === undefined ? {} : { writes }),
   });
   return { connection, userId: user.id, tokenId: token.id, workspaceId: workspace.id };
 }

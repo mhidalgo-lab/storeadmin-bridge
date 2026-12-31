@@ -36,6 +36,11 @@ export const FLASH_MESSAGES = {
   app_disabled: { kind: 'success', text: 'The app was disabled. Its approvals ended at once.' },
   app_enabled: { kind: 'success', text: 'The app was enabled. People can approve it again.' },
   app_settings_saved: { kind: 'success', text: 'The app settings were saved.' },
+  change_approved: {
+    kind: 'success',
+    text: 'Approved. Go back to the assistant and tell it: it sends the change within the time shown.',
+  },
+  change_declined: { kind: 'success', text: 'Declined. Nothing was sent.' },
 } as const satisfies Readonly<Record<string, FlashMessage>>;
 
 export type FlashCode = keyof typeof FLASH_MESSAGES;

@@ -50,6 +50,7 @@ describe('migrations', () => {
         'oauth_clients',
         'oauth_codes',
         'oauth_tokens',
+        'pending_writes',
       ].sort(),
     );
     const idx = await names(d, 'index');
@@ -143,7 +144,7 @@ describe('migrations', () => {
     for (const sql of [
       `UPDATE workspaces SET store_id = '${b.id}'`,
       `INSERT INTO grant_extensions VALUES ('${grant.id}', '${ws.id}', 'not-on')`,
-      `INSERT INTO workspace_extensions VALUES ('${ws.id}', 'x', 'sha256:none', NULL, 0)`,
+      `INSERT INTO workspace_extensions (workspace_id, extension_id, digest, previous_digest, updated_at) VALUES ('${ws.id}', 'x', 'sha256:none', NULL, 0)`,
     ])
       await expect(d.run({ sql })).rejects.toThrow(/FOREIGN KEY/);
     await s.close();

@@ -13,6 +13,7 @@ import {
   type FetchLike,
   LimiterPool,
   type Logger,
+  MemoryWriteApprovals,
   newRequestId,
   outboundFetch,
   Profiles,
@@ -79,6 +80,16 @@ export function createHost(given: Config, env: Env, logger: Logger, options: Hos
     available: options.extensions?.available ?? [],
     maxCost: limits.callBudget,
   });
+  // One person and one process: approved in the client, counted here, and noted in the log.
+  const writes = config.connections.some((c) => c.writes !== undefined)
+    ? new MemoryWriteApprovals({
+        clock: systemClock,
+        random: webCryptoRandom,
+        logger,
+        dailyLimit: config.writeLimits.perDay,
+        priceChangePct: config.writeLimits.priceChangePct,
+      })
+    : undefined;
   const labels = new TtlCache<ReadonlyMap<string, string>>({ ...LABELS, clock: systemClock });
   return {
     toolset,
@@ -93,6 +104,7 @@ export function createHost(given: Config, env: Env, logger: Logger, options: Hos
       stores,
       toolset,
       labels,
+      ...(writes === undefined ? {} : { writes }),
       grantedTools: [],
     }),
   };
@@ -120,6 +132,7 @@ export async function startStdio(config: Config, env: Env): Promise<void> {
       tools: host.toolset.possible(),
       offered: offered(),
       contextFor: host.contextFor,
+      sessionful: true,
       onToolCall: (e) => logger.info('tool call', { ...e }),
       onPrompt: (e) => logger.info('prompt', { ...e }),
       // Without a store there is nothing they could be about.

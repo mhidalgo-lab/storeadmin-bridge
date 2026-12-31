@@ -158,6 +158,11 @@ describe('admin on the database', () => {
     expect((await run(env, 'workspace extension enable harbor acme-warranty --yes')).code).toBe(1);
     await ok(env, 'workspace extension update harbor acme-warranty@1.1.0 --yes');
     await ok(env, 'workspace extension rollback harbor acme-warranty --yes');
+    await ok(env, 'workspace update harbor --writes --approval client');
+    await ok(env, 'workspace extension writes harbor acme-warranty --allow');
+    expect((await json(env, 'workspace extension list harbor'))[0]).toMatchObject({ writes: true });
+    await ok(env, 'workspace extension writes harbor acme-warranty --no-allow');
+    await ok(env, 'workspace update harbor --no-writes --approval panel');
     expect((await json(env, 'workspace extension list harbor'))[0]).toMatchObject({ version: '1.0.0' });
     await ok(env, 'workspace extension disable harbor acme-warranty --yes');
     await ok(env, 'extension uninstall acme-warranty@1.1.0');

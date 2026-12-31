@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ToolAnnotations } from '@modelcontextprotocol/server';
 import type { z } from 'zod';
+import type { WriteOperation } from './commerce/write-operation.ts';
 import type { ToolContext } from './context.ts';
 import type { Operation } from './extensions/manifest.ts';
+import type { WriteSpec } from './writes/types.ts';
 
-/** Read tools only (ADR-0011). Writes come in phase 9, through an approval pipeline. */
-export type ToolKind = 'read';
+/**
+ * `write` and `destructive` (what cannot be taken back) propose a change that a person approves (ADR-0023). They are
+ * made with `defineStoreWriteTool`.
+ */
+export type ToolKind = 'read' | 'write' | 'destructive';
 
 /**
  * How a tool honours a person's limit to some websites or store views (ADR-0003):
@@ -45,8 +50,10 @@ export interface ToolDefinition<I extends InputSchema = InputSchema, O = unknown
   /** The same for a person limited to some stores, who pays for reading what they may see. Default: `cost`. */
   readonly limitedCost?: number;
   /** What the store must offer for this tool to be listed (ADR-0013). Absent: it needs no store. */
-  readonly needs?: readonly Operation[];
+  readonly needs?: ReadonlyArray<Operation | WriteOperation>;
   readonly inputSchema: I;
+  /** Present exactly when `kind` is not `read`: then the write runner runs the tool, and `handler` only refuses. */
+  readonly write?: WriteSpec;
   readonly handler: (input: z.infer<I>, ctx: ToolContext) => Promise<ToolOutput<O>>;
 }
 
@@ -59,9 +66,9 @@ export function defineTool<I extends InputSchema, O = unknown>(def: ToolDefiniti
 export function annotationsFor(def: Pick<ToolDefinition, 'kind' | 'title'>): ToolAnnotations {
   return {
     title: def.title,
-    readOnlyHint: true,
-    destructiveHint: false,
-    idempotentHint: true,
+    readOnlyHint: def.kind === 'read',
+    destructiveHint: def.kind === 'destructive',
+    idempotentHint: def.kind === 'read',
     openWorldHint: true,
   };
 }

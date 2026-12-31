@@ -40,6 +40,28 @@ async function snapshot(d: SqlDriver) {
   return { tables, indexes: named('index'), triggers: Object.keys(named('trigger')) };
 }
 
+/** What step 5 added: the pending writes and the switches. Left out to compare the rest with what was there. */
+const ADDED = ['writes', 'writes_experimental', 'write_approval'];
+const added = (name: string): boolean => ADDED.includes(name);
+const oldRows = (rows: ReadonlyArray<Record<string, unknown>>) =>
+  rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !added(k))));
+function before5(s: Awaited<ReturnType<typeof snapshot>>) {
+  const { pending_writes: _, ...tables } = s.tables as Record<
+    string,
+    { rows: Record<string, unknown>[]; columns: Record<string, unknown>[]; keys: string[] }
+  >;
+  return {
+    ...s,
+    tables: Object.fromEntries(
+      Object.entries(tables).map(([name, t]) => [
+        name,
+        { ...t, rows: oldRows(t.rows), columns: t.columns.filter((c) => !added(String(c['name']))) },
+      ]),
+    ),
+    indexes: Object.fromEntries(Object.entries(s.indexes).filter(([n]) => !n.startsWith('pending_writes_'))),
+  };
+}
+
 export function describeUpgradeContract(name: string, empty: () => Promise<SqlDriver>): void {
   describe(`upgrade: ${name}`, () => {
     it('step 2 and later lose nothing of a database filled at version 1', async () => {
@@ -100,12 +122,12 @@ export function describeUpgradeContract(name: string, empty: () => Promise<SqlDr
       expect(await s.migrate()).toEqual({ from: 1, to: SCHEMA_VERSION });
 
       // Step 3 adds the client of an app's device to the tokens; the rows there are stay personal tokens.
-      expect(await dump()).toEqual(
+      expect((await dump()).map(oldRows)).toEqual(
         before.map((rows, i) =>
           tables[i] === 'tokens' ? rows.map((r) => ({ ...r, oauth_client_id: null })) : rows,
         ),
       );
-      expect(await all('SELECT * FROM workspaces ORDER BY id')).toEqual(
+      expect(oldRows(await all('SELECT * FROM workspaces ORDER BY id'))).toEqual(
         workspacesBefore.map((w) => ({ ...w, mode: 'shared' })),
       );
       expect(await all('PRAGMA foreign_key_check')).toEqual([]);
@@ -257,12 +279,25 @@ export function describeUpgradeContract(name: string, empty: () => Promise<SqlDr
       const s = createSqlStorage(d);
       expect(await s.migrate()).toEqual({ from: 3, to: SCHEMA_VERSION });
 
-      const after = await snapshot(d);
+      const after = before5(await snapshot(d));
       const { credentials_store_ims_app: added, ...kept } = after.indexes;
       expect(added).toBeDefined();
       expect(kept).toEqual(before.indexes);
       expect(after.tables).toEqual(before.tables);
-      expect(after.triggers).toEqual(['workspaces_insert_no_ims_app', 'workspaces_update_no_ims_app']);
+      expect(after.triggers).toEqual([
+        'workspace_extensions_new_version',
+        'workspaces_insert_no_ims_app',
+        'workspaces_update_no_ims_app',
+      ]);
+      // A server of the version before, still up during a deploy, does not know the column: the switch goes all the same.
+      const writes = async () =>
+        Number((await d.all({ sql: 'SELECT writes FROM workspace_extensions' }))[0]?.['writes']);
+      await d.run({ sql: 'UPDATE workspace_extensions SET writes = 1' });
+      await d.run({ sql: 'UPDATE workspace_extensions SET updated_at = 6' });
+      expect(await writes()).toBe(1);
+      await d.run({ sql: `UPDATE workspace_extensions SET digest = '${digest(1)}'` });
+      expect(await writes()).toBe(0);
+      await d.run({ sql: `UPDATE workspace_extensions SET digest = '${digest(2)}'` });
       expect(await d.all({ sql: 'PRAGMA foreign_key_check' })).toEqual([]);
       expect((await s.access(hex(1), 'one', 10))?.credential?.id).toBe('crd_a');
       expect((await s.access(hex(2), 'own', 10))?.personal?.id).toBe('pcr_a');

@@ -89,7 +89,18 @@ export const promotionsFixture: PackFixture = {
     '/salesRules/search': rules(mark),
     '/coupons/search': [coupon(1, 4, mark('WELCOME')), coupon(2, 4, 'WELCOME-2')],
   }),
-  plain: (mark) => Object.fromEntries(rules(mark).map((r) => [`/salesRules/${r['rule_id']}`, r])),
+  plain: (mark) =>
+    Object.fromEntries(
+      [
+        ...rules(mark),
+        // A rule that makes codes in batches. Not in the list that the read tools search.
+        priceRuleRow(8, {
+          name: mark('Partners'),
+          coupon_type: 'SPECIFIC_COUPON',
+          use_auto_generation: true,
+        }),
+      ].map((r) => [`/salesRules/${r['rule_id']}`, r]),
+    ),
   // Like the store: a rule that does not exist.
   handler: (_r, path) =>
     /^\/salesRules\/77+$/.test(path) ? [404, { message: 'No such entity.' }] : undefined,
@@ -104,6 +115,10 @@ export const promotionsFixture: PackFixture = {
     ['search_price_rules', {}],
     ['get_price_rule', { rule_id: 4 }],
     ['search_coupons', { rule_id: 4 }],
+  ],
+  writeCalls: [
+    ['create_coupon', { rule_id: 4, code: 'SUMMER10' }],
+    ['generate_coupons', { rule_id: 8, quantity: 2 }],
   ],
   limited: {
     search_price_rules: [{}, { limit: 1 }, { active: true }],

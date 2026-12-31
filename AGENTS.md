@@ -36,7 +36,9 @@ pnpm smoke:docker  # builds the image and tests it (skips without Docker locally
 
 1. **Core is web-only** (ADR-0007). No `node:*`, `process`, `Buffer` or `require` in `packages/core/src`.
 2. **Typed operations only** (ADR-0004). No tool takes a raw path, URL, query string or GraphQL document.
-3. **Read-only** (ADR-0011). The registry refuses any other kind. Writes come in phase 9 behind an approval pipeline.
+3. **A person approves every write** (ADR-0023). A write tool only plans: made with `defineStoreWriteTool`, it returns the exact
+   request and all that changes. `writes/runner.ts` alone has it sent, once, after an approval that no argument can give. Off by
+   default at every level. Only the operations of the ADR exist.
 4. **No module-level request state.** Everything a call needs arrives in its frozen `ToolContext`.
 5. **No secrets as tool arguments**, one-time codes included. The registry refuses secret-like names. Never log or echo
    a secret: wrap it in `Secret`.
@@ -47,7 +49,8 @@ pnpm smoke:docker  # builds the image and tests it (skips without Docker locally
    (`packages/auth/src/oauth/client-fetch.ts`, ADR-0020), and
    Adobe's token address, which is fixed (`packages/core/src/commerce/ims.ts`, ADR-0022).
 8. **Every upstream string goes inside the envelope** (ADR-0009). Use `shapeResult`.
-9. **Declared cost is a ceiling** (ADR-0010): the most upstream requests one call makes, retries excluded.
+9. **Declared cost is a ceiling** (ADR-0010): the most upstream requests one call makes, retries excluded. For a write: what
+   it plans with, the write, and what it reads back.
 10. **Every tool declares its `storeScope`** (ADR-0003), so a person limited to some stores never sees another one.
 11. **No third-party references.** No names, URLs, identifiers, data or documents of any client, company or private
     project, in code, fixtures, docs or commit messages. `scripts/check-denylist.ts` checks against a private list.
@@ -60,6 +63,13 @@ pnpm smoke:docker  # builds the image and tests it (skips without Docker locally
 2. Its endpoint in the invented shop (`packages/core/test/harness/shop.ts`) and a call in `tools.test.ts`: the tests on
    cost, hostile text and customer data then cover it.
 3. At least two questions in `scripts/evals/dataset.json`, written the way people ask.
+
+### A tool that changes something
+
+`defineWriteOperation` with a strict body, then `defineStoreWriteTool` in a `...-writes` pack, and its permission in `WRITE_ACCESS`.
+Nothing in `plan` may depend on time or chance, because it runs again before sending. Label everything the store changes along
+with it. Give a box of its own (`confirmations`) to e-mail, to what cannot be undone, and to what a person could miss. Try it on
+both local stores and note what the platform does in `docs/RESEARCH.md`. Tests: `packages/core/test/harness/writes.ts`.
 
 ## Conventions
 

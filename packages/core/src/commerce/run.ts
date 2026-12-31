@@ -38,7 +38,7 @@ const BACKOFF_CAP_MS = 4_000;
 /** A store that asks us to wait longer than this ends the call instead. */
 const MAX_RETRY_AFTER_MS = 10_000;
 const RETRY_STATUS: ReadonlySet<number> = new Set([429, 502, 503, 504]);
-const NO_ROUTE_RE = /^Request does not match any route/;
+export const NO_ROUTE_RE: RegExp = /^Request does not match any route/;
 /** Some stores put the failed database query in the message. */
 const DATABASE_RE = /SQLSTATE|\bquery was:|\bSELECT\b[\s\S]*\bFROM\b/i;
 
@@ -55,7 +55,7 @@ export function storeMessage(value: unknown): string | undefined {
   return redact(value.slice(0, 500));
 }
 
-interface Received {
+export interface Received {
   readonly status: number;
   readonly headers: Headers;
   readonly body: unknown;
@@ -63,7 +63,7 @@ interface Received {
   readonly json: boolean;
 }
 
-async function receive(res: Response, ctx: ToolContext): Promise<Received> {
+export async function receive(res: Response, ctx: ToolContext): Promise<Received> {
   let bytes: Uint8Array;
   try {
     bytes = await readCapped(res, ctx.limits.maxResponseBytes);
@@ -80,7 +80,7 @@ async function receive(res: Response, ctx: ToolContext): Promise<Received> {
 }
 
 /** The shared limits of the credential, or a refusal: what cannot be checked is not let through (ADR-0016). */
-async function throughGate(
+export async function throughGate(
   ctx: ToolContext,
   session: StoreSession,
   send: () => Promise<Received>,
@@ -163,7 +163,7 @@ async function withRetries(
   throw last ?? new Error('no attempt was made');
 }
 
-const upstreamDetails = (body: unknown): { details?: Record<string, unknown> } => {
+export const upstreamDetails = (body: unknown): { details?: Record<string, unknown> } => {
   const message = storeMessage(at(body, 'message'));
   return message === undefined ? {} : { details: { message } };
 };

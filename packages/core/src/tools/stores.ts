@@ -9,7 +9,7 @@ import { together } from '../together.ts';
 import type { ToolDefinition } from '../tool.ts';
 import { rowsIn, storeViews, yes } from './shared.ts';
 
-const configs = defineOperation('store.configs', { rest: 'GET /V1/store/storeConfigs' });
+export const configs: Operation = defineOperation('store.configs', { rest: 'GET /V1/store/storeConfigs' });
 
 const COLUMNS = [
   'code',

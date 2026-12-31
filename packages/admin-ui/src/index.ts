@@ -42,6 +42,7 @@ export {
 export { PANEL_CSP, PERMISSIONS_POLICY, panelHeaders } from './headers.ts';
 export { localHref } from './href.ts';
 export * from './screens/account.tsx';
+export * from './screens/approvals.tsx';
 export * from './screens/audit.tsx';
 export * from './screens/extensions.tsx';
 export * from './screens/grants.tsx';

@@ -104,6 +104,7 @@ async function person(view: View, problem?: Problem): Promise<string> {
       workspaceId: g.workspaceId,
       workspaceName: nameOf(g.workspaceId),
       customerData: g.customerData,
+      writes: g.writes,
     })),
     otherWorkspaces: workspaces.items.filter((w) => !granted.has(w.id)).map(({ id, name }) => ({ id, name })),
     tokens: tokens.items.map((t) => tokenRow(t, user.name, names, now)),

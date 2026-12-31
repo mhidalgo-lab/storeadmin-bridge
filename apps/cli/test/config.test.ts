@@ -194,3 +194,72 @@ connections:
     expect(problem({ SAB_CONFIG: join(dir, 'missing.yaml') })).toBe('The file in SAB_CONFIG cannot be read.');
   });
 });
+
+describe('changes', () => {
+  const ON = { ...URL_, ...OAUTH, SAB_WRITES: 'true' };
+  const SAAS = {
+    SAB_URL: 'https://na1.api.commerce.adobe.com/AbC123/',
+    SAB_IMS_CLIENT_ID: 'client-id-1',
+    SAB_IMS_CLIENT_SECRET: 'secret-1',
+    SAB_IMS_ORG_ID: 'ORG00001@AdobeOrg',
+    SAB_WRITES: 'true',
+  };
+
+  it('are off unless switched on', () => {
+    expect(loadConfig({ ...URL_, ...OAUTH }).connections[0]?.writes).toBeUndefined();
+    expect(loadConfig({ ...ON, SAB_WRITES: 'false' }).connections[0]?.writes).toBeUndefined();
+    expect(loadConfig(ON).connections[0]?.writes).toEqual({});
+  });
+
+  it('take their limits from the environment', () => {
+    expect(loadConfig(ON).writeLimits).toEqual({ perDay: 20, priceChangePct: 20 });
+    expect(
+      loadConfig({ ...ON, SAB_WRITE_LIMIT: '1000', SAB_WRITE_PRICE_CHANGE_PCT: '1' }).writeLimits,
+    ).toEqual({ perDay: 1000, priceChangePct: 1 });
+    for (const [name, value] of [
+      ['SAB_WRITE_LIMIT', '0'],
+      ['SAB_WRITE_LIMIT', '1001'],
+      ['SAB_WRITE_PRICE_CHANGE_PCT', '51'],
+      ['SAB_WRITES', 'yes'],
+    ] as const)
+      expect(problem({ ...ON, [name]: value })).toContain(name);
+  });
+
+  it('name the extensions that may change something', () => {
+    expect(loadConfig({ ...ON, SAB_WRITE_EXTENSIONS: 'acme-tickets, other' }).connections[0]?.writes).toEqual(
+      {
+        extensions: ['acme-tickets', 'other'],
+      },
+    );
+    expect(problem({ ...ON, SAB_WRITE_EXTENSIONS: './tickets.yaml' })).toContain('SAB_WRITE_EXTENSIONS');
+  });
+
+  it('refuse a setting that would do nothing', () => {
+    for (const name of ['SAB_WRITES_EXPERIMENTAL', 'SAB_WRITE_EXTENSIONS'])
+      expect(problem({ ...ON, SAB_WRITES: 'false', [name]: 'true' })).toContain(
+        'does nothing without SAB_WRITES',
+      );
+  });
+
+  it('need a second switch on Cloud Service', () => {
+    expect(problem(SAAS)).toContain('SAB_WRITES_EXPERIMENTAL');
+    expect(loadConfig({ ...SAAS, SAB_WRITES_EXPERIMENTAL: 'true' }).connections[0]?.writes).toEqual({
+      experimental: true,
+    });
+  });
+
+  it('are set for each connection of a file', () => {
+    const yaml = `
+default: a
+connections:
+  a: { url: https://a.example.com, admin: { username: jane }, writes: true, write_extensions: [acme-tickets] }
+  b: { url: https://b.example.com, admin: { username: jane } }
+`;
+    const c = loadConfig({ SAB_CONFIG: file(yaml) });
+    expect(c.connections.map((x) => x.writes)).toEqual([{ extensions: ['acme-tickets'] }, undefined]);
+    expect(problem({ SAB_CONFIG: file(yaml.replace('writes: true, ', '')) })).toContain('write_extensions');
+    // A pack that would do nothing.
+    expect(problem({ ...URL_, ...OAUTH, SAB_PACKS: 'orders,order-writes' })).toContain('SAB_WRITES');
+    expect(problem({ SAB_CONFIG: file(yaml.replace('writes: true', 'writes: "true"')) })).toContain('writes');
+  });
+});

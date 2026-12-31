@@ -10,11 +10,13 @@ import { newId, secureRandom } from './ids.ts';
 import { createLimitStore } from './limits.ts';
 import { MIGRATIONS, MIGRATIONS_TABLE, migrationBatch } from './migrations.ts';
 import { createOAuthStore } from './oauth.ts';
+import { createPendingWriteStore, endedWith } from './pending-writes.ts';
 import { createPersonalStorage } from './personal-storage.ts';
 import {
   AUDIT_COLS,
   accessSql,
   CREDENTIAL_COLS,
+  GRANT_COLS,
   grantSelect,
   mapAccess,
   mapAudit,
@@ -156,6 +158,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
             };
         const guard = and({ sql: 'user_id = ?', params: [uid] }, changed, lastOwner) as Guard;
         statements.push({ sql: `DELETE FROM sessions WHERE ${guard.sql}`, params: guard.params });
+        if (disabling) statements.push(...endedWith(guard));
       }
       // A member has no admin tokens, and becoming an admin again must not bring the old ones back.
       if (patch.role === 'member')
@@ -187,6 +190,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
           guarded('UPDATE tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', [now, uid]),
           guarded('DELETE FROM sessions WHERE user_id = ?', [uid]),
           guarded('DELETE FROM identities WHERE user_id = ?', [uid]),
+          ...endedWith(and({ sql: 'user_id = ?', params: [uid] }, lastOwner) as Guard),
           guarded(
             'DELETE FROM store_profiles WHERE credential_id IN (SELECT id FROM personal_credentials WHERE user_id = ?)',
             [uid],
@@ -388,6 +392,9 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
         JSON.stringify(input.packs),
         bit(input.customerData),
         now,
+        bit(input.writes === true),
+        bit(input.writesExperimental === true),
+        input.writeApproval ?? 'panel',
       ];
       await write(
         [
@@ -423,6 +430,10 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
         sets.push(['packs', JSON.stringify(patch.packs)]);
       }
       if (patch.customerData !== undefined) sets.push(['customer_data', bit(patch.customerData)]);
+      if (patch.writes !== undefined) sets.push(['writes', bit(patch.writes)]);
+      if (patch.writesExperimental !== undefined)
+        sets.push(['writes_experimental', bit(patch.writesExperimental)]);
+      if (patch.writeApproval !== undefined) sets.push(['write_approval', patch.writeApproval]);
       if (patch.storeView !== undefined) {
         need(patch.storeView === null || isText(patch.storeView, 64), 'workspaces.storeView');
         sets.push(['store_view', patch.storeView]);
@@ -453,6 +464,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
             sql: `UPDATE tokens SET revoked_at = ? WHERE workspace_id = ? AND kind = 'device' AND revoked_at IS NULL`,
             params: [now, wid],
           },
+          ...endedWith({ sql: 'workspace_id = ?', params: [wid] }),
           from('store_profiles'),
           from('personal_credentials'),
           from('grant_extensions'),
@@ -539,7 +551,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
   };
 
   // -------------------------------------------------------------------------------------------------------------
-  const ON_SELECT = `SELECT we.workspace_id, we.extension_id, we.digest, v.version, we.previous_digest, we.updated_at
+  const ON_SELECT = `SELECT we.workspace_id, we.extension_id, we.digest, v.version, we.previous_digest, we.writes, we.updated_at
     FROM workspace_extensions we JOIN extension_versions v ON v.digest = we.digest WHERE we.workspace_id = ?`;
 
   const workspaceExtensions: Storage['workspaceExtensions'] = {
@@ -574,6 +586,8 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
               SELECT ?, ?, ?, NULL, ? WHERE ${asExpected.sql}
               ON CONFLICT (workspace_id, extension_id) DO UPDATE SET
                 previous_digest = CASE WHEN digest = excluded.digest THEN previous_digest ELSE digest END,
+                -- Another version may write something else: an owner allows it anew.
+                writes = CASE WHEN digest = excluded.digest THEN writes ELSE 0 END,
                 digest = excluded.digest,
                 updated_at = excluded.updated_at`,
             params: [workspaceId, ext, digest, now, ...asExpected.params],
@@ -593,6 +607,25 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
       if (expect === null && on === undefined)
         conflict(`a workspace has at most ${MAX_WORKSPACE_EXTENSIONS} extensions`);
       return conflict('the extension changed since it was read');
+    },
+    async setWrites({ workspaceId, extensionId, digest, writes }, opts) {
+      const on: Guard = {
+        sql: 'EXISTS (SELECT 1 FROM workspace_extensions WHERE workspace_id = ? AND extension_id = ? AND digest = ?)',
+        params: [workspaceId, extensionId, digest],
+      };
+      const [res] = await write(
+        [
+          {
+            sql: 'UPDATE workspace_extensions SET writes = ? WHERE workspace_id = ? AND extension_id = ? AND digest = ?',
+            params: [bit(writes), workspaceId, extensionId, digest],
+          },
+        ],
+        { audit: opts?.audit, guard: on },
+      );
+      const found = (await workspaceExtensions.list(workspaceId)).find((e) => e.extensionId === extensionId);
+      if (found === undefined) notFound('extension of the workspace');
+      if (!res?.changes) conflict('the extension changed since it was read');
+      return found;
     },
     async remove(workspaceId, extensionId, opts) {
       const on: Guard = {
@@ -691,12 +724,13 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
         input.storeLimit ? JSON.stringify(input.storeLimit.websites) : null,
         input.storeLimit ? JSON.stringify(input.storeLimit.storeViews) : null,
         now,
+        bit(input.writes === true),
       ];
       await writeGrant(input.workspaceId, ids, () =>
         write(
           [
             {
-              sql: `INSERT INTO grants (id, workspace_id, user_id, packs, customer_data, websites, store_views, created_at) VALUES (${marks(values)})`,
+              sql: `INSERT INTO grants (${GRANT_COLS.join(', ')}) VALUES (${marks(values)})`,
               params: values,
             },
             ...ids.map((e) => grantExtension(gid, e)),
@@ -727,6 +761,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
         sets.push(['packs', JSON.stringify(patch.packs)]);
       }
       if (patch.customerData !== undefined) sets.push(['customer_data', bit(patch.customerData)]);
+      if (patch.writes !== undefined) sets.push(['writes', bit(patch.writes)]);
       if (patch.storeLimit !== undefined) {
         const limit = patch.storeLimit;
         if (limit !== null) checkStoreLimit(limit);
@@ -767,6 +802,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
               (SELECT workspace_id, user_id FROM grants WHERE id = ?)`,
             params: [gid],
           },
+          ...endedWith({ sql: 'grant_id = ?', params: [gid] }),
           { sql: 'DELETE FROM grant_extensions WHERE grant_id = ?', params: [gid] },
           { sql: 'DELETE FROM grants WHERE id = ?', params: [gid] },
         ],
@@ -803,6 +839,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
         input.customerData === true ? 1 : 0,
         now,
         input.expiresAt ?? null,
+        input.writes === true ? 1 : 0,
       ];
       const workspace = input.workspaceId === undefined ? undefined : exists('workspaces', input.workspaceId);
       let cap: Guard | undefined;
@@ -830,7 +867,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
       const [res] = await write(
         [
           {
-            sql: `INSERT INTO tokens (id, kind, user_id, workspace_id, name, hash, issued_by, customer_data, created_at, expires_at) SELECT ${marks(values)}${guard ? ` WHERE ${guard.sql}` : ''}`,
+            sql: `INSERT INTO tokens (id, kind, user_id, workspace_id, name, hash, issued_by, customer_data, created_at, expires_at, writes) SELECT ${marks(values)}${guard ? ` WHERE ${guard.sql}` : ''}`,
             params: [...values, ...(guard?.params ?? [])],
           },
         ],
@@ -887,7 +924,10 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
     async revoke(tid, now, opts) {
       if ((await tokens.get(tid)) === undefined) notFound('token');
       await write(
-        [{ sql: 'UPDATE tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?', params: [now, tid] }],
+        [
+          { sql: 'UPDATE tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?', params: [now, tid] },
+          ...endedWith({ sql: 'token_id = ?', params: [tid] }),
+        ],
         { audit: opts?.audit, guard: exists('tokens', tid) },
       );
     },
@@ -1000,6 +1040,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
     grants,
     tokens,
     audit,
+    pendingWrites: createPendingWriteStore(driver, sql),
     async access(tokenHash, workspaceSlug, now): Promise<AccessRow | undefined> {
       return one(accessSql('tokens t', 't.hash = ?'), [workspaceSlug, tokenHash, now], mapAccess);
     },

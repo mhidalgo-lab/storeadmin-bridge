@@ -38,6 +38,12 @@ export const contentFixture: PackFixture = {
     ['search_content', { kind: 'page', active: true }],
     ['get_content', { kind: 'page', identifier: 'home' }],
   ],
+  writeCalls: [
+    [
+      'update_content',
+      { kind: 'page', id: 1, title: 'New title', active: false, content: '<p>New <b>text</b></p>' },
+    ],
+  ],
   // Both are hidden from a person with a limit.
   limited: {},
 };

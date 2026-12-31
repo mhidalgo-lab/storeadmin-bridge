@@ -4,30 +4,37 @@
 
 import { z } from 'zod';
 import type { Row } from '../commerce/answer.ts';
+import { at } from '../commerce/answer.ts';
 import { connectionKey } from '../commerce/connection.ts';
 import type { Filter } from '../commerce/request.ts';
 import { noSuchRecord } from '../commerce/run.ts';
 import { outsideLimit } from '../commerce/store-limit.ts';
+import { defineWriteOperation, type WriteOperation, writeRequest } from '../commerce/write-operation.ts';
 import { ErrorCode, SabError } from '../errors.ts';
 import { DEFAULT_OUTPUT_CAPS } from '../output/format.ts';
 import { type Block, shapeResult } from '../output/result.ts';
 import { htmlToText, MAX_HTML_INPUT_CHARS } from '../output/text.ts';
 import type { ExtensionInfo, Pack } from '../registry.ts';
-import { defineStoreTool, type StoreCall } from '../store-tool.ts';
+import { defineStoreTool, defineStoreWriteTool, type StoreCall } from '../store-tool.ts';
 import { together } from '../together.ts';
 import type { ToolDefinition, ToolOutput } from '../tool.ts';
 import { facts } from '../tools/catalog.ts';
 import { attempt, oneOf, PAGE, pageResult, storeViewId } from '../tools/shared.ts';
+import type { PreviewChange, PreviewValue, WriteConfirmation, WritePlan } from '../writes/types.ts';
 import {
   argumentPlan,
+  type BodyField,
+  DEFAULT_WRITE_TEXT,
   isIdentity,
   isList,
   labelName,
   type Manifest,
   type ManifestTool,
+  type ManifestWrite,
   type Operation,
   type PlannedArgument,
   platformsOf,
+  type RestOperation,
   servedName,
   shownName,
 } from './manifest.ts';
@@ -64,7 +71,11 @@ export function extensionPack(extension: Extension): Pack {
     title: `Extension ${manifest.id}`,
     byDefault: false,
     extension: extensionInfo(extension),
-    tools: Object.entries(manifest.tools).map(([name, tool]) => toolOf(extension, name, tool)),
+    tools: Object.entries(manifest.tools).map(([name, tool]) =>
+      tool.write === undefined
+        ? toolOf(extension, name, tool)
+        : writeToolOf(extension, name, tool, tool.write),
+    ),
   };
 }
 
@@ -265,7 +276,7 @@ function toolOf(extension: Extension, name: string, tool: ManifestTool): ToolDef
   // What may not be shown may not be asked about either: a search by it would answer yes or no.
   const personalArguments = new Set(
     [...plan].flatMap(([arg, { target }]) => {
-      if (target === 'paging') return [];
+      if (target === 'paging' || 'body' in target) return [];
       const about = 'field' in target ? target.field : target.param;
       // A search often names `customer.name` as `customer_name`.
       const alias = marked.some((p) => shownName(p) === shownName(about));
@@ -323,7 +334,8 @@ function toolOf(extension: Extension, name: string, tool: ManifestTool): ToolDef
       const filters: Filter[] = [];
       for (const [arg, { target }] of plan) {
         const value = args[arg];
-        if (value === undefined || target === 'paging') continue;
+        // A reading tool has no body.
+        if (value === undefined || target === 'paging' || 'body' in target) continue;
         if ('param' in target) params[target.param] = value as string | number;
         else filters.push({ ...target, value: value as Filter['value'] });
       }
@@ -431,5 +443,274 @@ function toolOf(extension: Extension, name: string, tool: ManifestTool): ToolDef
         structured: { record },
       });
     },
+  });
+}
+
+// Tools that change something (ADR-0023). The manifest names what is read and every key that is sent; the pipeline asks a
+// person and sends it.
+
+/** An argument of a tool that writes. Unlike a search, nothing is left to the store: each type has its bounds. */
+function writtenSchema(a: PlannedArgument): z.ZodType {
+  const base: z.ZodType =
+    a.enum !== undefined
+      ? z.enum(a.enum as [string, ...string[]])
+      : a.type === 'integer'
+        ? z.number().int().min(0)
+        : a.type === 'number'
+          ? z.number().min(0).max(1e12)
+          : a.type === 'boolean'
+            ? z.boolean()
+            : z
+                .string()
+                .min(1)
+                .max(a.maxLength ?? DEFAULT_WRITE_TEXT);
+  const described = a.description === undefined ? base : base.describe(a.description);
+  return a.required ? described : described.optional();
+}
+
+type Tree = Map<string, BodyField | Tree>;
+
+/** The schema of exactly the body that is declared: no other key, and constants as they are written. */
+function bodySchema(body: Readonly<Record<string, BodyField>>): z.ZodType {
+  const tree: Tree = new Map();
+  for (const [path, field] of Object.entries(body)) {
+    const keys = path.split('.');
+    const last = keys.pop() as string;
+    let node = tree;
+    for (const key of keys) {
+      let next = node.get(key);
+      if (!(next instanceof Map)) {
+        next = new Map();
+        node.set(key, next);
+      }
+      node = next;
+    }
+    node.set(last, field);
+  }
+  const leaf = (f: BodyField): z.ZodType => {
+    if ('value' in f) return z.literal(f.value);
+    const type =
+      'enum' in f
+        ? z.enum(f.enum as [string, ...string[]])
+        : f.type === 'string'
+          ? z.string().max(f.maxLength ?? DEFAULT_WRITE_TEXT)
+          : f.type === 'boolean'
+            ? z.boolean()
+            : f.type === 'integer'
+              ? z.number().int()
+              : z.number();
+    return f.optional ? type.optional() : type;
+  };
+  const object = (node: Tree): z.ZodType => {
+    const shape = Object.fromEntries([...node].map(([k, v]) => [k, v instanceof Map ? object(v) : leaf(v)]));
+    const built = z.strictObject(shape);
+    // An object whose keys may all be left out may be left out itself.
+    return Object.values(shape).every((v) => v.safeParse(undefined).success) ? built.optional() : built;
+  };
+  return object(tree);
+}
+
+/** Sets the value at a path. The keys were checked: none is a name that every object has. */
+function setAt(body: Row, path: string, value: unknown): void {
+  const keys = path.split('.');
+  const last = keys.pop() as string;
+  let node = body;
+  for (const key of keys) {
+    node[key] ??= {};
+    node = node[key] as Row;
+  }
+  node[last] = value;
+}
+
+function writeOperationOf(m: Manifest, name: string): WriteOperation {
+  const op = m.operations[name] as RestOperation;
+  const error = op.answer?.error;
+  return defineWriteOperation({
+    id: `${m.id}.${name}`,
+    write: op.rest,
+    ...(op.params === undefined ? {} : { params: op.params }),
+    body: bodySchema(op.body ?? {}),
+    platforms: platformsOf(m),
+    ...(error === undefined
+      ? {}
+      : {
+          refusal: (answer: unknown) => {
+            const failure = at(answer, error);
+            // An empty list of errors says that there were none.
+            if (!failure || (typeof failure === 'object' && Object.keys(failure).length === 0))
+              return undefined;
+            const message = at(answer, 'message') ?? failure;
+            return typeof message === 'string' ? message : '';
+          },
+        }),
+  });
+}
+
+const HIDDEN_VALUE = '(hidden: customer data is off here)';
+
+/** A value read from the store, for a preview. It is shown whole: what is too long to approve is refused. */
+function previewValue(v: unknown): PreviewValue {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== 'object') return v as PreviewValue;
+  const flat = Array.isArray(v) ? v.flat(3) : [v];
+  // What is inside an object was not declared, so nobody has reviewed it.
+  return flat.every((x) => x === null || typeof x !== 'object')
+    ? JSON.stringify(flat)
+    : '(nested data, not shown)';
+}
+
+function writeToolOf(
+  extension: Extension,
+  name: string,
+  tool: ManifestTool,
+  write: ManifestWrite,
+): ToolDefinition {
+  const { manifest } = extension;
+  const served = servedName(manifest.id, name);
+  const source = manifest.operations[tool.operation] as RestOperation;
+  const op = writeOperationOf(manifest, tool.operation);
+  const args = argumentPlan(source);
+  const before = write.before === undefined ? undefined : operationOf(manifest, write.before);
+  const marked = tool.personalData ?? [];
+  const isPersonal = (field: string) => marked.some((p) => field === p || field.startsWith(`${p}.`));
+  const compare = write.compare ?? {};
+  // What may not be shown may not be looked up by either: finding a record would answer yes or no.
+  const personalArguments =
+    before === undefined
+      ? []
+      : [...argumentPlan(before).keys()].filter((a) => isPersonal(a) || isIdentity(a));
+
+  const input: Record<string, z.ZodType> = {};
+  for (const [arg, a] of args) input[arg] = writtenSchema(a);
+
+  type Args = Readonly<Record<string, unknown>>;
+
+  /** The declared fields of the record as they are now. What customer data hides is not in the map. */
+  async function read(given: Args, call: StoreCall, scope: string): Promise<Map<string, unknown>> {
+    const reading = before as Operation;
+    const shown = tool.fields.filter((f) => call.connection.customerData || !isPersonal(f));
+    const params: Record<string, string | number> = {};
+    for (const [param, p] of Object.entries(reading.params ?? {})) {
+      if ('use' in p) continue;
+      const value = given[p.argument ?? param];
+      if (value !== undefined) params[param] = value as string | number;
+    }
+    const got = await call.run(reading, {
+      // A read needs a field: with all of them hidden, they are read and not shown.
+      fields: shown.length === 0 ? tool.fields : shown,
+      params,
+      storeView: scope,
+    });
+    if (got.kind !== 'record')
+      throw new SabError(ErrorCode.UpstreamError, 'The store answered with a list instead of one record.', {
+        hint: 'write.before of this extension must read a single record.',
+      });
+    return new Map(shown.map((f) => [f, valueAt(got.record, f.split('.'))]));
+  }
+
+  const present = (state: ReadonlyMap<string, unknown>, field: string): PreviewValue =>
+    state.has(field) ? previewValue(state.get(field)) : HIDDEN_VALUE;
+
+  return defineStoreWriteTool({
+    name: served,
+    title: tool.title,
+    description: servedDescription(manifest, tool.description),
+    pack: manifest.id,
+    storeScope: 'hidden',
+    ...(write.irreversible ? { destructive: true as const } : {}),
+    ...(write.scope === 'store_view' ? { storeView: 'Code of the store view to change. Required' } : {}),
+    planCost: before === undefined ? 0 : 1,
+    needs: before === undefined ? [op] : [before, op],
+    input: input as z.ZodRawShape,
+    async plan(given, call): Promise<WritePlan> {
+      const values = given as Args;
+      let scope = 'all';
+      if (write.scope === 'store_view') {
+        if (call.storeView === undefined || call.storeView === 'all')
+          throw new SabError(ErrorCode.InputInvalid, 'Name the store view to change with store_view.', {
+            hint: 'See list_stores for their codes.',
+          });
+        if (call.storeView === 'admin')
+          throw new SabError(ErrorCode.InputInvalid, '"admin" is the whole store, not a store view.', {
+            hint: 'See list_stores for the codes of the store views.',
+          });
+        scope = call.storeView;
+      }
+      const refused = personalArguments.find((a) => values[a] !== undefined);
+      if (!call.connection.customerData && refused !== undefined)
+        throw new SabError(
+          ErrorCode.InputInvalid,
+          `This connection does not allow customer data, so "${refused}" cannot be used.`,
+        );
+
+      const params: Record<string, string | number> = {};
+      const changes: PreviewChange[] = [];
+      const targets: string[] = [];
+      for (const [arg, { target, type, enum: fixed }] of args) {
+        const value = values[arg];
+        if (typeof target !== 'object' || !('param' in target) || value === undefined) continue;
+        params[target.param] = value as string | number;
+        changes.push({ label: arg, after: value as PreviewValue });
+        // Ids for the audit. A free text could be about a person.
+        if (type === 'integer' || fixed !== undefined) targets.push(`${arg} ${String(value)}`);
+      }
+
+      const body: Row = {};
+      const sentKeys = Object.entries(source.body ?? {}).flatMap(([path, f]) => {
+        const arg = 'value' in f ? undefined : (f.argument ?? shownName(path));
+        const value = 'value' in f ? f.value : values[arg as string];
+        if (value === undefined) return [];
+        setAt(body, path, value);
+        return [[path, value as PreviewValue] as const];
+      });
+      if (sentKeys.length === 0)
+        throw new SabError(ErrorCode.InputInvalid, 'Nothing to change: give at least one value to send.');
+      // Refuses a wrong path parameter now, not after a person approved.
+      writeRequest(op, { params, body, scope });
+
+      const state = before === undefined ? undefined : await read(values, call, scope);
+      const compared = new Set<string>();
+      const sent = sentKeys.map(([path, after]): PreviewChange => {
+        const field = Object.hasOwn(compare, path) ? compare[path] : undefined;
+        if (field === undefined || state === undefined) return { label: path, after };
+        compared.add(field);
+        return { label: path, before: present(state, field), after };
+      });
+      for (const field of tool.fields)
+        if (state !== undefined && !compared.has(field))
+          changes.push({ label: `Present ${field}`, before: present(state, field) });
+      const hidden = state === undefined ? [] : tool.fields.filter((f) => !state.has(f));
+
+      const confirmations: WriteConfirmation[] = (write.confirm ?? []).flatMap((c, i) =>
+        c.when === undefined || values[c.when] === true ? [{ key: `confirm_${i + 1}`, title: c.title }] : [],
+      );
+      if (write.irreversible) confirmations.push({ key: 'irreversible', title: 'This cannot be taken back' });
+
+      return {
+        operation: op,
+        params,
+        body,
+        scope,
+        summary: `${tool.title} (extension ${manifest.id}): ${source.rest}`,
+        changes: [...changes, ...sent],
+        confirmations,
+        notes: [
+          'An extension declares this change: this server knows what is sent, not what the module does with it.',
+          ...(state === undefined ? ['No present state is shown: this adds something new.'] : []),
+          ...(hidden.length === 0
+            ? []
+            : [`Present values hidden because customer data is off: ${hidden.join(', ')}.`]),
+        ],
+        targets,
+      };
+    },
+    ...(before === undefined
+      ? {}
+      : {
+          readBack: async (given: unknown, call: StoreCall, plan: WritePlan) => {
+            const state = await read(given as Args, call, plan.scope);
+            return tool.fields.map((f) => ({ label: f, after: present(state, f) }));
+          },
+        }),
   });
 }

@@ -13,6 +13,7 @@ import { at } from './answer.ts';
 import { type Connection, connectionKey } from './connection.ts';
 import { NO_VIEW_GRAPHQL_RE } from './run.ts';
 import type { StoreSession } from './session.ts';
+import type { WriteOperation } from './write-operation.ts';
 
 export const PRODUCTS = [
   'Adobe Commerce',
@@ -39,6 +40,8 @@ const profileSchema = z.strictObject({
   modules: LIST.optional(),
   /** GET paths this credential may use, with `{}` for each parameter. */
   reads: LIST.optional(),
+  /** The same for changes: `POST /V1/orders/{}/comments`. Absent in a profile of an older version. */
+  writes: LIST.optional(),
   graphql: z.enum(['open', 'closed']).optional(),
   /** Sources that failed at the last look, with our error code. */
   problems: z.partialRecord(z.enum(SOURCES), z.string().max(60)),
@@ -64,6 +67,7 @@ export interface StoreProfile {
   version?: Opt<string>;
   modules?: Opt<string[]>;
   reads?: Opt<string[]>;
+  writes?: Opt<string[]>;
   graphql?: Opt<'open' | 'closed'>;
   problems: Partial<Record<ProfileSource, string>>;
   changed?: Opt<{
@@ -86,7 +90,15 @@ export function parseProfile(value: unknown): StoreProfile | undefined {
 const shape = (path: string): string => path.replace(/\{\w+\}/g, '{}');
 
 /** Whether the store has what an operation needs, as far as is known. */
-export function hasOperation(profile: StoreProfile | undefined, op: Operation): boolean {
+export function hasOperation(profile: StoreProfile | undefined, op: Operation | WriteOperation): boolean {
+  if ('write' in op) {
+    const wanted = shape(op.write);
+    return (
+      profile?.writes === undefined ||
+      profile.writes.includes(wanted) ||
+      profile.writes.includes(`${wanted}/`)
+    );
+  }
   if (!('rest' in op)) return profile?.graphql !== 'closed';
   const path = shape(op.rest.slice(4));
   // Some modules declare their path with a slash at the end. The store answers with or without it.
@@ -139,16 +151,23 @@ async function readModules(session: StoreSession, ctx: CallContext): Promise<str
   return body.filter((m): m is string => typeof m === 'string' && /^\w{1,100}$/.test(m)).sort();
 }
 
-async function readEndpoints(session: StoreSession, ctx: CallContext): Promise<string[]> {
+async function readEndpoints(
+  session: StoreSession,
+  ctx: CallContext,
+): Promise<{ reads: string[]; writes: string[] }> {
   const body = json(await textOf(await session.get('schema', ctx), ctx)) as { paths?: unknown } | null;
   const paths = body?.paths;
   if (paths === null || typeof paths !== 'object') throw unreadable();
-  const reads = Object.entries(paths as Record<string, unknown>)
-    .filter(([, methods]) => methods !== null && typeof methods === 'object' && 'get' in methods)
-    .map(([path]) => shape(path));
+  const found = Object.entries(paths as Record<string, unknown>).filter(
+    (e): e is [string, object] => e[1] !== null && typeof e[1] === 'object',
+  );
+  const reads = found.filter(([, methods]) => 'get' in methods).map(([path]) => shape(path));
+  const writes = found.flatMap(([path, methods]) =>
+    ['post', 'put'].filter((m) => m in methods).map((m) => `${m.toUpperCase()} ${shape(path)}`),
+  );
   // A schema without a single readable endpoint says that it is wrong, not that the store is empty.
   if (reads.length === 0) throw unreadable();
-  return [...new Set(reads)].sort();
+  return { reads: [...new Set(reads)].sort(), writes: [...new Set(writes)].sort() };
 }
 
 async function readGraphql(session: StoreSession, ctx: CallContext): Promise<'open' | 'closed'> {
@@ -219,16 +238,18 @@ export async function readProfile(
     (modules === undefined || same(modules, previous?.modules));
   const old = now - (previous?.endpointsAt ?? 0) > WEEK_MS;
   let reads = looksSame && endpoints ? previous?.reads : undefined;
+  let writes = looksSame && endpoints ? previous?.writes : undefined;
   let endpointsAt = looksSame && endpoints ? previous?.endpointsAt : undefined;
   // With a refused credential every other answer would be the same refusal.
   if (!endpoints) {
     // Megabytes of JSON: too much for some hosts.
   } else if (problems.modules === ErrorCode.UpstreamAuth || problems.modules === ErrorCode.SignInRequired)
     problems.endpoints = problems.modules;
-  else if (full || old || reads === undefined) {
+  else if (full || old || reads === undefined || writes === undefined) {
     const fresh = await ask('endpoints', () => readEndpoints(session, ctx));
     if (fresh !== undefined) {
-      reads = fresh;
+      reads = fresh.reads;
+      writes = fresh.writes;
       endpointsAt = now;
     }
   }
@@ -242,6 +263,7 @@ export async function readProfile(
     version: version?.version ?? previous?.version,
     modules: modules ?? previous?.modules,
     reads,
+    writes,
     graphql: graphql ?? previous?.graphql,
     problems,
     changed: previous?.changed,
@@ -434,6 +456,7 @@ export class Profiles {
     if (
       before === undefined ||
       !same(before.reads, next.reads) ||
+      !same(before.writes, next.writes) ||
       !same(before.modules, next.modules) ||
       before.graphql !== next.graphql
     )

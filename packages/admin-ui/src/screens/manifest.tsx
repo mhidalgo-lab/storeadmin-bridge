@@ -22,6 +22,14 @@ export interface ToolView {
   readonly fields: readonly string[];
   readonly personalData: readonly string[];
   readonly storeScope: string;
+  readonly write?: {
+    readonly request: string;
+    readonly appliesTo: string;
+    readonly body: ReadonlyArray<{ readonly path: string; readonly source: string }>;
+    readonly before?: { readonly request: string; readonly compare: readonly string[] };
+    readonly boxes: readonly string[];
+    readonly irreversible: boolean;
+  };
 }
 
 export interface Inspection {
@@ -29,6 +37,8 @@ export interface Inspection {
   readonly operations: ReadonlyArray<{
     readonly name: string;
     readonly request: string;
+    readonly writes?: boolean;
+    readonly body?: unknown;
     readonly params?: unknown;
     readonly answer?: unknown;
     readonly search?: unknown;
@@ -39,6 +49,7 @@ export interface Inspection {
 }
 
 export interface ExtensionDiff {
+  readonly writes: ReadonlyArray<{ readonly tool: string; readonly new: boolean; readonly what: string }>;
   readonly tools: {
     readonly added: readonly string[];
     readonly removed: readonly string[];
@@ -82,6 +93,21 @@ export function DiffView(props: { readonly diff: ExtensionDiff }): JSX.Element {
   const d = props.diff;
   return (
     <>
+      {d.writes.length === 0 ? null : (
+        <>
+          <h2>Changes to the store it can make</h2>
+          <Part
+            title="New or different changes"
+            isNew
+            items={d.writes.map((w) => (
+              <>
+                <code>{w.tool}</code>
+                {` (${w.new ? 'new' : 'changed'}): ${w.what}`}
+              </>
+            ))}
+          />
+        </>
+      )}
       <h2>What becomes newly visible</h2>
       <Part title="Paths and queries of the store" isNew items={codes(d.paths.added)} />
       <Part title="Fields" isNew items={codes(d.fields.added)} />
@@ -116,10 +142,50 @@ export function DiffView(props: { readonly diff: ExtensionDiff }): JSX.Element {
   );
 }
 
+/** What a tool can change, before anything about what is read: it is what matters most. */
+function Writes(props: { readonly tools: readonly ToolView[] }) {
+  const writing = props.tools.filter((t) => t.write !== undefined);
+  return writing.length === 0 ? null : (
+    <div class="warning">
+      <h2>It can change the store</h2>
+      <p>Only where the writes of this extension are allowed, and a person approves each change.</p>
+      {writing.map((t) => {
+        const w = t.write as NonNullable<ToolView['write']>;
+        return (
+          <section class="card">
+            <h3 class="verbatim">{t.name}</h3>
+            <Facts
+              items={[
+                ['Request', <code>{w.request}</code>],
+                ['Applies to', w.appliesTo],
+                ['Sends', <Items items={w.body.map((b) => `${b.path}: ${b.source}`)} />],
+                [
+                  'Shown before',
+                  w.before === undefined ? (
+                    'nothing: no present state is shown'
+                  ) : (
+                    <>
+                      <code>{w.before.request}</code>
+                      {w.before.compare.length === 0 ? '' : `, ${w.before.compare.join(', ')}`}
+                    </>
+                  ),
+                ],
+                ['Boxes of its own', <Items items={w.boxes} />],
+                ['Can be taken back', w.irreversible ? 'no' : 'not said'],
+              ]}
+            />
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 export function InspectionView(props: { readonly inspection: Inspection }): JSX.Element {
   const i = props.inspection;
   return (
     <>
+      <Writes tools={i.tools} />
       <h2>Store modules it needs</h2>
       <Items items={codes(i.requires)} />
       <h2>Requests it can make</h2>
@@ -127,7 +193,8 @@ export function InspectionView(props: { readonly inspection: Inspection }): JSX.
         items={i.operations.map((o) => (
           <>
             <code>{o.name}</code>: <code>{o.request}</code>
-            {(['params', 'answer', 'search', 'sort'] as const).map((k) =>
+            {o.writes === true ? <Badge tone="error">changes</Badge> : null}
+            {(['body', 'params', 'answer', 'search', 'sort'] as const).map((k) =>
               o[k] === undefined ? null : (
                 <>
                   <br />

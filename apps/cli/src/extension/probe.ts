@@ -8,12 +8,14 @@ import {
   hasModule,
   hasOperation,
   isSabError,
+  isWrite,
   type Manifest,
   type Operation,
   runOperation,
   servedName,
   toolArguments,
 } from '@storeadmin-bridge/core';
+import { z } from 'zod';
 import { explain, type Say } from '../doctor.ts';
 import type { Host } from '../stdio.ts';
 
@@ -21,12 +23,17 @@ import type { Host } from '../stdio.ts';
 const usersOf = (m: Manifest, operation: string): string[] =>
   Object.entries(m.tools)
     .filter(
-      ([, t]) => t.operation === operation || t.fields.some((f) => m.lookups?.[f]?.operation === operation),
+      ([, t]) =>
+        t.operation === operation ||
+        t.write?.before === operation ||
+        (t.write === undefined && t.fields.some((f) => m.lookups?.[f]?.operation === operation)),
     )
     .map(([name]) => servedName(m.id, name));
 
 const fieldsOf = (m: Manifest, operation: string): string[] => {
-  const tool = Object.values(m.tools).find((t) => t.operation === operation);
+  const tool = Object.values(m.tools).find(
+    (t) => (t.write === undefined ? t.operation : t.write.before) === operation,
+  );
   const lookup = Object.values(m.lookups ?? {}).find((l) => l.operation === operation);
   return tool !== undefined ? tool.fields.slice(0, 1) : lookup !== undefined ? [lookup.key] : [];
 };
@@ -46,6 +53,15 @@ export async function probeExtension(
     const op: Operation = { ...source, id: `${m.id}.${name}` };
     const what = `${m.id}: ${'rest' in op ? op.rest : `GraphQL query ${name}`}`;
     const without = `Affects ${usersOf(m, name).join(', ')}.`;
+    // A write is never tried: only the list of endpoints of the store says whether it is there.
+    if ('rest' in source && isWrite(source)) {
+      const listed = hasOperation(profile, { id: op.id, write: source.rest, body: z.never() });
+      if (!listed) say('problem', `${what}: the store does not have this endpoint. ${without}`);
+      else if (profile?.writes === undefined)
+        say('note', `${what}: not checked, the store does not list its endpoints. A write is never tried.`);
+      else say('ok', `${what}: listed by the store. A write is never tried.`);
+      continue;
+    }
     if (!hasOperation(profile, op)) {
       say(
         'problem',

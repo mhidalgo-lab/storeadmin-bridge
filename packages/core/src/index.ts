@@ -18,6 +18,7 @@ export {
   type VisibleView,
 } from './commerce/store-limit.ts';
 export * from './commerce/stores.ts';
+export { defineWriteOperation, type WriteOperation } from './commerce/write-operation.ts';
 export * from './context.ts';
 export * from './errors.ts';
 export {
@@ -54,10 +55,37 @@ export {
   type PromptEvent,
   SERVER_INSTRUCTIONS,
   type ToolCallEvent,
+  WRITE_INSTRUCTIONS,
 } from './server.ts';
-export { type CallLimit, defineStoreTool, type StoreCall, type StoreToolSpec } from './store-tool.ts';
+export {
+  type CallLimit,
+  defineStoreTool,
+  defineStoreWriteTool,
+  type StoreCall,
+  type StoreToolSpec,
+  type StoreWriteToolSpec,
+} from './store-tool.ts';
 export * from './tool.ts';
-export { ACCESS, type Access } from './tools/access.ts';
+export { ACCESS, type Access, WRITE_ACCESS, type WriteAccess } from './tools/access.ts';
 export { BUILT_IN_PACKS, builtInRegistry } from './tools/index.ts';
 export * from './toolset.ts';
 export { USER_AGENT, VERSION } from './version.ts';
+export { APPROVAL_SENTENCE, isShownAsSent } from './writes/common.ts';
+export { writesOff } from './writes/errors.ts';
+export * from './writes/memory.ts';
+export { needsBlock, quoteValue } from './writes/render.ts';
+export type {
+  ApprovalRoute,
+  ClaimResult,
+  DecideResult,
+  PendingStatus,
+  PendingWrite,
+  PreviewChange,
+  PreviewValue,
+  Proposal,
+  WriteAllowance,
+  WriteApprovals,
+  WriteConfirmation,
+  WriteOutcome,
+  WritePlan,
+} from './writes/types.ts';

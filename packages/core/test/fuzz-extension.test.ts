@@ -4,10 +4,12 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { argumentPlan, type Manifest } from '../src/extensions/manifest.ts';
+import { extensionPack } from '../src/extensions/runtime.ts';
 import { manifestDigest, parseExtension } from '../src/index.ts';
 import { fuzz, fuzzTimeout, hostileText } from './fuzz.ts';
 import { CLAIMS, type ConnectedExtension, connectExtension } from './harness/extension.ts';
 import { type FakeRequest, type Handler, RawBody } from './harness/fake-store.ts';
+import { writeSetup } from './harness/writes.ts';
 
 type Json = Record<string, unknown>;
 
@@ -120,7 +122,12 @@ function build(s: Shape): Json {
 
 // --- Requests --------------------------------------------------------------------------------------------------------
 
-const byType = { string: text, integer: fc.oneof(fc.nat(9), fc.maxSafeNat()) };
+const byType = {
+  string: text,
+  integer: fc.oneof(fc.nat(9), fc.maxSafeNat()),
+  number: fc.double({ min: 0, max: 1e12, noNaN: true }),
+  boolean: fc.boolean(),
+};
 /** Any of the arguments of the tool, left out or not; required ones are always there. */
 function argumentsFor(m: Manifest): fc.Arbitrary<Json> {
   const op = m.operations['a'];
@@ -390,6 +397,57 @@ function reordered(v: unknown, turn: number): unknown {
   );
 }
 
+// --- Writes ----------------------------------------------------------------------------------------------------------
+
+const BODY_KEYS = ['a', 'a.b', 'a.c', 'b', 'c.d.e', '__proto__', 'a.__proto__', 'constructor', 'x.toString'];
+const bodyField = fc.oneof(
+  fc.record({ value: fc.oneof(fc.constantFrom('x', true, 1), hostileText(4)) }),
+  fc.record(
+    {
+      type: fc.constantFrom('string', 'integer', 'number', 'boolean'),
+      optional: flag,
+      argument: fc.constantFrom('p', 'q', 'id', 'approval_id', 'constructor'),
+    },
+    { requiredKeys: ['type'] },
+  ),
+);
+const writeShape = fc.record({
+  method: fc.constantFrom('POST', 'PUT'),
+  scope: fc.constantFrom('all', 'store_view'),
+  body: fc.uniqueArray(fc.tuple(fc.constantFrom(...BODY_KEYS), bodyField), {
+    maxLength: 5,
+    selector: ([k]) => k,
+  }),
+});
+type WriteShape = typeof writeShape extends fc.Arbitrary<infer T> ? T : never;
+
+const buildWrite = (s: WriteShape): string =>
+  JSON.stringify({
+    apiVersion: 'storeadmin-bridge/v1',
+    id: 'x',
+    version: '1.0.0',
+    title: 'Things (unofficial)',
+    operations: {
+      a: {
+        rest: `${s.method} /V1/acme/things/{id}`,
+        params: { id: { type: 'string' } },
+        // Own properties, `__proto__` too, as a parsed file has them.
+        body: Object.fromEntries(s.body),
+      },
+      b: { rest: 'GET /V1/acme/things/{id}', params: { id: { type: 'string' } } },
+    },
+    tools: {
+      t: {
+        title: 'Change things',
+        description: 'Changes the invented things of the warranty module, for tests.',
+        operation: 'a',
+        fields: ['name'],
+        storeScope: 'hidden',
+        write: { scope: s.scope, before: 'b' },
+      },
+    },
+  });
+
 // --- Properties ------------------------------------------------------------------------------------------------------
 
 describe('fuzz: extensions', () => {
@@ -477,6 +535,61 @@ describe('fuzz: extensions', () => {
         fc.asyncProperty(shape, fc.nat(20), async (s, turn) => {
           const m = build(s);
           expect(await manifestDigest(reordered(m, turn))).toBe(await manifestDigest(m));
+        }),
+        fuzz(100),
+      );
+    },
+    fuzzTimeout,
+  );
+
+  it(
+    'send exactly the declared keys of a write, and only after a yes',
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(writeShape, fc.gen(), async (s, gen) => {
+          const { extension, errors } = await parseExtension(buildWrite(s));
+          const unsafe = s.body.some(([k]) => /__proto__|constructor|toString/.test(k));
+          if (extension === undefined) {
+            expect(errors.length).toBeGreaterThan(0);
+            return;
+          }
+          expect(unsafe).toBe(false);
+          const t = await writeSetup({
+            tools: extensionPack(extension).tools,
+            store: (r) => (r.method === 'GET' ? [200, { name: 'x' }] : [200, {}]),
+            connection: { extensions: ['x'], writes: { extensions: ['x'] } },
+          });
+          const given: Json = { id: gen(() => text) };
+          const sent: Json = {};
+          for (const [path, f] of s.body) {
+            let value: unknown = 'value' in f ? f.value : undefined;
+            if (!('value' in f)) {
+              value = { string: 'v', integer: 3, number: 1.5, boolean: false }[f.type as 'string'];
+              if (f.optional !== true || gen(() => flag))
+                given[f.argument ?? path.replaceAll('.', '_')] = value;
+              else continue;
+            }
+            const keys = path.split('.');
+            let node = sent;
+            for (const key of keys.slice(0, -1)) {
+              node[key] ??= {};
+              node = node[key] as Json;
+            }
+            node[keys.at(-1) as string] = value;
+          }
+          if (s.scope === 'store_view') given['store_view'] = 'fr';
+          const r = await t.call(given);
+          expect(r.text).not.toContain('SAB_INTERNAL');
+          if (r.isError) {
+            expect(t.writes()).toEqual([]);
+            return;
+          }
+          expect(t.writes()).toHaveLength(1);
+          expect(t.writes()[0]?.body).toEqual(sent);
+          expect(
+            t.writes()[0]?.path.startsWith(`/rest/${s.scope === 'all' ? 'all' : 'fr'}/V1/acme/things/`),
+          ).toBe(true);
+          expect(t.asked).toHaveLength(1);
         }),
         fuzz(100),
       );

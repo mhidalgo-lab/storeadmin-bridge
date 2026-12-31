@@ -275,3 +275,85 @@ file of SaaS dated December 2026, and [adobe-dev-console](https://github.com/Ado
 - **GraphQL**: `products` takes `skus` and answers another type, `ProductView`. It is documented to need headers for website, store, store view and
   customer group. The core `products` and `categories` queries do not exist.
 - The version page and the REST schema are not mentioned for SaaS.
+
+## Changes to orders and products (2026-12-31)
+
+Measured on Mage-OS 4.2 and Adobe Commerce 2.4.9, the same on both unless it says otherwise. Price scope was global.
+
+Saving a product (`PUT /V1/products/{sku}`):
+
+- A body with the SKU and only what changes keeps categories and positions, links, options, websites, URL key, tier prices and
+  bundle options. It writes the value in the store view of the address, or for all views with `all`. Related links are
+  stored again with new ids.
+- `status` in a store view is written for every view of its website.
+- A product with a special price: saving in a view also writes its first day for the views of that website; with no first
+  day, today is set. An empty `meta_title` is stored as no value.
+- Adobe Commerce: only the current version changes; a scheduled update keeps its own values.
+
+Prices:
+
+- `base-prices` and `special-price` answer 200 with `[]`, or with a list of errors with `message` and `parameters`.
+- With a global price scope, a base price for one store is **saved for all** without a word; a special price is refused.
+- Without `price_from` and `price_to` the days stay. Mage-OS accepts a first day after the last one.
+- Adobe Commerce: days make a scheduled update. It needs `price_from`, in the future, and the product shows the price only
+  from then on. A special price without days has no date attributes, and `special-price-delete` wants the very dates that
+  `special-price-information` lists (1970 to 2038).
+
+Stock:
+
+- `POST /V1/inventory/source-items` needs `status`, and answers 200 `[]` for a SKU that does not exist. Quantity 0 in the
+  default source marks the stock item out of stock.
+- `PUT /V1/products/{sku}/stockItems/{itemId}` changes the given fields, in the source `default` only. Quantity 0 sets out of
+  stock; a later quantity does not set it back.
+
+Shipments and comments:
+
+- `POST /V1/order/{id}/ship` with `{}` ships all that is left. A quantity above what is left is **silently cut down**.
+- A bundle that ships as one is named alone; its parts then count as shipped too. A bundle that ships by parts takes
+  the parts alone. The store refuses the other way, and the bundle line together with a part, with a clear message. `{}` ships both kinds
+  right.
+- The special price of a bundle is a **percentage** of its price: 80 on a bundle of 50.00 sells at 40.00.
+- Without `source_code` the store chooses; with a source that has no stock it answers only that the shipment could not be
+  saved. A new order moves to processing; no invoice is made.
+- `POST /V1/orders/{id}/comments` keeps the status when it is left out in 2.4.9. Older versions would clear it, so we send
+  it. A status of another state is refused. With `is_customer_notified` 0 the configured copy addresses still get the e-mail
+  (read in the platform's code).
+
+Permissions, as the admin names them: Sales > Operations > Orders > Actions > Comment, and > Ship; Sales > Operations >
+Shipments (tracking); Catalog (both price endpoints); Catalog > Inventory > Products (saving a product); Stores > Inventory >
+Stocks > Source Item Assigning; Catalog > Inventory (stock item).
+
+Cloud Service: the OpenAPI file at `22c28fc` has all these endpoints. None was tried on a tenant.
+
+## Changes to content and coupons (2026-12-31)
+
+Measured on Mage-OS 4.2 and Adobe Commerce 2.4.9, the same on both, by writing and then reading the tables and the API.
+`dev/local-store/writes-check-content.ts` repeats the checks.
+
+Saving a page or block (`PUT /V1/cmsPage/{id}`, `PUT /V1/cmsBlock/{id}`):
+
+- A body with only what changes keeps the store views (also when the address says `all` or another view), layout, theme
+  and its days, meta texts, sort order and the URL rewrite. Assigned to several views was not tried; the platform's code
+  loads the whole list and saves it again.
+- **A page saved without `identifier` gets a new one made from its title**, also when only the text is sent. It fails when
+  another page has that address. So the identifier and title of the store are always sent. A block keeps its identifier.
+- Content comes back byte for byte: CRLF, spaces at line ends, invisible characters, entities.
+- Any text with a complete `<script ...>...</script>` is refused with 400 `does not contains valid value`, also one that
+  the page had already. An unclosed `<script>`, event handlers, frames, `javascript:` and `{{...}}` directives are taken.
+- Adobe Commerce keeps versions of pages and blocks for scheduled updates. Only the current one is read and saved (read
+  in the platform's code; no scheduled update was tried).
+
+Coupons:
+
+- `POST /V1/coupons` replaces `usage_limit` and `usage_per_customer` with those of the rule, without a word.
+- `expiration_date` is stored and **not applied**: a code with a date in the past was accepted in a cart.
+- A second code on a rule without auto generation is accepted when `is_primary` is not true; only one code of a rule can
+  be the primary one, which its page in the admin shows. A code that exists, in any case, is 400.
+- `POST /V1/coupons/generate` answers the codes. Formats are `alphanum`, `alpha` and `num`. It needs a rule with auto
+  generation. It saves the codes one by one, and may make them longer than asked when the space is small.
+
+Permissions, as the admin names them: Content > Elements > Pages > Save Page; Content > Elements > Blocks; Marketing >
+Promotions > Cart Price Rules. A limited integration was not tried against these writes.
+
+Cloud Service: the OpenAPI file at `22c28fc` has `POST /V1/coupons` and `/V1/coupons/generate`, and no CMS. Not tried on a
+tenant.
