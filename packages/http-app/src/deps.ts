@@ -30,6 +30,22 @@ export const DEFAULT_RATE_LIMITS: RateLimits = Object.freeze({
   authFailuresPerMinute: 30,
 });
 
+/** Approved changes a day, for all grants of a server together (ADR-0023). */
+export const DEFAULT_WRITE_LIMIT_SERVER = 200;
+
+/** Changes that a person approves (ADR-0023). The numbers not given take their defaults. */
+export interface WritesConfig {
+  /** Also to stores on the Cloud Service, where no change was ever checked. */
+  readonly experimental?: boolean;
+  /** Approved changes a day, per grant. */
+  readonly perGrant?: number;
+  readonly perServer?: number;
+  /** A price that changes by more than this many percent needs a box of its own. */
+  readonly priceChangePct?: number;
+  /** The most store requests a write tool may declare, for hosts that count what one request sends. */
+  readonly maxToolCost?: number;
+}
+
 export const DEFAULT_MAX_REQUEST_BYTES = 1_048_576;
 export const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
 
@@ -44,6 +60,8 @@ export interface AppConfig extends StoreUrlPolicy {
   readonly requestTimeoutMs: number;
   readonly rateLimits: RateLimits;
   readonly auditRetentionDays: number;
+  /** Absent: no change can be made, whatever the workspaces say. */
+  readonly writes?: WritesConfig;
   /** Sign-in of the panel (ADR-0019): the enabled providers, who may sign in and the session limits. */
   readonly identity?: IdentityConfig;
   /** OAuth for MCP clients (ADR-0020). Served only when enabled and `identity` has a provider. */

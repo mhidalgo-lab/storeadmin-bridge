@@ -27,7 +27,12 @@ export interface StoreLimit {
 }
 
 export interface GrantProps extends PageFrame {
-  readonly workspace: { readonly id: string; readonly name: string; readonly customerData: boolean };
+  readonly workspace: {
+    readonly id: string;
+    readonly name: string;
+    readonly customerData: boolean;
+    readonly writes?: boolean | undefined;
+  };
   readonly person: { readonly id: string; readonly name: string; readonly email: string };
   /** Absent: the person has none yet. */
   readonly grant?:
@@ -36,6 +41,7 @@ export interface GrantProps extends PageFrame {
         readonly packs: readonly string[];
         readonly extensions: readonly string[];
         readonly customerData: boolean;
+        readonly writes?: boolean | undefined;
         readonly storeLimit?: StoreLimit | undefined;
       }
     | undefined;
@@ -55,6 +61,7 @@ export interface GrantProps extends PageFrame {
         readonly packs: readonly string[];
         readonly extensions: readonly string[];
         readonly customerData: boolean;
+        readonly writes?: boolean | undefined;
         readonly storeLimit?: StoreLimit | undefined;
       }
     | undefined;
@@ -92,8 +99,9 @@ export function grantPage(props: GrantProps): string {
   const limit = grant?.storeLimit;
   const shownLimit = props.values?.storeLimit ?? limit;
   // A wider limit would show the customers of more stores: an admin leaves it as it is.
-  const limitFixed = !owner && grant?.customerData === true;
+  const limitFixed = !owner && (grant?.customerData === true || grant?.writes === true);
   const mayCustomer = w.customerData && (owner || grant?.customerData === true);
+  const mayWrites = w.writes === true && (owner || grant?.writes === true);
   return renderPage(
     <Layout
       title="Access"
@@ -180,6 +188,22 @@ export function grantPage(props: GrantProps): string {
                   : 'Only an owner can switch it on.'
             }
           />
+          {grant !== undefined && mayWrites ? (
+            <input type="hidden" name="writesWas" value={grant.writes === true ? 'on' : 'off'} />
+          ) : null}
+          <Checkbox
+            name="writes"
+            label="May propose changes"
+            checked={chosen?.writes === true}
+            disabled={!mayWrites}
+            hint={
+              w.writes !== true
+                ? 'The workspace does not allow changes.'
+                : owner
+                  ? 'Experimental. This person approves each change their assistant proposes.'
+                  : 'Only an owner can switch it on.'
+            }
+          />
           <h2>Store limit</h2>
           <p>
             Codes of the websites and store views this person may see. With both lists empty they see the
@@ -191,7 +215,7 @@ export function grantPage(props: GrantProps): string {
               {limit === undefined
                 ? 'The whole store.'
                 : `Websites: ${limit.websites.join(', ') || 'none'}. Store views: ${limit.storeViews.join(', ') || 'none'}.`}{' '}
-              Only an owner can change the limit of a grant that shows customer data.
+              Only an owner can change the limit of a grant that shows customer data or may propose changes.
             </p>
           ) : (
             <>

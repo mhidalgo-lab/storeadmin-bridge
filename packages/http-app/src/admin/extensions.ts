@@ -21,6 +21,7 @@ import {
   ExtensionQuery,
   ExtensionReview,
   ExtensionSet,
+  ExtensionWrites,
   PreviewQuery,
 } from './schemas.ts';
 import { workspaceOf } from './workspaces.ts';
@@ -263,6 +264,35 @@ export function extensionRoutes(route: Route): void {
     );
     return { body: set };
   });
+
+  // Whether its changes may be proposed here: off for every new version (ADR-0023).
+  route(
+    'PUT',
+    '/workspaces/:id/extensions/:extensionId/writes',
+    { action: 'extension.writes' },
+    async (q) => {
+      const { id } = await workspaceOf(q);
+      const body = await q.body(ExtensionWrites);
+      const on = await q.deps.storage.workspaceExtensions.list(id);
+      const current = on.find((e) => e.extensionId === q.param('extensionId'));
+      if (current === undefined) throw notFound('extension on this workspace');
+      q.note(about(current));
+      if (body.writes && current.writes !== true) {
+        q.requireOwner('allow the changes of an extension');
+        q.requireRecent();
+      }
+      if (body.digest !== current.digest)
+        throw conflict('The extension changed since it was read.', 'Read it again, then repeat the change.');
+      // From an admin "on" can only mean "as it is".
+      if (body.writes && !q.isOwner) return { body: current };
+      return {
+        body: await q.deps.storage.workspaceExtensions.setWrites(
+          { workspaceId: id, extensionId: current.extensionId, digest: body.digest, writes: body.writes },
+          { audit: q.audit() },
+        ),
+      };
+    },
+  );
 
   route('DELETE', '/workspaces/:id/extensions/:extensionId', { action: 'extension.disable' }, async (q) => {
     const { id } = await workspaceOf(q);

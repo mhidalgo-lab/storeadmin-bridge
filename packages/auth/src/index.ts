@@ -198,6 +198,7 @@ export {
 } from './oauth/index.ts';
 export {
   credentialKey,
+  type DeploymentWrites,
   type ResolvedAccess,
   ResolveError,
   type ResolveErrorCode,

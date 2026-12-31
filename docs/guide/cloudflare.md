@@ -141,6 +141,12 @@ Settings that are not secrets go in `vars` of `apps/worker/wrangler.deploy.jsonc
 `observability`, `placement`, `limits`, `logpush`, `tail_consumers` and `account_id`; the rest comes from the release. Names:
 [configuration](../reference/configuration.md#on-cloudflare).
 
+### Changes to the store
+
+Off by default. Put `"SAB_WRITES": "true"` in `vars`, run `pnpm cf:setup` again, and switch it on for a workspace and a person:
+[self-hosting](self-hosting.md#changes-to-the-store). On Free, a tool that writes is offered only when it needs at most 6 requests to
+the store; the others need Paid.
+
 ### The limit at the edge
 
 Every request, also one with a wrong token, costs database work. So a

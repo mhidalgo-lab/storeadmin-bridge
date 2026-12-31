@@ -4,9 +4,10 @@
 // !! MEASURED NUMBERS. When this test fails, a change made a tool call cost more (or less) calls to D1: put what it
 // !! measured into `D1_COST` in src/plans.ts, and look at what the Free plan then allows.
 import { sealCredential } from '@storeadmin-bridge/auth';
-import { builtInRegistry, createUpstreamGate } from '@storeadmin-bridge/core';
+import { builtInRegistry, createUpstreamGate, type ToolContext } from '@storeadmin-bridge/core';
 import { describe, expect, it } from 'vitest';
 import { CLAIMS } from '../../../packages/core/test/harness/extension.ts';
+import { storageWriteApprovals } from '../../../packages/http-app/src/writes.ts';
 import { D1_COST, derivedCallBudget, heaviestCall, PLANS, SUBREQUESTS } from '../src/plans.ts';
 import { type World, world } from './world.ts';
 
@@ -112,6 +113,64 @@ describe('what one invocation costs in calls to D1', () => {
     const admin = await cold(w, token, 'acme_warranty_list_tags');
     expect(admin.store - oauth.store).toBe(1);
     expect(admin.d1 - oauth.d1).toBe(D1_COST.perSignIn);
+  });
+
+  it('matches the constant for what a write adds', async () => {
+    const { w } = await measured();
+    const { storage, clock, random, config } = w.runtime.deps;
+    const [workspace] = (await storage.workspaces.list()).items;
+    const [grant] = (await storage.grants.list()).items;
+    const [token] = (await storage.tokens.list()).items;
+    if (workspace === undefined || grant === undefined || token === undefined) throw new Error('not set up');
+    await storage.workspaces.update(workspace.id, { writes: true, writeApproval: 'client' });
+    await storage.grants.update(grant.id, { writes: true });
+    await w.env.DB?.prepare('UPDATE tokens SET writes = 1').run();
+    const approvals = () =>
+      storageWriteApprovals({
+        storage,
+        config,
+        clock,
+        random,
+        caller: {
+          userId: token.userId,
+          tokenId: token.id,
+          workspaceId: workspace.id,
+          grantId: grant.id,
+        },
+        policy: 'client',
+        experimental: false,
+        source: () => ({ pack: 'orders' }),
+        page: true,
+      });
+    const ctx = { requestId: 'r' } as ToolContext;
+    const proposal = {
+      tool: 'x',
+      connection: 'harbor',
+      operation: 'x',
+      fingerprint: 'f',
+      summary: 's',
+      changes: [],
+      confirmations: [],
+      notes: [],
+      targets: [],
+    };
+    const { id } = await approvals().propose(proposal, ctx);
+    // The dearest call: the person answers in the client, and the change is sent in the same call.
+    const second = approvals();
+    w.count.reset();
+    await second.get(id);
+    expect(await second.decide(id, 'approve', ctx)).toBe('ok');
+    await second.get(id);
+    expect(await second.claim(id, 'f', ctx)).toBe('claimed');
+    await second.finish(id, 'ok', null, ctx);
+    expect(w.count.d1).toBe(D1_COST.perWrite);
+  });
+
+  it('leaves room on Free for a write of a few requests', () => {
+    expect(PLANS.free.writeToolCost).toBeGreaterThanOrEqual(5);
+    expect(
+      heaviestCall('free', PLANS.free.writeToolCost, PLANS.free.gate) + D1_COST.perWrite,
+    ).toBeLessThanOrEqual(SUBREQUESTS.free);
   });
 
   it('keeps the first call of an admin user on the Free plan within 50', async () => {

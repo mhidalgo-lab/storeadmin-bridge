@@ -41,6 +41,7 @@ export async function purgeOnce(
   readonly tokensDeleted: number;
   /** Codes and tokens of apps, and apps nobody uses. */
   readonly oauthDeleted: number;
+  readonly pendingWritesDeleted: number;
 }> {
   const { storage } = runtime.deps;
   const before = now - runtime.config.app.auditRetentionDays * DAY_MS;
@@ -59,8 +60,16 @@ export async function purgeOnce(
   // Before the tokens: a device goes after what belongs to it.
   const oauthDeleted = await attempt((max) => storage.oauth.purge(now, before, now - DAY_MS, max));
   const tokensDeleted = await attempt((max) => storage.tokens.purge(before, max));
+  const pendingWritesDeleted = await attempt((max) => storage.pendingWrites.purge(now, max));
   if (failure !== undefined) throw failure;
-  return { auditDeleted, limitRowsDeleted, sessionsDeleted, tokensDeleted, oauthDeleted };
+  return {
+    auditDeleted,
+    limitRowsDeleted,
+    sessionsDeleted,
+    tokensDeleted,
+    oauthDeleted,
+    pendingWritesDeleted,
+  };
 }
 
 export async function runScheduled(

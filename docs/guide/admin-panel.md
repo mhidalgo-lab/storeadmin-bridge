@@ -15,6 +15,9 @@ Open the address of the server and sign in with the email address you were invit
   user of the store. For an admin user, enter the password and, if the store asks for one, the code of Google Authenticator. Both
   are sent to the store once and not kept. The store decides how long that lasts, by default one hour. Then your assistant says
   that you must sign in again, and where.
+- **Approvals** lists the changes your assistant proposed and that wait for you. Nothing is sent to the store until you approve
+  it. Read the whole change and the store it goes to, and approve only what you asked for yourself. Approving needs a sign-in of
+  the last ten minutes, declining does not. Then go back to your assistant and tell it. Nobody else can see or approve yours.
 - **My devices** revokes a token or an app you approved ([Apps with OAuth](connect-apps.md)). It stops working with the next request.
 - **My sessions** shows where you are signed in, and ends a session you do not know.
 
@@ -26,9 +29,9 @@ your sign-in is older than ten minutes.
 | Screen | Owner | Admin |
 |---|---|---|
 | Stores, Credentials | Adds, tests, replaces and deletes | Sees them, never a secret |
-| Workspaces | Makes them, chooses the credential, switches customer data on | Changes name, packs and extensions, sees what each adds to the tool list, deletes |
+| Workspaces | Makes them, chooses the credential, switches customer data and changes to the store on | Changes name, packs and extensions, sees what each adds to the tool list, deletes, switches changes off |
 | Extensions | Installs and removes | Sees what is installed |
-| Access of a person | All of it, with customer data and store limits | Packs and extensions, within what the owner allows |
+| Access of a person | All of it, with customer data, changes and store limits | Packs and extensions, within what the owner allows; switches customer data and changes off |
 | People | Everybody | Members only |
 | Apps | Disables and enables them, lets apps register themselves | Sees them |
 | Tokens, Audit | All | Those of members; the whole log |
@@ -48,6 +51,12 @@ the address they sign in with. Then open the workspace and give each of them acc
 5. Give it to people in their **access**.
 
 A new version changes nothing until you move a workspace to it, and the version before stays there to go back to.
+
+### Changes to the store
+
+With `SAB_WRITES=true` on the server, an owner switches "Allow changes to the store" on in a workspace and "May propose changes" in
+the access of a person. A workspace that can write is marked in the list. An extension has its own button, "Allow its changes".
+How it all fits: [self-hosting](self-hosting.md#changes-to-the-store).
 
 ### Personal workspaces
 

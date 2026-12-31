@@ -296,6 +296,7 @@ export function ownRoutes(route: Route): void {
           packs: workspace.packs.filter((p) => grant.packs.includes(p)),
           extensions: grant.extensions,
           customerData: workspace.customerData && grant.customerData,
+          writes: q.deps.config.writes !== undefined && workspace.writes === true && grant.writes === true,
           ...(grant.storeLimit === undefined ? {} : { storeLimit: grant.storeLimit }),
           ...(login === undefined ? {} : { login: loginView(login) }),
         },

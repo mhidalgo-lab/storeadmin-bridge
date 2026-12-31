@@ -5,6 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { expect, type Page, test } from '@playwright/test';
+import { openSqliteStorage } from '../packages/storage-sqlite/src/index.ts';
 import { checkPage } from './layout.ts';
 import { choose, confirmAndSend, env, open, type Session, signIn, withJavaScript } from './support.ts';
 import { ADA, ADMIN, GRACE, MALLORY, SHARED_TOKEN } from './world.ts';
@@ -341,6 +342,80 @@ test('an app asks for access: declined it gets nothing, approved it can call unt
   owner.expectClean();
 });
 
+/**
+ * A change that waits for Grace, put into the server's database as a write tool leaves it: the built server has no write
+ * tool that the invented store could answer.
+ */
+async function propose(): Promise<void> {
+  const storage = openSqliteStorage(env('E2E_DATABASE'));
+  try {
+    const token = (await storage.tokens.list({ limit: 100 })).items.find(
+      (t) => t.writes === true && t.revokedAt === undefined,
+    );
+    if (token?.workspaceId === undefined) throw new Error('no device that may propose changes');
+    const now = Date.now();
+    const [grant] = (await storage.grants.list({ userId: token.userId })).items.filter(
+      (g) => g.workspaceId === token.workspaceId,
+    );
+    if (grant === undefined) throw new Error('no access');
+    await storage.pendingWrites.create(
+      {
+        id: randomBytes(16).toString('hex'),
+        experimental: false,
+        userId: token.userId,
+        tokenId: token.id,
+        workspaceId: token.workspaceId,
+        grantId: grant.id,
+        tool: 'set_label',
+        connection: 'harbor',
+        operation: 'set-label',
+        fingerprint: 'e2e',
+        summary: 'Change the label of thing 7',
+        changes: [{ label: 'Label', before: 'old label', after: `new label ${'long '.repeat(80)}` }],
+        confirmations: [{ key: 'seen', title: 'Customers will see it' }],
+        notes: [],
+        targets: ['7'],
+        pack: 'orders',
+        expiresAt: now + 600_000,
+      },
+      now,
+      { maxPending: 5 },
+    );
+  } finally {
+    await storage.close();
+  }
+}
+
+test('a change waits for its person, who approves it after ticking its box', async () => {
+  await admin.goto('/admin/workspaces');
+  await admin.getByRole('link', { name: 'Harbor shared' }).click();
+  await admin.locator('input[type="checkbox"][name="writes"]').check();
+  await admin.getByRole('button', { name: 'Save settings' }).click();
+  await flash(admin, 'Saved.');
+  await admin.getByRole('link', { name: GRACE.name }).click();
+  await admin.locator('input[type="checkbox"][name="writes"]').check();
+  await admin.getByRole('button', { name: 'Save access' }).click();
+  await flash(admin, 'Saved.');
+  owner.expectClean();
+
+  await createToken(grace, 'harbor');
+  await propose();
+  await grace.goto('/account/approvals');
+  await checkPage(grace);
+  await grace.getByRole('link', { name: 'Change the label of thing 7' }).click();
+  await heading(grace, /.+/);
+  await expect(grace.getByText('old label')).toBeVisible();
+  await expect(grace.getByText('Approve only what you asked for yourself.')).toBeVisible();
+  await checkPage(grace);
+  const box = grace.getByRole('checkbox', { name: 'Customers will see it' });
+  await expect(box).not.toBeChecked();
+  await box.check();
+  await grace.getByRole('button', { name: 'Approve' }).click();
+  await flash(grace, 'tell it that you approved');
+  await expect(grace.getByRole('button', { name: 'Approve' })).toHaveCount(0);
+  member.expectClean();
+});
+
 test('a forged POST and one without its confirmation change nothing, and a member is kept out', async () => {
   await admin.goto('/admin/users');
   const csrf = (await admin.locator('input[name="_csrf"]').first().getAttribute('value')) ?? '';
@@ -371,6 +446,7 @@ test('the audit tells what happened and holds no secret', async () => {
     'personal-credential.set',
     'token.create',
     'oauth.consent',
+    'write.approved',
   ])
     await expect(admin.getByRole('cell').getByText(action, { exact: true }).first()).toBeVisible();
   const page = await admin.content();

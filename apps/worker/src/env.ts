@@ -10,12 +10,19 @@ import {
   parseIdentityConfig,
   parseOAuthConfig,
 } from '@storeadmin-bridge/auth';
-import { DEFAULT_CONCURRENCY, DEFAULT_LIMITS, MAX_CONCURRENCY } from '@storeadmin-bridge/core';
+import {
+  DEFAULT_CONCURRENCY,
+  DEFAULT_LIMITS,
+  DEFAULT_PRICE_CHANGE_PCT,
+  DEFAULT_WRITE_LIMIT,
+  MAX_CONCURRENCY,
+} from '@storeadmin-bridge/core';
 import {
   type AppConfig,
   DEFAULT_MAX_REQUEST_BYTES,
   DEFAULT_RATE_LIMITS,
   DEFAULT_REQUEST_TIMEOUT_MS,
+  DEFAULT_WRITE_LIMIT_SERVER,
   isAllowedDomain,
 } from '@storeadmin-bridge/http-app';
 import type { D1DatabaseLike } from '@storeadmin-bridge/storage-d1';
@@ -43,6 +50,12 @@ export const WORKER_ENV_KEYS = [
   'SAB_LOG_LEVEL',
   'SAB_TEST_MODE',
   'SAB_PLAN',
+  // Changes that a person approves (ADR-0023).
+  'SAB_WRITES',
+  'SAB_WRITES_EXPERIMENTAL',
+  'SAB_WRITE_LIMIT',
+  'SAB_WRITE_LIMIT_SERVER',
+  'SAB_WRITE_PRICE_CHANGE_PCT',
   // Sign-in with identity providers (ADR-0019); client secrets are secrets of the Worker.
   ...IDENTITY_ENV_KEYS,
   // OAuth for MCP clients (ADR-0020).
@@ -124,6 +137,19 @@ function signInFrom(env: WorkerEnv, testMode: boolean): { identity: IdentityConf
   }
 }
 
+/** As `serve` reads them. The plan bounds how many store requests a write tool may declare. */
+function writesFrom(env: WorkerEnv, plan: PlanPreset): Pick<AppConfig, 'writes'> {
+  const on = oneOf(env, 'SAB_WRITES', ['true', 'false'], 'false') === 'true';
+  const experimental = oneOf(env, 'SAB_WRITES_EXPERIMENTAL', ['true', 'false'], 'false') === 'true';
+  const perGrant = int(env, 'SAB_WRITE_LIMIT', DEFAULT_WRITE_LIMIT, 1_000);
+  const perServer = int(env, 'SAB_WRITE_LIMIT_SERVER', DEFAULT_WRITE_LIMIT_SERVER, 10_000);
+  const priceChangePct = int(env, 'SAB_WRITE_PRICE_CHANGE_PCT', DEFAULT_PRICE_CHANGE_PCT, 50);
+  if (experimental && !on) throw new WorkerConfigError('SAB_WRITES_EXPERIMENTAL=true needs SAB_WRITES=true.');
+  return on
+    ? { writes: { experimental, perGrant, perServer, priceChangePct, maxToolCost: plan.writeToolCost } }
+    : {};
+}
+
 /** Reads and checks the settings. Throws `WorkerConfigError`. */
 export function parseWorkerEnv(env: WorkerEnv): WorkerConfig {
   const names = Object.keys(env).filter((k) => k.startsWith('SAB_'));
@@ -162,6 +188,7 @@ export function parseWorkerEnv(env: WorkerEnv): WorkerConfig {
     rateLimits: DEFAULT_RATE_LIMITS,
     auditRetentionDays: int(env, 'SAB_AUDIT_RETENTION_DAYS', 90, 3650),
     ...(plan.look === undefined ? {} : { look: plan.look }),
+    ...writesFrom(env, plan),
   };
   return {
     app,
