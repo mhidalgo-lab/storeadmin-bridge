@@ -273,7 +273,7 @@ export function credentialCreatePage(props: CredentialCreateProps): string {
     >
       <PageHeader
         title="Add a credential"
-        lead="It is tried against the store before it is saved. Choose the kind."
+        lead="Choose the kind. All but the Adobe app are tried against the store before they are saved."
       />
       {props.stores.length === 0 ? (
         <EmptyState>

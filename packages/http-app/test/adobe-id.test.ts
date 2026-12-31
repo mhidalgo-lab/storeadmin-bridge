@@ -2,7 +2,7 @@
 // Adobe Commerce as a Cloud Service on the team server (ADR-0022): the shared credential, and people who sign in with
 // their own Adobe ID. Against a store and a sign-in that answer as Adobe's documentation says.
 import { openPersonal } from '@storeadmin-bridge/auth';
-import { IMS_AUTHORIZE_URL } from '@storeadmin-bridge/core';
+import { IMS_AUTHORIZE_URL, IMS_TOKEN_URL } from '@storeadmin-bridge/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { APP, CLIENT, type FakeSaas, fakeSaas, SAAS_URL } from '../../core/test/harness/fake-saas.ts';
 import { shopData, shopHandler } from '../../core/test/harness/shop.ts';
@@ -11,6 +11,8 @@ import { type Client, type Panel, panelApp } from './panel-harness.ts';
 
 let p: Panel;
 let adobe: FakeSaas;
+/** What happens while Adobe answers. */
+let meanwhile: (() => Promise<unknown>) | undefined;
 afterEach(() => p.close());
 
 const web = { kind: 'ims-app', clientId: APP.clientId, clientSecret: APP.secret, orgId: APP.orgId } as const;
@@ -25,7 +27,13 @@ async function setup(o: { app?: boolean; expiresIn?: number } = {}) {
     (r) => (r.path.endsWith('/V1/modules') ? [200, ['Magento_Store', 'Magento_Sales']] : shop(r)),
     o.expiresIn === undefined ? {} : { expiresIn: o.expiresIn },
   );
-  p = await panelApp({ deps: { fetch: adobe.fetch } });
+  meanwhile = undefined;
+  const fetch: typeof adobe.fetch = async (url, init) => {
+    const res = await adobe.fetch(url, init);
+    if (String(url) === IMS_TOKEN_URL) await meanwhile?.();
+    return res;
+  };
+  p = await panelApp({ deps: { fetch } });
   const storeId = await p.addStore('cloud', SAAS_URL);
   const appId = o.app === false ? undefined : await p.addCredential(storeId, web);
   const workspace = await p.addWorkspace('own', { mode: 'personal', storeId });
@@ -138,6 +146,9 @@ describe('signing in with an Adobe ID', () => {
     expect((await other.get(back)).status).toBe(400);
     expect((await ada.get(`${CALLBACK}?code=code-of-ada&state=${'x'.repeat(43)}`)).status).toBe(400);
     expect((await ada.get(`${CALLBACK}?code=code-of-ada`)).status).toBe(400);
+    expect((await p.audit()).filter((r) => r.action === 'adobe.refused').map((r) => r.userId)).toEqual(
+      expect.arrayContaining([ada.user.id, ben.user.id]),
+    );
     p.advance(10 * 60_000);
     expect((await ada.get(back)).status).toBe(400);
     expect(adobe.signIns).toHaveLength(0);
@@ -197,6 +208,16 @@ describe('signing in with an Adobe ID', () => {
     await p.addCredential(s.storeId, web);
     expect((await ben.get(late.back)).status).toBe(409);
     expect(adobe.signIns).toHaveLength(0);
+  });
+
+  it('stores nothing when the app goes away while Adobe answers', async () => {
+    const s = await setup();
+    const ada = await s.join();
+    const { back } = await toAdobe(ada, 'code-1');
+    meanwhile = () => p.storage.credentials.delete(s.appId ?? '');
+    expect((await ada.get(back)).status).toBe(409);
+    expect(adobe.signIns).toHaveLength(1);
+    expect(await s.stored(ada)).toBeUndefined();
   });
 
   it('is the only way in, and says what is missing', async () => {

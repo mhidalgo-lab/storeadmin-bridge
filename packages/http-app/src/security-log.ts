@@ -15,7 +15,7 @@ const WINDOW_MS = 60_000;
 export type AnonymousRefusal = 'host' | 'origin' | 'plain-http';
 
 export interface KnownRefusal {
-  /** The audit action, ours: `role.refused`, `csrf.refused`, `<resource>.read`. */
+  /** The audit action, ours: `role.refused`, `csrf.refused`, `adobe.refused`, `<resource>.read`. */
   readonly action: string;
   readonly kind: 'auth' | 'admin';
   readonly userId: string;

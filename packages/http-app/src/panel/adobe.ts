@@ -65,22 +65,26 @@ export function adobeScreens(
           deps.clock.now(),
         )
       ).allowed;
+    const refuse = () => view.kit.refuse({ user: { id: view.userId } }, 'adobe.refused', ADOBE_CALLBACK);
     // The cookie stays: it may belong to a sign-in that goes on in another tab.
-    if (held === undefined || !first)
+    if (held === undefined || !first) {
+      await refuse();
       return view.kit.problem(
         400,
         'Not signed in',
         'This way back from Adobe does not belong to a sign-in you began here, or it took too long. Open your store login and start again.',
         view.viewer,
       );
+    }
     const { slug, workspaceId: id, app } = held;
     const clear = clearCookie(name, secure);
     const code = view.query.get('code');
     let res: Response;
     // Adobe says why in the address, in words of its own: they are not shown.
-    if (view.query.has('error') || !code || code.length > MAX_CODE)
+    if (view.query.has('error') || !code || code.length > MAX_CODE) {
+      await refuse();
       res = done(loginPath(slug), 'adobe_refused');
-    else
+    } else
       try {
         await view.run('PUT', '/own/workspaces/:id/adobe', { params: { id }, body: { code, app } });
         res = done(loginPath(slug), 'login_saved');

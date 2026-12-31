@@ -47,7 +47,7 @@ export interface Kit {
   session(req: Request): Promise<SessionLookup>;
   problem(status: number, title: string, message: string, viewer?: Viewer): Response;
   /** Records a refused form or page of somebody who is signed in. */
-  refuse(live: Live, action: 'csrf.refused' | 'role.refused', route: string): Promise<void>;
+  refuse(who: Refused, action: PanelRefusal, route: string): Promise<void>;
 }
 
 export function createKit(deps: AppDeps, services: AppServices, origin: string): Kit {
@@ -71,21 +71,29 @@ export function createKit(deps: AppDeps, services: AppServices, origin: string):
     },
     problem: (status, title, message, viewer) =>
       html(errorPage({ status, title, message, ...(viewer === undefined ? {} : { user: viewer }) }), status),
-    refuse: (live: Live, action: 'csrf.refused' | 'role.refused', route: string): Promise<void> =>
+    refuse: (who: Refused, action: PanelRefusal, route: string): Promise<void> =>
       services.security.refused(
         {
           action,
           kind: 'auth',
-          userId: live.user.id,
+          userId: who.user.id,
           errorCode: 'SAB_FORBIDDEN',
           requestId: newRequestId(deps.random),
         },
-        action === 'csrf.refused'
-          ? 'panel request refused: missing or wrong CSRF token'
-          : 'panel request refused: the role does not allow it',
+        REFUSALS[action],
         { route },
       ),
   };
+}
+
+const REFUSALS = {
+  'csrf.refused': 'panel request refused: missing or wrong CSRF token',
+  'role.refused': 'panel request refused: the role does not allow it',
+  'adobe.refused': 'way back from Adobe refused: not of this session, used before, or refused by Adobe',
+} as const;
+export type PanelRefusal = keyof typeof REFUSALS;
+interface Refused {
+  readonly user: { readonly id: string };
 }
 
 export interface RunInput {

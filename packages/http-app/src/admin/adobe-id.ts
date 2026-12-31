@@ -82,10 +82,13 @@ export async function finishAdobe(
   const [problem] = await storeProblems(q.deps, store.url);
   if (problem !== undefined) throw invalid('workspace', problem);
   const { record, app } = await openApp(q, store);
-  if (appKey(record) !== given.app)
-    throw new ApiError(409, 'SAB_CONFLICT', 'The Adobe app of this store changed meanwhile.', {
-      hint: 'Sign in at Adobe again.',
-    });
+  const stillThere = (now: CredentialRecord | undefined): void => {
+    if (now === undefined || appKey(now) !== given.app)
+      throw new ApiError(409, 'SAB_CONFLICT', 'The Adobe app of this store changed meanwhile.', {
+        hint: 'Sign in at Adobe again.',
+      });
+  };
+  stillThere(record);
   const result = await q.services.access.exchangeAdobeCode(app, given.code).catch((e: unknown): never => {
     // Adobe is down: for the person to read, not a fault of this server.
     if (e instanceof SabError)
@@ -98,8 +101,11 @@ export async function finishAdobe(
     });
   const { clientId, orgId } = app;
   const credential: Credential = { kind: 'ims', clientId, orgId, token: result.token, until: result.until };
+  const validation = await tryCredential(q, store, credential);
+  // Adobe and the store may have taken a while, and an owner may have taken the app away.
+  stillThere(await adobeApp(q, store.id));
   return {
-    validation: await tryCredential(q, store, credential),
+    validation,
     secrets: { kind: 'ims-login', clientId, orgId, token: result.token.reveal() },
     expiresAt: result.until * 1000,
   };

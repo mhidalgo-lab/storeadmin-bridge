@@ -99,7 +99,10 @@ const imsValues = {
   clientId: z
     .string()
     .refine((s) => IMS_CLIENT_ID_RE.test(s), { message: 'must be the client id of an Adobe credential' }),
-  clientSecret: token,
+  // Sent in a header, where nothing else fits.
+  clientSecret: token.refine((s) => /^[!-~]+$/.test(s), {
+    message: 'must be plain letters, digits and signs',
+  }),
   orgId: z
     .string()
     .refine((s) => IMS_ORG_ID_RE.test(s), { message: 'must be an organization id, which ends in @AdobeOrg' }),

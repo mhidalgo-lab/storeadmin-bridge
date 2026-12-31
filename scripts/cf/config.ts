@@ -115,7 +115,13 @@ function edgeLimit(worker: string): Json {
 export function buildConfig(i: ConfigInput): Json {
   const config: Json = { ...i.base };
   delete config['$schema'];
-  for (const key of OPERATOR_KEYS) if (i.existing?.[key] !== undefined) config[key] = i.existing[key];
+  for (const key of OPERATOR_KEYS) {
+    const kept = i.existing?.[key];
+    // What releases before 0.8 wrote was nobody's choice, and it logs sign-in codes and tokens.
+    if (kept === undefined || (key === 'observability' && JSON.stringify(kept) === '{"enabled":true}'))
+      continue;
+    config[key] = kept;
+  }
   const flags = (i.base['compatibility_flags'] as string[] | undefined) ?? [];
   config['compatibility_flags'] = [...new Set([...flags, PUBLIC_FETCH])];
   config['name'] = i.name;

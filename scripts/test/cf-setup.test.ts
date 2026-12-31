@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // pnpm cf:setup against a fake wrangler whose database is a real SQLite one. Nothing here reaches Cloudflare.
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -345,6 +354,23 @@ describe('run again', () => {
       const { [name]: _gone, ...vars } = config().vars;
       writeFileSync(path, JSON.stringify({ ...config(), vars }));
     }
+  });
+
+  it('keeps addresses and headers of requests out of the logs of Cloudflare, also after an upgrade', async () => {
+    // The one of the release.
+    copyFileSync(new URL('../../apps/worker/wrangler.jsonc', import.meta.url), join(dir, 'wrangler.jsonc'));
+    await setup();
+    const safe = { redact_query_string: true, logs: { invocation_logs: false } };
+    expect(config()).toMatchObject({ observability: safe });
+    const write = (observability: object) =>
+      writeFileSync(join(dir, 'wrangler.deploy.jsonc'), JSON.stringify({ ...config(), observability }));
+    write({ enabled: true });
+    await setup();
+    expect(config()).toMatchObject({ observability: safe });
+    // What an operator chose stays.
+    write({ enabled: false });
+    await setup();
+    expect(config().observability).toEqual({ enabled: false });
   });
 
   it('limits requests at the edge, with a number of its own that stays the same', async () => {
