@@ -39,7 +39,11 @@ Two code reviews and a security audit, by reviewers who did not write the code. 
 
 ## Not done
 
-- `search_products` and `search_orders`, which are older, still sort by time alone.
 - `prompts` follow all connections together: with several, a step can name a tool that one of them does not have.
 - The plugin has no setting for packs or customer data: the environment has.
-- An integration with few permissions was not tried on a real store: the permissions were read in the code of the platform.
+
+Done after the release, for 0.7.1:
+
+- `search_products`, `search_orders` and `list_categories` have a second sort field too.
+- `dev/local-store/permissions-check.ts` tries every pack with only the permissions of the guide, on Mage-OS 4.2 and Adobe Commerce 2.4.9.
+  All of them work, and without them nothing is offered. The credit of a company is refused, as the guide says.

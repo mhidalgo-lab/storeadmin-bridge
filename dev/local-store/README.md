@@ -10,6 +10,7 @@ Mage-OS needs no marketplace keys. It is not Adobe Commerce: B2B, staging and ot
 node seed.ts                # one invented order and return 
 for s in seed-*.ts; do node $s; done  # what the optional packs read; only seed*.ts write
 node try.ts <tool> '<json>'  # one tool from the source; --customer-data and --website=<code> change the connection
+node permissions-check.ts    # after `pnpm build`: each pack with only the permissions of the guide
 node personal-login-check.ts # after `pnpm build`: a personal store login with a one-time code, through the panel
 node check.ts               # read-only: signed requests, bearer token, module routes, schema size
 docker compose stop         # stop it (about 1.6 GB of memory while running)

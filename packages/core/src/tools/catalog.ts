@@ -46,7 +46,7 @@ export const products: Operation = defineOperation('catalog.products', {
     created_at: ['gteq', 'lteq'],
     updated_at: ['gteq', 'lteq'],
   },
-  sort: ['updated_at'],
+  sort: ['updated_at', 'entity_id'],
 });
 export const product: Operation = defineOperation('catalog.product', {
   rest: 'GET /V1/products/{sku}',
@@ -103,7 +103,7 @@ export const categories: Operation = defineOperation('catalog.categories', {
     is_active: ['eq'],
     level: ['eq'],
   },
-  sort: ['position'],
+  sort: ['position', 'entity_id'],
 });
 
 const rootPath = (root: number): string => `1/${root}`;
@@ -204,6 +204,7 @@ const searchProducts = defineStoreTool({
           ['updated_from', 'updated_at', 'gteq'],
           ['updated_to', 'updated_at', 'lteq'],
         ]),
+        sort: { field: 'updated_at', tieBy: 'entity_id' },
       },
       ...(sites === undefined
         ? {}
@@ -370,7 +371,7 @@ const listCategories = defineStoreTool({
             ['active', 'is_active', 'eq'],
           ]),
         ],
-        sort: { field: 'position', direction: 'ASC' },
+        sort: { field: 'position', direction: 'ASC', tieBy: 'entity_id' },
       },
       ...(root === undefined
         ? {}
