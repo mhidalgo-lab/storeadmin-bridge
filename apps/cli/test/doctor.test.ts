@@ -157,3 +157,29 @@ it('config names the clients it knows', async () => {
   expect(await main(['config', 'nope'], { out: () => undefined, err: (t) => err.push(t) }, {})).toBe(2);
   expect(err.join()).toContain('claude-code');
 });
+
+it('says that changes are on, and names the permissions for them that are missing', async () => {
+  const paths = {
+    '/V1/orders': { get: {} },
+    '/V1/orders/{id}/comments': { post: {} },
+    '/V1/shipments': { get: {} },
+  };
+  const r = await run((p) => (p.endsWith('/schema') ? [200, { paths }] : undefined), {
+    ...OAUTH,
+    SAB_WRITES: 'true',
+    SAB_PACKS: 'order-writes',
+  });
+  expect(r.text).toContain('note    Changes are on: a person approves each one before it is sent.');
+  expect(r.text).toContain('ok      Sales > Operations > Orders > Actions > Comment (changes)');
+  expect(r.text).toContain(
+    'Sales > Operations > Orders > Actions > Ship: no permission to change. Affects create_shipment.',
+  );
+  // What these tools read is checked too, although the pack of orders is off.
+  expect(r.text).toContain('Sales > Operations > Orders > Actions > View');
+  expect(r.code).toBe(1);
+});
+
+it('says nothing about changes when they are off', async () => {
+  const r = await run(() => undefined);
+  expect(r.text).not.toContain('Changes are on');
+});

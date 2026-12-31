@@ -228,6 +228,8 @@ export interface StoreWriteToolSpec<S extends z.ZodRawShape> {
   readonly readBackCost?: number;
   /** What it reads, and the one operation it writes with. */
   readonly needs: ReadonlyArray<Operation | WriteOperation>;
+  /** `needs` holds several write operations of which the plan picks one, by what the store has. */
+  readonly alternatives?: true;
   readonly input: S;
   /**
    * Checks the arguments, reads the present state and returns the exact request with its preview. Runs again before the
@@ -248,7 +250,8 @@ export interface StoreWriteToolSpec<S extends z.ZodRawShape> {
  * approved.
  */
 export function defineStoreWriteTool<S extends z.ZodRawShape>(spec: StoreWriteToolSpec<S>): ToolDefinition {
-  const { input, plan, readBack, result, destructive, storeView, planCost, needs, ...rest } = spec;
+  const { input, plan, readBack, result, destructive, storeView, planCost, needs, alternatives, ...rest } =
+    spec;
   const readBackCost = readBack === undefined ? 0 : (spec.readBackCost ?? 1);
   const cost = planCost + 1 + readBackCost;
   const saas = needs.every((op) => onPlatform(op, 'saas'));
@@ -275,6 +278,7 @@ export function defineStoreWriteTool<S extends z.ZodRawShape>(spec: StoreWriteTo
     write: {
       planCost,
       readBackCost,
+      ...(alternatives === true ? { alternatives } : {}),
       prepare: (args, ctx) =>
         onStore(tool, { views: 'filter', limitView: 'any' }, args as CommonArgs, ctx, async (call) => {
           const typed = args as z.infer<z.ZodObject<S>>;

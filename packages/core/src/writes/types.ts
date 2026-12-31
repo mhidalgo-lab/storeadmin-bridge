@@ -64,6 +64,8 @@ export interface WriteSpec {
   readonly prepare: (input: Record<string, unknown>, ctx: ToolContext) => Promise<PreparedWrite>;
   readonly planCost: number;
   readonly readBackCost: number;
+  /** The write operations in `needs` are alternatives: a store needs one of them, and the plan picks it. */
+  readonly alternatives?: true;
 }
 
 /** In the client (MCP elicitation), or on the page of a team server. */

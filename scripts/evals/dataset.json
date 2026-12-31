@@ -385,6 +385,54 @@
     {
       "q": "Which products and resolution are in RMA 000000003?",
       "tool": "get_return"
+    },
+    {
+      "q": "Add a note to order 000000012 that the parcel was repacked",
+      "tool": "add_order_comment"
+    },
+    {
+      "q": "Write a comment on order 000000012 and e-mail it to the customer",
+      "tool": "add_order_comment"
+    },
+    {
+      "q": "Ship order 000000012",
+      "tool": "create_shipment"
+    },
+    {
+      "q": "Mark the two mugs of order 000000012 as shipped",
+      "tool": "create_shipment"
+    },
+    {
+      "q": "Put tracking number 1Z999 on shipment 000000003",
+      "tool": "add_shipment_tracking"
+    },
+    {
+      "q": "The carrier gave us a tracking code for a parcel we already recorded, add it",
+      "tool": "add_shipment_tracking"
+    },
+    {
+      "q": "Set the stock of SKU MUG-1 to 40",
+      "tool": "update_stock"
+    },
+    {
+      "q": "Mark SKU MUG-1 as out of stock",
+      "tool": "update_stock"
+    },
+    {
+      "q": "Change the price of SKU MUG-1 to 12.50",
+      "tool": "update_price"
+    },
+    {
+      "q": "Set a special price of 9 for SKU MUG-1 until the end of January",
+      "tool": "update_price"
+    },
+    {
+      "q": "Disable SKU MUG-1",
+      "tool": "update_product"
+    },
+    {
+      "q": "Rewrite the description of SKU MUG-1 in the French store view",
+      "tool": "update_product"
     }
   ]
 }

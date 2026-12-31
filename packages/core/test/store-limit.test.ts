@@ -56,6 +56,10 @@ const HIDDEN = builtInRegistry()
   .list()
   .filter((t) => t.storeScope === 'hidden')
   .map((t) => t.name);
+const reads = (name: string) =>
+  builtInRegistry()
+    .list()
+    .find((t) => t.name === name)?.kind === 'read';
 const ALL = Object.entries(CALLS).flatMap(([name, list]) => list.map((args) => [name, args] as const));
 const costOf = (name: string) => {
   const tool = builtInRegistry()
@@ -71,10 +75,12 @@ const limited = (handler?: (shop: Shop) => Handler, connection: Partial<Connecti
 };
 
 describe('every built-in tool, for a person limited to one website', () => {
+  // Tools that change something: tools-writes.test.ts.
   it('is in this suite', () => {
-    expect([...Object.keys(CALLS), ...HIDDEN].sort()).toEqual(
+    expect([...Object.keys(CALLS), ...HIDDEN.filter((n) => reads(n))].sort()).toEqual(
       builtInRegistry()
         .list()
+        .filter((t) => t.kind === 'read')
         .map((t) => t.name)
         .sort(),
     );

@@ -275,3 +275,51 @@ file of SaaS dated December 2026, and [adobe-dev-console](https://github.com/Ado
 - **GraphQL**: `products` takes `skus` and answers another type, `ProductView`. It is documented to need headers for website, store, store view and
   customer group. The core `products` and `categories` queries do not exist.
 - The version page and the REST schema are not mentioned for SaaS.
+
+## Changes to orders and products (2026-12-31)
+
+Measured on Mage-OS 4.2 and Adobe Commerce 2.4.9, the same on both unless it says otherwise. Price scope was global.
+
+Saving a product (`PUT /V1/products/{sku}`):
+
+- A body with the SKU and only what changes keeps categories and positions, links, options, websites, URL key, tier prices and
+  bundle options. It writes the value in the store view of the address, or for all views with `all`. Related links are
+  stored again with new ids.
+- `status` in a store view is written for every view of its website.
+- A product with a special price: saving in a view also writes its first day for the views of that website; with no first
+  day, today is set. An empty `meta_title` is stored as no value.
+- Adobe Commerce: only the current version changes; a scheduled update keeps its own values.
+
+Prices:
+
+- `base-prices` and `special-price` answer 200 with `[]`, or with a list of errors with `message` and `parameters`.
+- With a global price scope, a base price for one store is **saved for all** without a word; a special price is refused.
+- Without `price_from` and `price_to` the days stay. Mage-OS accepts a first day after the last one.
+- Adobe Commerce: days make a scheduled update. It needs `price_from`, in the future, and the product shows the price only
+  from then on. A special price without days has no date attributes, and `special-price-delete` wants the very dates that
+  `special-price-information` lists (1970 to 2038).
+
+Stock:
+
+- `POST /V1/inventory/source-items` needs `status`, and answers 200 `[]` for a SKU that does not exist. Quantity 0 in the
+  default source marks the stock item out of stock.
+- `PUT /V1/products/{sku}/stockItems/{itemId}` changes the given fields, in the source `default` only. Quantity 0 sets out of
+  stock; a later quantity does not set it back.
+
+Shipments and comments:
+
+- `POST /V1/order/{id}/ship` with `{}` ships all that is left. A quantity above what is left is **silently cut down**.
+- A bundle that ships as one is named alone; its parts then count as shipped too. A bundle that ships by parts needs the
+  bundle line and the parts. The store refuses the other way with a clear message.
+- Without `source_code` the store chooses; with a source that has no stock it answers only that the shipment could not be
+  saved. A new order moves to processing; no invoice is made.
+- `POST /V1/orders/{id}/comments` keeps the status when it is left out in 2.4.9. Older versions would clear it, so we send
+  it. A status of another state is refused. With `is_customer_notified` 0 the configured copy addresses still get the e-mail
+  (read in the platform's code).
+
+Permissions, as the admin names them: Sales > Operations > Orders > Actions > Comment, and > Ship; Sales > Operations >
+Shipments (tracking); Catalog (both price endpoints); Catalog > Inventory > Products (saving a product); Stores > Inventory >
+Stocks > Source Item Assigning; Catalog > Inventory (stock item).
+
+Cloud Service: the OpenAPI file at `22c28fc` has all these endpoints. None was tried on a tenant.
+

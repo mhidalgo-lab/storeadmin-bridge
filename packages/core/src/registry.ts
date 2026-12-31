@@ -193,7 +193,13 @@ export class ToolRegistry {
       fail('changes a store, so it needs a write spec');
       return;
     }
-    if (def.needs?.filter((op) => 'write' in op).length !== 1) fail('must need exactly one write operation');
+    const writes = def.needs?.filter((op) => 'write' in op).length ?? 0;
+    if (write.alternatives === true ? writes < 2 : writes !== 1)
+      fail(
+        write.alternatives === true
+          ? 'needs at least two write operations to choose from'
+          : 'must need exactly one write operation',
+      );
     if (def.cost !== write.planCost + 1 + write.readBackCost)
       fail('needs a cost of what it reads, the one write and what it reads back');
     if (def.storeScope !== 'check' && def.storeScope !== 'hidden')
