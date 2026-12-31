@@ -61,6 +61,10 @@ export interface TestOptions {
   readonly identity?: Readonly<Record<string, string>>;
   /** The clock stands still until `advance`, so that limits can be tested to the millisecond. */
   readonly frozen?: boolean;
+  /** In place of the registries of the app: how the tests add a write tool of their own. */
+  readonly registries?: AppServices['registries'];
+  /** A database file and its key, for two apps on one database. Default: memory, and a new key. */
+  readonly database?: { readonly path: string; readonly keyring: Keyring };
 }
 
 export interface Person {
@@ -109,9 +113,9 @@ export interface TestApp {
 const PACKS = ['catalog', 'orders', 'stock', 'diagnostics'];
 
 export async function testApp(options: TestOptions = {}): Promise<TestApp> {
-  const storage = openSqliteStorage(':memory:');
+  const storage = openSqliteStorage(options.database?.path ?? ':memory:');
   await storage.migrate();
-  const keyring = await loadKeyring({ current: generateMasterKey(1) });
+  const keyring = options.database?.keyring ?? (await loadKeyring({ current: generateMasterKey(1) }));
   const requests: FakeRequest[] = [];
   const logs: string[] = [];
   let offset = 0;
@@ -165,7 +169,10 @@ export async function testApp(options: TestOptions = {}): Promise<TestApp> {
       ...options.config,
     },
   };
-  const services = createAppServices(deps);
+  const services = {
+    ...createAppServices(deps),
+    ...(options.registries === undefined ? {} : { registries: options.registries }),
+  };
   const app = createApp(deps, services);
   let n = 0;
 
