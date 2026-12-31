@@ -299,15 +299,18 @@ describe('the credentials of a Cloud Service store', () => {
   });
 
   it('sign in beside the requests that a tool may make', async () => {
-    const s = await setup({ app: false });
+    const s = await setup({ app: false, expiresIn: 90 });
     const credentialId = await p.addCredential(s.storeId, server);
     const person = await p.person(await p.addWorkspace('team', { storeId: s.storeId, credentialId }));
-    const stores = async () => (await p.post('team', person.token, call('list_stores'))).text();
-    const limits = p.deps.config.limits;
-    // As many as this tool makes.
-    Object.assign(p.deps.config, { limits: { ...limits, callBudget: 4 } });
-    expect(await stores()).toContain('default');
-    expect(adobe.signIns).toHaveLength(1);
+    const ask = async (tool: string) => (await p.post('team', person.token, call(tool))).text();
+    // As many as `list_stores` makes.
+    Object.assign(p.deps.config, { limits: { ...p.deps.config.limits, callBudget: 4 } });
+    // The first call looks at the store with a budget of its own; then the token ends.
+    await ask('whoami');
+    p.advance(70_000);
+    const before = [adobe.signIns.length, adobe.requests.length] as const;
+    expect(await ask('list_stores')).toContain('"upstreamRequests":5');
+    expect([adobe.signIns.length - before[0], adobe.requests.length - before[1]]).toEqual([1, 4]);
   });
 
   it('are refused when Adobe refuses them, and not stored', async () => {
