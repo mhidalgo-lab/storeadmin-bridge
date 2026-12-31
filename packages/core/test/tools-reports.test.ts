@@ -215,6 +215,64 @@ describe('promotion conflicts', () => {
     expect(kinds(...rules)).toEqual(expected);
   });
 
+  it('agrees with the order in which the store applies rules', () => {
+    // Every order that equal priorities allow, up to the first rule that stops.
+    const orders = (rules: ActiveRule[]): ActiveRule[][] =>
+      rules.length === 0
+        ? [[]]
+        : rules
+            .filter((r) => rules.every((x) => x.priority >= r.priority))
+            .flatMap((r) => orders(rules.filter((x) => x !== r)).map((rest) => [r, ...rest]));
+    let seed = 7;
+    const pick = (n: number) => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return seed % n;
+    };
+    const some = [[1], [2], [1, 2]];
+    for (let round = 0; round < 1_500; round++) {
+      const rules = Array.from({ length: 3 + pick(2) }, (_, i) =>
+        rule(i + 1, {
+          priority: 1 + pick(4),
+          stops: pick(2) === 0,
+          websites: some[pick(3)] as number[],
+          groups: some[pick(3)] as number[],
+        }),
+      );
+      // For each cart: the rules it could get, and those it gets in each order.
+      const carts = [1, 2].flatMap((site) =>
+        [1, 2].flatMap((group) => {
+          const fit = rules.filter((r) => r.websites.includes(site) && r.groups.includes(group));
+          return orders(fit).map((o) => {
+            const stop = o.findIndex((r) => r.stops);
+            const got = stop < 0 ? o : o.slice(0, stop + 1);
+            return { fit: fit.map((r) => r.id), got: got.map((r) => r.id) };
+          });
+        }),
+      );
+      const found = ruleConflicts(rules, '2026-06-01');
+      const what = JSON.stringify({ rules, found });
+      for (const f of found.filter((x) => x['certain'] === true && x['kind'] !== 'undefined winner')) {
+        const [a, b] = [f['rule_id'] as number, f['other_rule_id'] as number];
+        for (const c of carts.filter((x) => x.fit.includes(a) && x.fit.includes(b)))
+          expect([c.got.includes(a), c.got.includes(b)], what).toEqual([true, f['kind'] === 'adds up']);
+      }
+      for (const r of rules)
+        if (!carts.some((c) => c.got.includes(r.id)))
+          expect(
+            found.some((f) => f['rule_id'] === r.id || f['other_rule_id'] === r.id),
+            what,
+          ).toBe(true);
+    }
+  });
+
+  it('is not certain of a rule that a customer gets once, or that needs several items', () => {
+    const base = { rule_id: 1, website_ids: [1], customer_group_ids: [0], coupon_type: 'NO_COUPON' };
+    expect(activeRule(base, undefined)?.conditional).toBe(false);
+    expect(activeRule({ ...base, uses_per_customer: 1 }, undefined)?.conditional).toBe(true);
+    expect(activeRule({ ...base, discount_step: 2 }, undefined)?.conditional).toBe(true);
+    expect(activeRule({ ...base, discount_step: 1 }, undefined)?.conditional).toBe(false);
+  });
+
   it('says from when a finding holds', () => {
     const [f] = ruleConflicts([rule(1, { from: '2027-01-01', stops: true }), rule(2)], '2026-06-01');
     expect(f).toMatchObject({ kind: 'stopped', from: '2027-01-01' });
@@ -230,6 +288,20 @@ describe('promotion conflicts', () => {
       ) as ActiveRule;
     expect(long(1).websites).toHaveLength(1_000);
     expect(ruleConflicts([long(1), long(2)], '2026-06-01')).toHaveLength(1);
+    // As many as the report reads, each in the way of all others, with ids that overlap in part.
+    for (const priority of [() => 1, (i: number) => i]) {
+      const many = Array.from({ length: 300 }, (_, i) =>
+        rule(i, {
+          priority: priority(i),
+          stops: true,
+          websites: website_ids.slice(i, i + 1_000),
+          groups: [0, i % 7],
+        }),
+      );
+      const started = performance.now();
+      ruleConflicts(many, '2026-06-01');
+      expect(performance.now() - started).toBeLessThan(3_000);
+    }
   });
 
   it('reads the words of REST, and drops a rule of no visible website', () => {

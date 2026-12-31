@@ -14,7 +14,7 @@ export interface ActiveRule {
   readonly priority: number;
   readonly stops: boolean;
   readonly coupon: boolean;
-  /** Whether it may leave a cart or a product alone: by a condition, or because it needs a number of items. */
+  /** Whether it may leave a cart or a product alone: by a condition, a number of items, or because the customer had it before. */
   readonly conditional: boolean;
 }
 
@@ -45,14 +45,20 @@ export function activeRule(r: Row, sites: readonly number[] | undefined): Active
     priority: num(r['sort_order']),
     stops: yes(r['stop_rules_processing']),
     coupon: !withoutCoupon(r['coupon_type']),
-    conditional: conditions.length > 0 || r['simple_action'] === 'buy_x_get_y',
+    conditional:
+      conditions.length > 0 ||
+      r['simple_action'] === 'buy_x_get_y' ||
+      num(r['discount_step']) > 1 ||
+      num(r['uses_per_customer']) > 0,
   };
 }
 
-const both = (a: readonly number[], b: readonly number[]): number[] => {
-  const other = new Set(b);
-  return a.filter((x) => other.has(x));
-};
+/** Sets of ids as bits: rules are compared by threes, and this takes no time however long the lists are. */
+function bitsOf(lists: ReadonlyArray<readonly number[]>): bigint[] {
+  const bit = new Map<number, bigint>();
+  for (const id of lists.flat()) if (!bit.has(id)) bit.set(id, 1n << BigInt(bit.size));
+  return lists.map((l) => l.reduce((n, id) => n | (bit.get(id) as bigint), 0n));
+}
 const latest = (...days: Array<string | undefined>): string | undefined =>
   days
     .filter((d) => d !== undefined)
@@ -63,37 +69,32 @@ const earliest = (...days: Array<string | undefined>): string | undefined =>
 
 /** Where and when two rules meet. */
 interface Meeting {
-  readonly websites: readonly number[];
-  readonly groups: readonly number[];
+  readonly websites: bigint;
+  readonly groups: bigint;
   readonly from: string;
   readonly to: string | undefined;
 }
 
-function meeting(a: Meeting | ActiveRule, b: ActiveRule, today: string): Meeting | undefined {
+type Compared = Omit<ActiveRule, 'websites' | 'groups'> & Pick<Meeting, 'websites' | 'groups'>;
+/** How often a third rule is looked at. Beyond it nothing is called certain. */
+const MOST_LOOKS = 500_000;
+
+function meeting(a: Meeting | Compared, b: Compared, today: string): Meeting | undefined {
   const from = latest(a.from, b.from, today) as string;
   const to = earliest(a.to, b.to);
   if (to !== undefined && from > to) return undefined;
-  const websites = both(a.websites, b.websites);
-  if (websites.length === 0) return undefined;
-  const groups = both(a.groups, b.groups);
-  return groups.length === 0 ? undefined : { websites, groups, from, to };
+  const websites = a.websites & b.websites;
+  const groups = a.groups & b.groups;
+  return websites === 0n || groups === 0n ? undefined : { websites, groups, from, to };
 }
 
 /** What a rule that stops the others does to `later` where that one meets another: nothing, perhaps, or always. */
-function blocks(
-  stopper: ActiveRule,
-  later: ActiveRule,
-  at: Meeting,
-  today: string,
-): 'no' | 'perhaps' | 'always' {
+function blocks(stopper: Compared, later: Compared, at: Meeting, today: string): 'no' | 'perhaps' | 'always' {
   if (stopper.priority > later.priority) return 'no';
   const m = meeting(at, stopper, today);
   if (m === undefined) return 'no';
   const everywhere =
-    m.websites.length === at.websites.length &&
-    m.groups.length === at.groups.length &&
-    m.from === at.from &&
-    m.to === at.to;
+    m.websites === at.websites && m.groups === at.groups && m.from === at.from && m.to === at.to;
   return everywhere && stopper.priority < later.priority && !stopper.conditional && !stopper.coupon
     ? 'always'
     : 'perhaps';
@@ -101,7 +102,12 @@ function blocks(
 
 export function ruleConflicts(rules: readonly ActiveRule[], today: string): Row[] {
   const found: Row[] = [];
-  const alive = rules.filter((r) => r.to === undefined || r.to >= today);
+  const websites = bitsOf(rules.map((r) => r.websites));
+  const groups = bitsOf(rules.map((r) => r.groups));
+  const alive = rules
+    .map((r, i): Compared => ({ ...r, websites: websites[i] as bigint, groups: groups[i] as bigint }))
+    .filter((r) => r.to === undefined || r.to >= today);
+  let looks = 0;
   // The store takes the lowest number first.
   const inOrder = [...alive].sort((a, b) => a.priority - b.priority || a.id - b.id);
   const stoppers = inOrder.filter((r) => r.stops);
@@ -112,13 +118,19 @@ export function ruleConflicts(rules: readonly ActiveRule[], today: string): Row[
       const at = meeting(a, b, today);
       if (at === undefined) continue;
       // A third rule may stop the second one before it meets the first.
-      let third: ActiveRule | undefined;
+      let third: Compared | undefined;
       let never = false;
       for (const s of stoppers) {
         // In order: those after it take their turn too late.
         if (s.priority > b.priority) break;
         if (s === a || s === b) continue;
-        const effect = blocks(s, b, at, today);
+        // Where the first rule stops the others itself, one after it never has its turn.
+        if (a.stops && s.priority > a.priority) break;
+        // One that may is enough: from there only one that always does changes anything.
+        if (third !== undefined && (s.conditional || s.coupon || s.priority === (a.stops ? a : b).priority))
+          continue;
+        if (++looks > MOST_LOOKS) break;
+        const effect = blocks(s, a.stops ? a : b, at, today);
         if (effect === 'always') {
           never = true;
           break;
@@ -126,7 +138,13 @@ export function ruleConflicts(rules: readonly ActiveRule[], today: string): Row[
         if (effect === 'perhaps') third ??= s;
       }
       if (never) continue;
-      const certain = third === undefined && !a.conditional && !b.conditional && !a.coupon && !b.coupon;
+      const certain =
+        looks <= MOST_LOOKS &&
+        third === undefined &&
+        !a.conditional &&
+        !b.conditional &&
+        !a.coupon &&
+        !b.coupon;
       const when = a.coupon || b.coupon ? ' when the coupon is used' : '';
       const first = a.coupon ? ' when its coupon is used' : '';
       const second = b.coupon ? ', even with its coupon' : '';

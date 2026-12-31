@@ -113,6 +113,13 @@ interface RuleQuestion {
   readonly ends_to?: string | undefined;
 }
 
+/** Its database sees no difference between upper and lower case, nor between letters with and without an accent. */
+const plainText = (v: unknown): string =>
+  String(v ?? '')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase();
+
 /** The filters of `search_price_rules` as the store would apply them: no upper and lower case, no match without a day. */
 export function ruleMatches(q: RuleQuestion, rule: Row): boolean {
   const between = (value: unknown, from: string | undefined, to: string | undefined): boolean => {
@@ -125,10 +132,7 @@ export function ruleMatches(q: RuleQuestion, rule: Row): boolean {
     );
   };
   return (
-    (q.name === undefined ||
-      String(rule['name'] ?? '')
-        .toLowerCase()
-        .includes(q.name.toLowerCase())) &&
+    (q.name === undefined || plainText(rule['name']).includes(plainText(q.name))) &&
     (q.active === undefined || yes(rule['is_active']) === q.active) &&
     (q.needs_coupon === undefined || needsCoupon(rule) === q.needs_coupon) &&
     between(rule['from_date'], q.starts_from, q.starts_to) &&

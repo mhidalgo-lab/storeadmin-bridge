@@ -193,6 +193,7 @@ describe('for a person limited to one website', () => {
   it('compares like the store does', () => {
     const rule = priceRuleRow(1, { name: 'Summer', from_date: '2026-06-01', to_date: undefined });
     expect(ruleMatches({ name: 'SUM', active: true, starts_from: '2026-06-01' }, rule)).toBe(true);
+    expect(ruleMatches({ name: 'noel' }, { ...rule, name: 'Noël' })).toBe(true);
     expect(ruleMatches({ starts_to: '2026-05-31' }, rule)).toBe(false);
     // Without an end it is not found by its end.
     expect(ruleMatches({ ends_to: '2030-01-01' }, rule)).toBe(false);

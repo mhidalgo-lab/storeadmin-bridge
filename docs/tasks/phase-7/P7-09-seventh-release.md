@@ -35,6 +35,7 @@ Two code reviews and a security audit, by reviewers who did not write the code. 
 | A prompt with wrong arguments left no audit row; the evals could hide a followed order behind a second try | low | Fixed |
 | The guide on stock was wrong about products made of others; a prompt asked for what no tool can do | low | Fixed |
 | `SAB_PACKS` replaces the packs that are on, and `doctor` did not say so | low | Says so, with the list |
+| Found when the fixes were checked: a rule that never applies could be missing from the report; one a customer gets once counted as always applying; hundreds of rules that stop each other blocked the server for seconds; accents in names were compared differently with a limit | medium | Fixed, with a test against a simulation of the store's order and one on time |
 
 ## Not done
 

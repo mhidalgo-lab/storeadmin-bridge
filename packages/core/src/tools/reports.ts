@@ -383,6 +383,8 @@ const reportPromotionConflicts = defineStoreTool({
             'stop_rules_processing',
             'simple_action',
             'discount_amount',
+            'discount_step',
+            'uses_per_customer',
             'coupon_type',
             'condition.conditions.condition_type',
             'action_condition.conditions.condition_type',
