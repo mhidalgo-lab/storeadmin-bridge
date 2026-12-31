@@ -36,6 +36,16 @@ Only when the owner turned their pack on (`whoami` says which packs are off):
 | "Companies, credit, shared catalogs, quotes" | `search_companies`, `get_company`, `list_shared_catalogs`, `search_quotes` |
 | "Which returns are open? What is in return X?" | `search_returns`, `get_return` |
 
+Only when the owner allowed changes and turned the pack on. Each one proposes, and a person approves:
+
+| Request | Tool |
+|---|---|
+| "Add a note to order X" | `add_order_comment` |
+| "Ship order X", "add this tracking number" | `create_shipment`, `add_shipment_tracking` |
+| "Set the stock, price, name or status of SKU X" | `update_stock`, `update_price`, `update_product` |
+| "Make a coupon, or fifty, for this rule" | `create_coupon`, `generate_coupons` |
+| "Correct this text on a CMS page or block" | `update_content` |
+
 - Tools whose name starts with a module, such as `mage_os_rma_search_returns`, come from extensions: a store has them only when
   its owner turned them on. `whoami` says which extensions are on, and which would fit the store.
 - Call the tool that answers the question directly: `whoami` is not needed first.

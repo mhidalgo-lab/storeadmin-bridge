@@ -54,7 +54,7 @@ Phase 8 blocks nothing: without a SaaS tenant it ships as experimental, or waits
 
 Phases 0 to 7 are released. One item of them is open: trying real clients against a server on the internet (P6-03).
 
-Phases 0 to 8 have task files. Later phases get theirs when they start, so they can use what was learned.
+Phases 0 to 9 have task files. Later phases get theirs when they start, so they can use what was learned.
 
 ### Phase 0: Foundations and spikes
 
@@ -167,12 +167,12 @@ Phases 0 to 8 have task files. Later phases get theirs when they start, so they 
 
 | ID | Task | Priority | Depends on |
 |---|---|---|---|
-| P9-01 | ADR: which writes exist, and port of the write pipeline | high | P6-03 |
-| P9-02 | Wave 1: order comments, shipments and tracking | high | P9-01 |
-| P9-03 | Wave 2: one product's stock, price, status or content in one store view | high | P9-01 |
-| P9-04 | Wave 3: coupons, CMS blocks and pages | medium | P9-01 |
-| P9-05 | Writes declared by extensions, through the same pipeline and a separate switch | high | P9-01 |
-| P9-06 | Verification on a writable instance, threat model, release | high | all of the phase |
+| P9-01 | [ADR: which writes exist, and port of the write pipeline](tasks/phase-9/P9-01-write-pipeline.md) | high | P6-03 |
+| P9-02 | [Wave 1: order comments, shipments and tracking](tasks/phase-9/P9-02-order-writes.md) | high | P9-01 |
+| P9-03 | [Wave 2: one product's stock, price, status or content in one store view](tasks/phase-9/P9-03-catalog-writes.md) | high | P9-01 |
+| P9-04 | [Wave 3: coupons, CMS blocks and pages](tasks/phase-9/P9-04-coupons-and-content.md) | medium | P9-01 |
+| P9-05 | [Writes declared by extensions, through the same pipeline and a separate switch](tasks/phase-9/P9-05-extension-writes.md) | high | P9-01 |
+| P9-06 | [Verification on a writable instance, threat model, release](tasks/phase-9/P9-06-ninth-release.md) | high | all of the phase |
 
 ### Phase 10: Code extensions and power features
 
