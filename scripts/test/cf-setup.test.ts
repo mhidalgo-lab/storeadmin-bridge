@@ -605,6 +605,30 @@ describe('changing the master key', () => {
     expect(worker()['SAB_MASTER_KEY_PREVIOUS']).toBeUndefined();
   });
 
+  // It is opened apart from the credentials that sign in, and may be the only row of its key.
+  it('changes the key when the one stored secret is an Adobe app', async () => {
+    await setup();
+    const storage = openSqliteStorage(dbFile);
+    const { id: storeId, url } = await storage.stores.create({ name: 'a', url: 'https://a.example' }, NOW);
+    const id = 'crd_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const sealed = await sealCredential(
+      await loadKeyring({ current: account.secrets.get('SAB_MASTER_KEY') as string }),
+      { id, storeId, storeUrl: url },
+      {
+        kind: 'ims-app',
+        clientId: 'invented-client-id',
+        clientSecret: 'invented-client-secret',
+        orgId: 'ABCDEF1234567890@AdobeOrg',
+      },
+    );
+    await storage.credentials.create({ id, storeId, name: 'app', ...sealed }, NOW);
+    await storage.close();
+    await setup({ rotateKey: true });
+    await reseal();
+    await setup({ finishRotation: true });
+    expect(Object.keys(worker())).toEqual(['SAB_MASTER_KEY']);
+  });
+
   it('goes on with the same keys after an upload that failed', async () => {
     await setup();
     const v1 = account.secrets.get('SAB_MASTER_KEY') as string;

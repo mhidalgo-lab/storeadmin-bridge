@@ -8,6 +8,7 @@ import {
   ErrorCode,
   isSabError,
   normaliseStoreUrl,
+  platformOf,
   readCapped,
   type SabError,
 } from '@storeadmin-bridge/core';
@@ -27,6 +28,13 @@ export class CredentialRefused extends ApiError {}
 function refusal(error: SabError, kind: Credential['kind']): ApiError | undefined {
   const say = (code: string, message: string, hint: string) =>
     new CredentialRefused(422, code, message, { hint });
+  // Without a secret nobody but the person signs in, so here it means that the store refused their new token.
+  if (kind === 'ims' && (error.code === ErrorCode.SignInRequired || error.code === ErrorCode.UpstreamAuth))
+    return say(
+      ErrorCode.UpstreamAuth,
+      'Adobe or the store did not accept this credential.',
+      'Nothing was stored. Check the client id, the secret and the organization id, and that the project has the Commerce API and a product profile of this tenant.',
+    );
   if (error.code === ErrorCode.SignInRequired)
     return say(error.code, 'This user signs in with a one-time code.', INTEGRATION_HINT);
   // A status without a meaning of its own, such as a password of the whole website in front of the store.
@@ -60,7 +68,7 @@ export async function tryCredential(
   const connection: Connection = {
     name: 'credential-check',
     url: url.url,
-    platform: 'self-managed',
+    platform: platformOf(url.url),
     credential,
     customerData: false,
   };

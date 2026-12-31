@@ -28,6 +28,24 @@ not all of them.
 `npx -y storeadmin-bridge config claude-code` prints an entry for an integration: replace its address and its four values with these. For
 several stores, see [the file](../reference/configuration.md#several-stores). Then run `npx -y storeadmin-bridge doctor` with the same settings.
 
+## On the team server
+
+An owner adds the store under **Stores** with the same address, and then one or both of these under **Credentials**. They fit only a store
+on Adobe Commerce as a Cloud Service, and such a store takes no other kind. If `SAB_ALLOWED_STORE_DOMAINS` is set, it must include
+`api.commerce.adobe.com`.
+
+**Shared workspaces** use "Adobe, server to server": the credential of step 1.
+
+**Personal workspaces**: each member signs in with their own Adobe ID, and the store applies their own role.
+
+1. In the Adobe Developer Console, add an **OAuth Web App** credential to a project with the same API.
+2. Register `<SAB_PUBLIC_URL>/account/adobe/callback` as its redirect address. It must be https. The panel shows the exact address.
+3. Add its client id, client secret and organization id as "Adobe app". There is one for each store, and it signs in for nobody by itself.
+4. Members open their workspace under **My workspaces**, then the store login, and choose **Sign in with Adobe ID**.
+
+A member's token ends after a day at most, and then the tools say where to sign in again. Deleting the Adobe app stops new sign-ins, but
+tokens that members already have work until they end. To stop somebody at once, take away their access or delete their store login.
+
 ## What is different
 
 - **CMS pages and blocks** cannot be read: Adobe has no REST service for them. The pack `content` is not offered.

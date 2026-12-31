@@ -258,16 +258,23 @@ export interface PersonalLoginProps extends PageFrame {
   };
   readonly login: {
     readonly state: LoginState;
-    readonly authKind?: 'oauth' | 'bearer' | 'login' | undefined;
+    readonly authKind?: keyof typeof KIND_TEXT | undefined;
     readonly username?: string | undefined;
     readonly hint?: string | undefined;
     readonly expiresAt?: number | undefined;
   };
+  /** The store takes an Adobe ID and nothing else (ADR-0022). */
+  readonly adobe?: 'ready' | 'no-app' | 'no-https' | undefined;
   /** The user name that was typed, when the sign-in was refused. Never a secret. */
   readonly values?: { readonly username?: string } | undefined;
 }
 
-const KIND_TEXT = { oauth: 'integration', bearer: 'bearer token', login: 'admin user' } as const;
+const KIND_TEXT = {
+  oauth: 'integration',
+  bearer: 'bearer token',
+  login: 'admin user',
+  'ims-login': 'Adobe ID',
+} as const;
 
 const SECRET = { type: 'password', required: true, maxlength: 4096 } as const;
 
@@ -291,7 +298,7 @@ export function personalLoginPage(props: PersonalLoginProps): string {
     >
       <PageHeader
         title={`My store login: ${w.name}`}
-        lead="What this workspace signs in to the store with, for you only. Choose one of the three ways below."
+        lead={`What this workspace signs in to the store with, for you only.${props.adobe === undefined ? ' Choose one of the three ways below.' : ''}`}
         actions={
           <LinkButton href={workspacePath(w.slug)} variant="secondary">
             Back to the workspace
@@ -300,6 +307,68 @@ export function personalLoginPage(props: PersonalLoginProps): string {
       />
       <Facts items={facts} />
 
+      {props.adobe === undefined ? (
+        <StoreLogins action={action} csrf={csrf} username={props.values?.username} />
+      ) : (
+        <AdobeLogin state={props.adobe} href={`${workspacePath(w.slug)}/adobe`} />
+      )}
+
+      {login.state === 'none' ? null : (
+        <section aria-labelledby="remove">
+          <h2 id="remove">Remove</h2>
+          <DangerForm
+            action={`${action}/delete`}
+            csrf={csrf}
+            id="delete-login"
+            warning="Delete my store login. Clients using this workspace stop working until I sign in again."
+            submit="Delete my login"
+          />
+        </section>
+      )}
+    </Layout>,
+  );
+}
+
+function AdobeLogin(props: {
+  readonly state: 'ready' | 'no-app' | 'no-https';
+  readonly href: string;
+}): JSX.Element {
+  return (
+    <section aria-labelledby="by-adobe">
+      <h2 id="by-adobe">Adobe ID</h2>
+      {props.state === 'ready' ? (
+        <>
+          <p>
+            You sign in at Adobe and come back here. This server gets a token that acts as you in this store,
+            and never your password. It ends after a day at most; then you sign in again here.
+          </p>
+          <p>
+            <LinkButton href={props.href}>Sign in with Adobe ID</LinkButton>
+          </p>
+        </>
+      ) : (
+        <p class="warning">
+          {props.state === 'no-app'
+            ? 'This store has no Adobe app to sign in with yet. Ask an owner of this server to add one under Credentials.'
+            : 'Adobe only sends people back to an https address, and this server has none. Tell its administrator.'}
+        </p>
+      )}
+      <p class="hint">
+        Adobe Commerce as a Cloud Service is supported experimentally. This project is not affiliated with
+        Adobe.
+      </p>
+    </section>
+  );
+}
+
+function StoreLogins(props: {
+  readonly action: string;
+  readonly csrf: string;
+  readonly username?: string | undefined;
+}): JSX.Element {
+  const { action, csrf } = props;
+  return (
+    <>
       <section aria-labelledby="by-integration">
         <h2 id="by-integration">Integration</h2>
         <p>The four values of an integration made in the store.</p>
@@ -341,7 +410,7 @@ export function personalLoginPage(props: PersonalLoginProps): string {
             maxlength={200}
             autocomplete="off"
             spellcheck={false}
-            value={props.values?.username}
+            value={props.username}
           />
           <TextField name="password" label="Password" {...SECRET} />
           <TextField
@@ -356,20 +425,7 @@ export function personalLoginPage(props: PersonalLoginProps): string {
           <Button>Sign in to the store</Button>
         </Form>
       </section>
-
-      {login.state === 'none' ? null : (
-        <section aria-labelledby="remove">
-          <h2 id="remove">Remove</h2>
-          <DangerForm
-            action={`${action}/delete`}
-            csrf={csrf}
-            id="delete-login"
-            warning="Delete my store login. Clients using this workspace stop working until I sign in again."
-            submit="Delete my login"
-          />
-        </section>
-      )}
-    </Layout>,
+    </>
   );
 }
 

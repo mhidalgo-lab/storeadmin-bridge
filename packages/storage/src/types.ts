@@ -54,7 +54,11 @@ export interface Page<T> {
 /** Owner: everything, including stores, credentials, extensions and admins. Admin: everything else. Member: uses workspaces. */
 export type UserRole = 'owner' | 'admin' | 'member';
 /** The credential kinds of core (ADR-0004). `admin`: only for stores that ask for no one-time code (ADR-0016). */
-export type AuthKind = 'oauth' | 'bearer' | 'admin';
+/**
+ * `ims`: an Adobe server-to-server credential. `ims-app`: the Adobe app with which people sign in with their own Adobe ID;
+ * it never signs in for a workspace, and a store has at most one (ADR-0022).
+ */
+export type AuthKind = 'oauth' | 'bearer' | 'admin' | 'ims' | 'ims-app';
 
 export interface UserRecord {
   readonly id: string;
@@ -103,7 +107,7 @@ export interface CredentialValidation {
 /** `shared`: one credential for everybody. `personal`: each person adds their own store login (ADR-0019). Never changes. */
 export type WorkspaceMode = 'shared' | 'personal';
 /** `login`: the token an admin user of the store got by signing in. The password is never stored. */
-export type PersonalAuthKind = 'oauth' | 'bearer' | 'login';
+export type PersonalAuthKind = 'oauth' | 'bearer' | 'login' | 'ims-login';
 
 /**
  * The store login of one person in one personal workspace. In a table of its own, so that nothing that manages the shared

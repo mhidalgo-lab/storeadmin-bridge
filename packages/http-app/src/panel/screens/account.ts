@@ -13,8 +13,10 @@ import {
   sessionsPage,
   TOKEN_PLACEHOLDER,
 } from '@storeadmin-bridge/admin-ui';
-import type { SessionRecord, TokenRecord, WorkspaceMode } from '@storeadmin-bridge/storage';
+import type { PersonalAuthKind, SessionRecord, TokenRecord, WorkspaceMode } from '@storeadmin-bridge/storage';
+import type { AdobeSignIn } from '../../admin/adobe-id.ts';
 import { oauthServed } from '../../oauth/settings.ts';
+import { adobeScreens } from '../adobe.ts';
 import type { Form, Problem, Screens, View } from '../frame.ts';
 import { clearCookie, html, redirect } from '../http.ts';
 import { after, confirmed, done, frameOf, tokenStatus, wholeNumber } from './common.ts';
@@ -24,7 +26,7 @@ const WORKSPACES = '15';
 const ROWS = '25';
 
 interface Login {
-  readonly authKind: 'oauth' | 'bearer' | 'login';
+  readonly authKind: PersonalAuthKind;
   readonly username?: string;
   readonly hint: string;
   readonly validation?: { readonly status: string };
@@ -38,6 +40,8 @@ interface OwnWorkspace {
   readonly mode: WorkspaceMode;
   readonly storeName?: string;
   readonly login?: Login;
+  /** Its people sign in at Adobe. */
+  readonly adobe?: AdobeSignIn;
 }
 
 function stateOf(login: Login | undefined, now: number): LoginState {
@@ -87,10 +91,11 @@ async function loginPage(
   problem?: Problem,
   username?: string,
 ): Promise<string> {
-  const { slug, name, storeName, login } = workspace;
+  const { slug, name, storeName, login, adobe } = workspace;
   return personalLoginPage({
     ...frameOf(view, problem),
     workspace: { slug, name, ...(storeName === undefined ? {} : { storeName }) },
+    ...(adobe === undefined ? {} : { adobe }),
     login: {
       state: stateOf(login, view.kit.deps.clock.now()),
       ...(login === undefined
@@ -245,6 +250,14 @@ export function accountScreens(on: Screens): void {
       return done(`${pathOf(slug)}/login`, 'login_deleted');
     },
     { again: async (form, problem) => loginPage(form, await workspaceOf(form), problem) },
+  );
+
+  adobeScreens(on, async (view, slug, problem) =>
+    loginPage(
+      view,
+      await view.run<OwnWorkspace>('GET', '/own/workspaces/:slug', { params: { slug } }),
+      problem,
+    ),
   );
 
   on.page('/account/devices', (view) => devices(view));

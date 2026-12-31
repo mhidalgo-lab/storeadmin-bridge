@@ -10,6 +10,7 @@ import {
   storesPage,
 } from '@storeadmin-bridge/admin-ui';
 import type { CredentialRecord } from '@storeadmin-bridge/storage';
+import { ADOBE_CALLBACK } from '../../admin/adobe-id.ts';
 import type { Form, Problem, Screens, View } from '../frame.ts';
 import { confirmed, done, frameOf, type Listed, listed } from './common.ts';
 
@@ -56,6 +57,7 @@ async function newCredential(view: View, problem?: Problem, form?: Form) {
   return credentialCreatePage({
     ...frameOf(view, problem),
     stores: (await allStores(view)).items,
+    adobeCallback: `${view.kit.origin}${ADOBE_CALLBACK}`,
     ...(form === undefined
       ? {}
       : {
@@ -64,6 +66,8 @@ async function newCredential(view: View, problem?: Problem, form?: Form) {
             storeId: form.text('storeId'),
             name: form.text('name'),
             username: form.text('username'),
+            clientId: form.text('clientId'),
+            orgId: form.text('orgId'),
           },
         }),
   });
@@ -79,18 +83,28 @@ const SECRET_FIELDS: Readonly<Record<CredentialKind, readonly string[]>> = {
   oauth: ['consumerKey', 'consumerSecret', 'accessToken', 'accessTokenSecret'],
   bearer: ['token'],
   admin: ['password'],
+  ims: ['clientSecret'],
+  'ims-app': ['clientSecret'],
+};
+/** Not secret, and shown again when the form was refused. */
+const PLAIN_FIELDS: Readonly<Partial<Record<CredentialKind, readonly string[]>>> = {
+  admin: ['username'],
+  ims: ['clientId', 'orgId'],
+  'ims-app': ['clientId', 'orgId'],
 };
 
 /** The body of a secret: only the fields of its kind, exactly as typed. The schema judges them. */
 function secretOf(form: Form): Record<string, unknown> {
   const authKind = form.text('authKind');
-  const names =
+  const kind =
     authKind !== undefined && Object.hasOwn(SECRET_FIELDS, authKind)
-      ? SECRET_FIELDS[authKind as CredentialKind]
-      : [];
+      ? (authKind as CredentialKind)
+      : undefined;
+  const names = kind === undefined ? [] : SECRET_FIELDS[kind];
+  const plain = kind === undefined ? [] : (PLAIN_FIELDS[kind] ?? []);
   return {
     authKind,
-    ...(authKind === 'admin' ? { username: form.text('username') } : {}),
+    ...Object.fromEntries(plain.map((name) => [name, form.text(name)])),
     ...Object.fromEntries(names.map((name) => [name, form.raw(name)])),
   };
 }

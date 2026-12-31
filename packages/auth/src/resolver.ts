@@ -6,7 +6,9 @@ import {
   CONNECTION_NAME_RE,
   type Connection,
   type Credential,
+  fitsPlatform,
   normaliseStoreUrl,
+  platformOf,
   STORE_VIEW_RE,
   type StoreLimit,
 } from '@storeadmin-bridge/core';
@@ -97,12 +99,15 @@ export async function resolveAccess(row: AccessRow, keyring: Keyring, now: numbe
   } catch {
     return invalid('the stored secret cannot be opened');
   }
+  const platform = platformOf(url.url);
+  if (signIn !== undefined && !fitsPlatform(signIn.kind, platform))
+    return invalid('the kind of sign-in does not fit the store');
   const connection: Connection = Object.freeze({
     name: workspace.slug,
     // Changes with every new secret, so that nothing remembered of the old one is used.
     key: credentialKey(row),
     url: url.url,
-    platform: 'self-managed',
+    platform,
     ...(signIn === undefined ? {} : { credential: signIn }),
     ...(workspace.mode === 'personal' ? { personal: true } : {}),
     ...(workspace.storeView === undefined ? {} : { storeView: workspace.storeView }),

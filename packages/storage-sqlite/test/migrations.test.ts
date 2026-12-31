@@ -75,6 +75,7 @@ describe('migrations', () => {
       'oauth_tokens_device',
       'oauth_tokens_grace',
       'tokens_oauth_client',
+      'credentials_store_ims_app',
     ]) {
       expect(idx).toContain(i);
     }

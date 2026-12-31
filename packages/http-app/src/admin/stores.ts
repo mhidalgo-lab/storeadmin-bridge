@@ -2,7 +2,13 @@
 // `/stores` and `/credentials`: what the server connects to. Only an owner changes them (ADR-0016). A secret arrives
 // only in the body that creates or replaces it, is tried, sealed and never returned: a view shows four characters.
 import { type CredentialSecrets, openCredential, sealCredential } from '@storeadmin-bridge/auth';
-import { type Credential, normaliseStoreUrl, Secret } from '@storeadmin-bridge/core';
+import {
+  type Credential,
+  fitsPlatform,
+  normaliseStoreUrl,
+  platformOf,
+  Secret,
+} from '@storeadmin-bridge/core';
 import { type CredentialRecord, newId, type StoreRecord } from '@storeadmin-bridge/storage';
 import type { z } from 'zod';
 import { storeProblems } from '../boot.ts';
@@ -16,7 +22,8 @@ type Given = z.output<typeof SecretReplace>;
 /** The given values as what is sealed and as what a connection signs in with. */
 function secretsOf(given: Given): {
   secrets: CredentialSecrets;
-  credential: Credential;
+  /** Absent: it signs in for nobody by itself, so there is nothing to try. */
+  credential?: Credential;
   username?: string;
 } {
   switch (given.authKind) {
@@ -44,6 +51,16 @@ function secretsOf(given: Given): {
         credential: { kind: 'admin', username: given.username, password: new Secret(given.password) },
         username: given.username,
       };
+    case 'ims':
+    case 'ims-app': {
+      const { authKind: kind, clientId, clientSecret, orgId } = given;
+      return {
+        secrets: { kind, clientId, clientSecret, orgId },
+        ...(kind === 'ims'
+          ? { credential: { kind, clientId, orgId, clientSecret: new Secret(clientSecret) } }
+          : {}),
+      };
+    }
   }
 }
 
@@ -64,12 +81,24 @@ async function credentialOf(q: Req): Promise<CredentialRecord> {
 /** Tries a new secret and seals it for exactly this record. */
 async function sealNew(q: Req, id: string, store: StoreRecord, given: Given) {
   const { secrets, credential, username } = secretsOf(given);
-  const validation = await tryCredential(q, store, credential);
+  const platform = platformOf(store.url);
+  if (!fitsPlatform(given.authKind === 'ims-app' ? 'ims' : given.authKind, platform))
+    throw invalid(
+      'authKind',
+      platform === 'saas'
+        ? 'this store is on Adobe Commerce as a Cloud Service, which only takes "ims" and "ims-app"'
+        : 'an Adobe credential is only for a store on Adobe Commerce as a Cloud Service',
+    );
+  const validation = credential === undefined ? undefined : await tryCredential(q, store, credential);
   // The store may have taken a minute.
   await q.confirm();
   const binding = { id, storeId: store.id, storeUrl: store.url, ...(username ? { username } : {}) };
   const sealed = await sealCredential(q.deps.keyring, binding, secrets, q.deps.random);
-  return { ...sealed, validation, ...(username ? { username } : {}) };
+  return {
+    ...sealed,
+    ...(validation === undefined ? {} : { validation }),
+    ...(username ? { username } : {}),
+  };
 }
 
 export function storeRoutes(route: Route): void {
@@ -149,6 +178,8 @@ export function storeRoutes(route: Route): void {
     { action: 'credential.test', ownerOnly: true, recent: true },
     async (q) => {
       const current = await credentialOf(q);
+      if (current.authKind === 'ims-app')
+        throw invalid('credential', 'an Adobe app is tried when a person signs in with it');
       const store = await storeOf(q, current.storeId);
       let credential: Credential;
       try {

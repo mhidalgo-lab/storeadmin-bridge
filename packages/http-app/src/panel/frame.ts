@@ -99,10 +99,13 @@ export interface View {
   readonly kit: Kit;
   readonly viewer: Viewer;
   readonly userId: string;
+  readonly sessionId: string;
+  readonly request: Request;
   readonly query: URLSearchParams;
   /** The address of this page, to come back to. */
   readonly here: string;
   param(name: string): string;
+  cookie(name: string): string | undefined;
   /** Runs `METHOD /path` of the admin API, or an `/own/` operation, as this person. Throws an `ApiError`. */
   run<T = unknown>(method: Method, path: string, input?: RunInput): Promise<T>;
 }
@@ -231,9 +234,12 @@ export function createScreens(app: PanelApp, kit: Kit): Screens {
       kit,
       viewer: viewerOf(live),
       userId: live.user.id,
+      sessionId: live.session.id,
+      request: c.req.raw,
       query: new URL(c.req.url).searchParams,
       here: pathOf(c),
       param: (name) => c.req.param(name) ?? '',
+      cookie: (name) => readCookie(c.req.raw, name),
       async run<T>(method: Method, path: string, input: RunInput = {}): Promise<T> {
         const op = all.get(`${method} ${path}`);
         if (op === undefined) throw new Error(`no such operation: ${method} ${path}`);

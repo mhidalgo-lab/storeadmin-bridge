@@ -3,6 +3,42 @@
 
 import { describe, expect, it } from 'vitest';
 import { createSqlStorage, MIGRATIONS, SCHEMA_VERSION, type SqlDriver } from '../src/index.ts';
+import { mapDbError } from '../src/sql.ts';
+
+/** A database as the release of `version` left it. */
+async function released(d: SqlDriver, version: number): Promise<void> {
+  await d.run({
+    sql: 'CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)',
+  });
+  for (const m of MIGRATIONS.filter((x) => x.version <= version))
+    await d.batch([
+      ...m.statements.map((sql) => ({ sql })),
+      { sql: 'INSERT INTO schema_migrations (version, applied_at) VALUES (?, 0)', params: [m.version] },
+    ]);
+}
+
+/** Every row of every table, and what the schema says about columns, keys and indexes. */
+async function snapshot(d: SqlDriver) {
+  const all = (sql: string) => d.all({ sql });
+  // D1 keeps tables of its own, which it does not let be read.
+  const ours = (await all('SELECT type, name, sql FROM sqlite_master ORDER BY name')).filter(
+    (r) => !/^(sqlite_|_cf_)/.test(String(r['name'])) && r['name'] !== 'schema_migrations',
+  );
+  const tables: Record<string, unknown> = {};
+  for (const r of ours.filter((x) => x['type'] === 'table')) {
+    const t = String(r['name']);
+    tables[t] = {
+      rows: await all(`SELECT * FROM ${t} ORDER BY 1, 2`),
+      columns: await all(`PRAGMA table_info(${t})`),
+      keys: (await all(`PRAGMA foreign_key_list(${t})`))
+        .map((k) => `${k['from']}>${k['table']}.${k['to']}`)
+        .sort(),
+    };
+  }
+  const named = (type: string) =>
+    Object.fromEntries(ours.filter((r) => r['type'] === type).map((r) => [String(r['name']), r['sql']]));
+  return { tables, indexes: named('index'), triggers: Object.keys(named('trigger')) };
+}
 
 export function describeUpgradeContract(name: string, empty: () => Promise<SqlDriver>): void {
   describe(`upgrade: ${name}`, () => {
@@ -170,6 +206,103 @@ export function describeUpgradeContract(name: string, empty: () => Promise<SqlDr
       await expect(d.run({ sql: `UPDATE tokens SET oauth_client_id = 'ocl_none'` })).rejects.toThrow(
         /FOREIGN KEY/,
       );
+      await s.close();
+    });
+
+    it('step 4 adds the Adobe kinds to a database in use at version 3, keeping everything', async () => {
+      const d = await empty();
+      await released(d, 3);
+      const hex = (n: number): string => n.toString(16).padStart(64, '0');
+      const sealed = '{"v":1,"kv":1,"dk":"a","iv":"b","ct":"c"}';
+      const digest = (n: number) => `sha256:${String(n).repeat(64)}`;
+      const client = 'https://client.example.test';
+      for (const sql of [
+        `INSERT INTO users VALUES ('usr_a', 'Ada', 'ada@example.com', 'owner', 1, NULL)`,
+        `INSERT INTO users VALUES ('usr_b', 'Bo', 'bo@example.com', 'member', 2, NULL)`,
+        `INSERT INTO identities VALUES ('idn_a', 'usr_a', 'github', 'sub-1', 'ada@example.com', 1, 2)`,
+        `INSERT INTO sessions VALUES ('ses_a', 'usr_a', 'idn_a', 'github', '${hex(9)}', 1, 1, 1, 99)`,
+        `INSERT INTO stores VALUES ('sto_a', 'a', 'https://a.example.com/', 1)`,
+        `INSERT INTO stores VALUES ('sto_b', 'b', 'https://b.example.com/', 2)`,
+        `INSERT INTO credentials VALUES ('crd_a', 'sto_a', 'ops', 'bearer', NULL, '${sealed}', 1, 'abcd', 3, '{"checkedAt":1,"status":"ok"}', 1)`,
+        `INSERT INTO credentials VALUES ('crd_b', 'sto_a', 'adm', 'admin', 'robot', '${sealed}', 2, '…', 1, NULL, 2)`,
+        `INSERT INTO credentials VALUES ('crd_c', 'sto_b', 'ops', 'oauth', NULL, '${sealed}', 1, 'wxyz', 1, NULL, 3)`,
+        `INSERT INTO workspaces (id, slug, name, store_id, mode, credential_id, store_view, packs, customer_data, created_at) VALUES
+          ('wsp_a', 'one', 'One', 'sto_a', 'shared', 'crd_a', 'en', '["sales"]', 1, 1),
+          ('wsp_b', 'two', 'Two', 'sto_a', 'shared', 'crd_a', NULL, '[]', 0, 2),
+          ('wsp_c', 'three', 'Three', 'sto_b', 'shared', 'crd_c', NULL, '[]', 0, 3),
+          ('wsp_p', 'own', 'Own', 'sto_a', 'personal', NULL, NULL, '[]', 0, 4)`,
+        `INSERT INTO extension_versions VALUES ('${digest(1)}', 'wishlist', '1.0.0', 'W', '{}', 1, NULL)`,
+        `INSERT INTO extension_versions VALUES ('${digest(2)}', 'wishlist', '1.0.1', 'W', '{}', 2, NULL)`,
+        `INSERT INTO workspace_extensions VALUES ('wsp_a', 'wishlist', '${digest(2)}', '${digest(1)}', 5)`,
+        `INSERT INTO grants VALUES ('grt_a', 'wsp_a', 'usr_a', '["sales"]', 1, '["base"]', '[]', 1)`,
+        `INSERT INTO grants VALUES ('grt_p', 'wsp_p', 'usr_a', '[]', 0, NULL, NULL, 2)`,
+        `INSERT INTO grants VALUES ('grt_q', 'wsp_p', 'usr_b', '[]', 0, NULL, NULL, 3)`,
+        `INSERT INTO grant_extensions VALUES ('grt_a', 'wsp_a', 'wishlist')`,
+        `INSERT INTO personal_credentials (id, workspace_id, user_id, store_id, auth_kind, username, sealed, kv, hint, revision, validation, expires_at, created_at, updated_at) VALUES
+          ('pcr_a', 'wsp_p', 'usr_a', 'sto_a', 'login', 'jane', '${sealed}', 1, '…', 2, '{"checkedAt":1,"status":"ok"}', 500, 1, 2),
+          ('pcr_b', 'wsp_p', 'usr_b', 'sto_a', 'bearer', NULL, '${sealed}', 2, 'abcd', 1, NULL, NULL, 3, 3)`,
+        `INSERT INTO oauth_clients VALUES ('ocl_a', '${client}/meta.json', 'cimd', 'App', '["${client}/cb"]', 'none', NULL, 1, 2, 1, 3, NULL)`,
+        `INSERT INTO tokens VALUES ('tkn_a', 'device', 'usr_a', 'wsp_a', 'laptop', '${hex(1)}', 'usr_a', 1, 1, NULL, NULL, 4, NULL)`,
+        `INSERT INTO tokens VALUES ('tkn_b', 'device', 'usr_a', 'wsp_p', 'app', '${hex(2)}', 'usr_a', 0, 2, 99, NULL, NULL, 'ocl_a')`,
+        `INSERT INTO oauth_codes VALUES ('${hex(3)}', 'tkn_b', 'ocl_a', '${client}/cb', 'r', 'c', 9, NULL)`,
+        `INSERT INTO oauth_tokens VALUES ('${hex(4)}', 'refresh', 'tkn_b', 'ocl_a', 1, 9, 2, 'sealed', 3)`,
+        `INSERT INTO store_profiles VALUES ('wsp_a', 'crd_a', 3, '{}', 1)`,
+        `INSERT INTO store_profiles VALUES ('wsp_p', 'pcr_a', 2, '{}', 1)`,
+        `INSERT INTO audit (at, kind, action, outcome) VALUES (1, 'admin', 'x', 'ok')`,
+        `INSERT INTO settings VALUES ('k', 'v')`,
+      ])
+        await d.run({ sql });
+      const before = await snapshot(d);
+
+      const s = createSqlStorage(d);
+      expect(await s.migrate()).toEqual({ from: 3, to: SCHEMA_VERSION });
+
+      const after = await snapshot(d);
+      const { credentials_store_ims_app: added, ...kept } = after.indexes;
+      expect(added).toBeDefined();
+      expect(kept).toEqual(before.indexes);
+      expect(after.tables).toEqual(before.tables);
+      expect(after.triggers).toEqual(['workspaces_insert_no_ims_app', 'workspaces_update_no_ims_app']);
+      expect(await d.all({ sql: 'PRAGMA foreign_key_check' })).toEqual([]);
+      expect((await s.access(hex(1), 'one', 10))?.credential?.id).toBe('crd_a');
+      expect((await s.access(hex(2), 'own', 10))?.personal?.id).toBe('pcr_a');
+
+      const run = (sql: string) => d.run({ sql });
+      const fail = async (sql: string, why: RegExp) => expect(run(sql)).rejects.toThrow(why);
+      // The keys of both rebuilt tables hold, from them and to them.
+      await fail(`DELETE FROM credentials WHERE id = 'crd_a'`, /FOREIGN KEY/);
+      await fail(`UPDATE workspaces SET credential_id = 'crd_c' WHERE id = 'wsp_a'`, /FOREIGN KEY/);
+      await fail(`UPDATE personal_credentials SET workspace_id = 'wsp_a' WHERE id = 'pcr_a'`, /FOREIGN KEY/);
+      await fail(`DELETE FROM grants WHERE id = 'grt_p'`, /FOREIGN KEY/);
+
+      const cred = (id: string, kind: string, username = 'NULL', store = 'sto_a') =>
+        `INSERT INTO credentials VALUES ('${id}', '${store}', '${id}', '${kind}', ${username}, '{}', 1, 'h', 1, NULL, 1)`;
+      await run(cred('crd_ims', 'ims'));
+      await run(cred('crd_app', 'ims-app'));
+      await run(cred('crd_app_b', 'ims-app', 'NULL', 'sto_b'));
+      await fail(cred('crd_app_2', 'ims-app'), /UNIQUE/);
+      await fail(cred('crd_x', 'ims', `'robot'`), /CHECK/);
+      await fail(cred('crd_y', 'admin'), /CHECK/);
+      await fail(cred('crd_z', 'ims-login'), /CHECK/);
+      await run(`UPDATE workspaces SET credential_id = 'crd_ims' WHERE id = 'wsp_b'`);
+
+      const raw = await run(`UPDATE workspaces SET credential_id = 'crd_app' WHERE id = 'wsp_a'`).catch(
+        (e: unknown) => e,
+      );
+      expect(mapDbError(raw, undefined)).toMatchObject({ code: 'conflict' });
+      await fail(
+        `INSERT INTO workspaces (id, slug, name, store_id, mode, credential_id, packs, customer_data, created_at)
+          VALUES ('wsp_n', 'new', 'N', 'sto_a', 'shared', 'crd_app', '[]', 0, 1)`,
+        /ims-app/,
+      );
+
+      const login = (kind: string, username: string, until: string) =>
+        `UPDATE personal_credentials SET auth_kind = '${kind}', username = ${username}, expires_at = ${until} WHERE id = 'pcr_a'`;
+      await run(login('ims-login', 'NULL', '7'));
+      await fail(login('ims-login', `'jane'`, '7'), /CHECK/);
+      await fail(login('bearer', 'NULL', '7'), /CHECK/);
+      await fail(login('login', 'NULL', '7'), /CHECK/);
+      await fail(login('ims-app', 'NULL', 'NULL'), /CHECK/);
       await s.close();
     });
   });

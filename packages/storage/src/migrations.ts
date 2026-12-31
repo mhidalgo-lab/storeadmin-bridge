@@ -393,6 +393,87 @@ export const MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX tokens_oauth_client ON tokens (oauth_client_id)`,
     ],
   },
+  {
+    // ADR-0022: the kinds of Adobe credentials. SQLite cannot change a CHECK, so both credential tables are rebuilt.
+    version: 4,
+    statements: [
+      // Only workspaces refers to credentials. Its shared rows let go of theirs while the table is rebuilt (see step 2
+      // for why nothing may refer to a table that is dropped): as personal ones they pass the CHECK, and no login can
+      // appear for them inside this transaction.
+      `CREATE TABLE workspaces_save AS SELECT id, credential_id FROM workspaces WHERE mode = 'shared'`,
+      `UPDATE workspaces SET mode = 'personal', credential_id = NULL WHERE mode = 'shared'`,
+      `CREATE TABLE credentials_new (
+        id TEXT PRIMARY KEY NOT NULL,
+        store_id TEXT NOT NULL REFERENCES stores (id),
+        name TEXT NOT NULL,
+        auth_kind TEXT NOT NULL CHECK (auth_kind IN ('oauth','bearer','admin','ims','ims-app')),
+        username TEXT,
+        sealed TEXT NOT NULL,
+        kv INTEGER NOT NULL,
+        hint TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK (revision >= 1),
+        validation TEXT,
+        created_at INTEGER NOT NULL,
+        CHECK ((auth_kind = 'admin') = (username IS NOT NULL))
+      )`,
+      `INSERT INTO credentials_new (id, store_id, name, auth_kind, username, sealed, kv, hint, revision, validation, created_at)
+        SELECT id, store_id, name, auth_kind, username, sealed, kv, hint, revision, validation, created_at FROM credentials`,
+      `DROP TABLE credentials`,
+      `ALTER TABLE credentials_new RENAME TO credentials`,
+      `CREATE UNIQUE INDEX credentials_store_name ON credentials (store_id, name)`,
+      `CREATE UNIQUE INDEX credentials_id_store ON credentials (id, store_id)`,
+      `CREATE INDEX credentials_kv ON credentials (kv, created_at, id)`,
+      `CREATE INDEX credentials_page ON credentials (created_at, id)`,
+      // One Adobe app per store: the sign-in of a person has no way to choose.
+      `CREATE UNIQUE INDEX credentials_store_ims_app ON credentials (store_id) WHERE auth_kind = 'ims-app'`,
+      `UPDATE workspaces SET mode = 'shared', credential_id = (SELECT s.credential_id FROM workspaces_save s WHERE s.id = workspaces.id)
+        WHERE id IN (SELECT id FROM workspaces_save)`,
+      `DROP TABLE workspaces_save`,
+
+      // An Adobe app is for the sign-in of people, never the credential of a workspace. A later step that rebuilds
+      // either table drops these two first and creates them again: dropping workspaces takes them with it, and a
+      // rename fails while one of them names a table that is gone.
+      `CREATE TRIGGER workspaces_insert_no_ims_app BEFORE INSERT ON workspaces
+        WHEN EXISTS (SELECT 1 FROM credentials WHERE id = NEW.credential_id AND auth_kind = 'ims-app')
+        BEGIN SELECT RAISE(ABORT, 'an ims-app credential cannot sign in for a workspace'); END`,
+      `CREATE TRIGGER workspaces_update_no_ims_app BEFORE UPDATE OF credential_id ON workspaces
+        WHEN EXISTS (SELECT 1 FROM credentials WHERE id = NEW.credential_id AND auth_kind = 'ims-app')
+        BEGIN SELECT RAISE(ABORT, 'an ims-app credential cannot sign in for a workspace'); END`,
+
+      // Nothing refers to personal_credentials.
+      `CREATE TABLE personal_credentials_new (
+        id TEXT PRIMARY KEY NOT NULL,
+        workspace_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        store_id TEXT NOT NULL,
+        mode TEXT NOT NULL DEFAULT 'personal' CHECK (mode = 'personal'),
+        auth_kind TEXT NOT NULL CHECK (auth_kind IN ('oauth','bearer','login','ims-login')),
+        username TEXT,
+        sealed TEXT NOT NULL,
+        kv INTEGER NOT NULL,
+        hint TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK (revision >= 1),
+        validation TEXT,
+        expires_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        CHECK ((auth_kind = 'login') = (username IS NOT NULL)),
+        CHECK (auth_kind IN ('login','ims-login') OR expires_at IS NULL),
+        FOREIGN KEY (workspace_id, store_id, mode) REFERENCES workspaces (id, store_id, mode),
+        FOREIGN KEY (workspace_id, user_id) REFERENCES grants (workspace_id, user_id)
+      )`,
+      `INSERT INTO personal_credentials_new (id, workspace_id, user_id, store_id, mode, auth_kind, username, sealed, kv, hint,
+        revision, validation, expires_at, created_at, updated_at)
+        SELECT id, workspace_id, user_id, store_id, mode, auth_kind, username, sealed, kv, hint,
+        revision, validation, expires_at, created_at, updated_at FROM personal_credentials`,
+      `DROP TABLE personal_credentials`,
+      `ALTER TABLE personal_credentials_new RENAME TO personal_credentials`,
+      `CREATE UNIQUE INDEX personal_credentials_workspace_user ON personal_credentials (workspace_id, user_id)`,
+      `CREATE INDEX personal_credentials_user ON personal_credentials (user_id)`,
+      `CREATE INDEX personal_credentials_kv ON personal_credentials (kv, created_at, id)`,
+      `CREATE INDEX personal_credentials_page ON personal_credentials (created_at, id)`,
+    ],
+  },
 ];
 
 export const SCHEMA_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

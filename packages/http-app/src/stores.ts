@@ -6,7 +6,9 @@ import {
   createStores,
   createUpstreamGate,
   DEFAULT_LEASE_TTL_MS,
+  exchangeImsCode,
   type GatePolicy,
+  type ImsClient,
   LimiterPool,
   type LoginTurns,
   MAX_GATE_WAIT_MS,
@@ -33,6 +35,8 @@ export interface StoreAccess {
     connection: Connection,
     login: { readonly username: string; readonly password: Secret; readonly code?: string },
   ): Promise<SignInResult>;
+  /** The token of a person who comes back from Adobe, once. Nothing of it is kept. */
+  exchangeAdobeCode(client: ImsClient, code: string): Promise<SignInResult>;
   /** The password of this revision may be sent again: a try has worked, or the revision is gone. */
   forgetRefusal(credential: { readonly id: string; readonly revision: number }): Promise<void>;
   /** What a tool call gets besides its stores. Made for each call, because its gate may count what the call spends. */
@@ -150,6 +154,12 @@ export function createStoreAccess(deps: AppDeps): StoreAccess {
       createStores([connection], connection.name, { fetch, awaitsOthers: !alone, loginHint }),
     signIn: (connection, login) =>
       signInAdmin(connection, login, { fetch, timeoutMs: config.limits.requestTimeoutMs }),
+    exchangeAdobeCode: (client, code) =>
+      exchangeImsCode(client, code, {
+        fetch,
+        timeoutMs: config.limits.requestTimeoutMs,
+        now: clock.now(),
+      }),
     async forgetRefusal({ id, revision }) {
       const key = `${id}:${revision}`;
       signIns.set(key, new SignInState());
