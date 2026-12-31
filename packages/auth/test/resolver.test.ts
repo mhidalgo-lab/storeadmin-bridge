@@ -235,6 +235,51 @@ describe('resolveAccess', () => {
   });
 });
 
+describe('resolveAccess and changes', () => {
+  const on: Over = {
+    workspace: { writes: true },
+    grant: { writes: true },
+    token: { writes: true },
+    extensions: [{ ...pinned('shipping-notes'), writes: true }, pinned('reviews')],
+  };
+  const writes = async (over: Over, deployment?: { experimental: boolean }) =>
+    (await resolveAccess(await row(over), keyring, NOW, deployment)).connection.writes;
+  const host = { experimental: false };
+
+  it('allows them only when the deployment, workspace, grant and token all do', async () => {
+    expect(await writes(on, host)).toEqual({ extensions: ['shipping-notes'] });
+    expect(await writes(on)).toBeUndefined();
+    for (const over of [
+      { workspace: { writes: false } },
+      { grant: { writes: false } },
+      { token: { writes: false } },
+      // Absent is off.
+      { token: {} },
+    ])
+      expect(await writes({ ...on, ...over }, host)).toBeUndefined();
+  });
+
+  it('needs two more switches for a store on the Cloud Service', async () => {
+    const saas: Over = {
+      ...on,
+      store: { url: 'https://na1-sandbox.api.commerce.adobe.com/T3nant1d' },
+      workspace: { writes: true, writesExperimental: true },
+    };
+    const open = async (over: Over, deployment: { experimental: boolean }) => {
+      const got = await row(over);
+      const { credential: _, ...rest } = got;
+      const ws = { ...rest.workspace, mode: 'personal' as const };
+      const { credentialId: __, ...personal } = ws;
+      return (await resolveAccess({ ...rest, workspace: personal }, keyring, NOW, deployment)).connection;
+    };
+    const allowed = { experimental: true };
+    const own = { ...saas, token: { writes: true, issuedBy: 'usr_1' } };
+    expect((await open(own, allowed)).writes).toEqual({ experimental: true, extensions: ['shipping-notes'] });
+    expect((await open(own, host)).writes).toBeUndefined();
+    expect((await open({ ...own, workspace: { writes: true } }, allowed)).writes).toBeUndefined();
+  });
+});
+
 describe('sealed credentials', () => {
   it('open only for the record, store, address, kind and user they were sealed for', async () => {
     const binding = { id: ID, ...STORE, username: 'reader' };

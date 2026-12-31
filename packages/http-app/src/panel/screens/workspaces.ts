@@ -54,6 +54,7 @@ async function rowsOf(view: View, workspaces: readonly WorkspaceRecord[]): Promi
     storeName: stores.find((s) => s.id === w.storeId)?.name ?? w.storeId,
     credentialName: credentials.find((c) => c.id === w.credentialId)?.name,
     customerData: w.customerData,
+    writes: w.writes,
   }));
 }
 
@@ -95,6 +96,9 @@ async function newWorkspace(view: View, problem?: Problem, form?: Form): Promise
             storeView: form.text('storeView'),
             packs: form.list('packs'),
             customerData: form.checked('customerData'),
+            writes: form.checked('writes'),
+            writesExperimental: form.checked('writesExperimental'),
+            writeApproval: form.text('writeApproval'),
           },
         }),
   });
@@ -124,6 +128,7 @@ function extensionItems(
             on: {
               version: current.version,
               digest: current.digest,
+              writes: current.writes,
               // One whose names clash is left out of the list of tools.
               tools: size?.tools ?? [],
               characters: size?.characters ?? 0,
@@ -173,6 +178,9 @@ async function detail(view: View, id: string, problem?: Problem, typed?: Form): 
       storeName: store.name,
       credentialName: credentials.find((c) => c.id === workspace.credentialId)?.name,
       customerData: workspace.customerData,
+      writes: workspace.writes,
+      writesExperimental: workspace.writesExperimental,
+      writeApproval: workspace.writeApproval,
       storeView: typed === undefined ? workspace.storeView : typed.text('storeView'),
       credentialId: workspace.credentialId,
       createdAt: workspace.createdAt,
@@ -188,9 +196,11 @@ async function detail(view: View, id: string, problem?: Problem, typed?: Form): 
       name: byId.get(g.userId)?.name ?? g.userId,
       email: byId.get(g.userId)?.email ?? '',
       customerData: g.customerData,
+      writes: g.writes,
       limited: g.storeLimit !== undefined,
     })),
     morePeople: grants.more,
+    serverWrites: view.kit.deps.config.writes !== undefined,
     // With more grants than were read, somebody here may have one: their page shows it then.
     others: users
       .filter((u) => !holders.has(u.id) && u.disabledAt === undefined)
@@ -216,6 +226,9 @@ export function workspaceScreens(on: Screens): void {
           ...(form.text('storeView') === undefined ? {} : { storeView: form.text('storeView') }),
           packs: form.list('packs'),
           customerData: form.checked('customerData'),
+          writes: form.checked('writes'),
+          writesExperimental: form.checked('writesExperimental'),
+          writeApproval: form.text('writeApproval'),
           ...(personal
             ? { mode: 'personal', storeId: form.text('storeId') }
             : { credentialId: form.text('credentialId') }),
@@ -234,6 +247,11 @@ export function workspaceScreens(on: Screens): void {
     async (form) => {
       const credentialId = form.text('credentialId');
       const customerData = changedBox(form, 'customerData');
+      const writes = changedBox(form, 'writes');
+      const writesExperimental = changedBox(form, 'writesExperimental');
+      // A select that was not offered or is as the page showed it says nothing.
+      const writeApproval = form.text('writeApproval');
+      const approvalWas = form.text('writeApprovalWas');
       await form.run('PATCH', '/workspaces/:id', {
         params: paramsOf(form),
         body: {
@@ -241,6 +259,11 @@ export function workspaceScreens(on: Screens): void {
           storeView: form.text('storeView') ?? null,
           ...(credentialId === undefined ? {} : { credentialId }),
           ...(customerData === undefined ? {} : { customerData }),
+          ...(writes === undefined ? {} : { writes }),
+          ...(writesExperimental === undefined ? {} : { writesExperimental }),
+          ...(writeApproval === undefined || approvalWas === undefined || writeApproval === approvalWas
+            ? {}
+            : { writeApproval }),
         },
       });
       return done(pathOf(form.param('id')), 'saved');
@@ -286,6 +309,18 @@ export function workspaceScreens(on: Screens): void {
       await form.run('PUT', '/workspaces/:id/extensions/:extensionId', {
         params: paramsOf(form),
         body: { digest: form.text('digest'), expect: form.text('expect') ?? null },
+      });
+      return done(pathOf(form.param('id')), 'saved');
+    },
+    { again },
+  );
+
+  on.form(
+    `${WORKSPACES}/:id/extensions/:extensionId/writes`,
+    async (form) => {
+      await form.run('PUT', '/workspaces/:id/extensions/:extensionId/writes', {
+        params: paramsOf(form),
+        body: { digest: form.text('digest'), writes: form.text('writes') === 'on' },
       });
       return done(pathOf(form.param('id')), 'saved');
     },

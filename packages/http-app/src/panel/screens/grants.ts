@@ -61,6 +61,7 @@ async function page(
             packs: typed.list('packs'),
             extensions: typed.list('extensions'),
             customerData: typed.checked('customerData'),
+            writes: typed.checked('writes'),
             ...(limit ? { storeLimit: limit } : {}),
           },
         }),
@@ -85,6 +86,7 @@ export function grantScreens(on: Screens): void {
           packs: form.list('packs'),
           extensions: form.list('extensions'),
           customerData: form.checked('customerData'),
+          writes: form.checked('writes'),
           ...(storeLimit ? { storeLimit } : {}),
         },
       });
@@ -109,12 +111,14 @@ export function grantScreens(on: Screens): void {
       const grant = await current(form);
       const storeLimit = limitOf(form);
       const customerData = changedBox(form, 'customerData');
+      const writes = changedBox(form, 'writes');
       await form.run('PATCH', '/grants/:id', {
         params: { id: grant.id },
         body: {
           packs: form.list('packs'),
           extensions: form.list('extensions'),
           ...(customerData === undefined ? {} : { customerData }),
+          ...(writes === undefined ? {} : { writes }),
           ...(storeLimit === undefined ? {} : { storeLimit }),
         },
       });

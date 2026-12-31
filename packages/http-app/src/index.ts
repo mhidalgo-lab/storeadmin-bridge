@@ -19,7 +19,9 @@ export {
   DEFAULT_MAX_REQUEST_BYTES,
   DEFAULT_RATE_LIMITS,
   DEFAULT_REQUEST_TIMEOUT_MS,
+  DEFAULT_WRITE_LIMIT_SERVER,
   type RateLimits,
+  type WritesConfig,
 } from './deps.ts';
 export {
   busy,

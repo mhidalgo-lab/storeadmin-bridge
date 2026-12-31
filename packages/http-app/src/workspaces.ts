@@ -52,7 +52,7 @@ export function createWorkspaces(deps: AppDeps, access: StoreAccess): Workspaces
       let state = kept.get(key);
       if (state === undefined) {
         // Nothing of one person stays in what everybody of the workspace shares.
-        const { packs: _p, extensions: _e, storeLimit: _l, ...rest } = connection;
+        const { packs: _p, extensions: _e, storeLimit: _l, writes: _w, ...rest } = connection;
         const shared = { ...rest, customerData: false };
         const profiles = new Profiles({
           gate: () => access.callExtras().gate,

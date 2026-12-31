@@ -6,6 +6,7 @@ import { Hono } from 'hono';
 import type { AppDeps } from '../deps.ts';
 import { errorResponse } from '../http.ts';
 import type { AppServices } from '../services.ts';
+import { approvalRoutes } from './approvals.ts';
 import { auditRoutes } from './audit.ts';
 import { extensionRoutes } from './extensions.ts';
 import type { Operation, Route } from './frame.ts';
@@ -38,6 +39,7 @@ export function operations(): ReadonlyMap<string, Operation> {
   keyRotationRoutes(route);
   oauthRoutes(route);
   ownRoutes(route);
+  approvalRoutes(route);
   return all;
 }
 

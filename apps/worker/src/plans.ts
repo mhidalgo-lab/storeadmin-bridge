@@ -25,6 +25,8 @@ export const D1_COST = Object.freeze({
   perRefusal: 2,
   /** A sign-in of an admin user: its turn taken and given back. */
   perSignIn: 2,
+  /** What a call of a write tool adds at most: the pending write read, approved, claimed and finished. */
+  perWrite: 5,
 });
 
 /** A request to the store with its calls to D1. */
@@ -77,11 +79,24 @@ export function derivedCallBudget(plan: PlanName, gate: PlanGate): number {
   return budget;
 }
 
+/** The most store requests a write tool may declare: what it plans with, the write and what it reads back. */
+export function derivedWriteCost(plan: PlanName, gate: PlanGate): number {
+  let cost = 0;
+  while (
+    cost < derivedCallBudget(plan, gate) &&
+    heaviestCall(plan, cost + 1, gate) + D1_COST.perWrite <= SUBREQUESTS[plan] - RESERVE
+  )
+    cost++;
+  return cost;
+}
+
 export interface PlanPreset {
   readonly name: PlanName;
   /** Default and most of `SAB_CALL_BUDGET`. Tools that need more requests are not offered. */
   readonly callBudget: number;
   readonly maxCallBudget: number;
+  /** The most a write tool may declare and still be offered. */
+  readonly writeToolCost: number;
   /** Waiting for a slot. */
   readonly gate: PlanGate;
   /** Most bytes of one answer of a store. Reading JSON costs CPU, and Free has 10 ms. */
@@ -99,6 +114,7 @@ export const PLANS: Readonly<Record<PlanName, PlanPreset>> = Object.freeze({
     name: 'free',
     callBudget: derivedCallBudget('free', FREE_GATE),
     maxCallBudget: derivedCallBudget('free', FREE_GATE),
+    writeToolCost: derivedWriteCost('free', FREE_GATE),
     gate: FREE_GATE,
     responseBytes: FREE_BYTES,
     // The list of endpoints is megabytes of JSON.
@@ -108,6 +124,7 @@ export const PLANS: Readonly<Record<PlanName, PlanPreset>> = Object.freeze({
     name: 'paid',
     callBudget: DEFAULT_LIMITS.callBudget,
     maxCallBudget: derivedCallBudget('paid', PAID_GATE),
+    writeToolCost: derivedWriteCost('paid', PAID_GATE),
     gate: PAID_GATE,
     responseBytes: DEFAULT_LIMITS.maxResponseBytes,
   },

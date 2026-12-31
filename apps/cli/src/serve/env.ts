@@ -16,9 +16,10 @@ import {
   DEFAULT_MAX_REQUEST_BYTES,
   DEFAULT_RATE_LIMITS,
   DEFAULT_REQUEST_TIMEOUT_MS,
+  DEFAULT_WRITE_LIMIT_SERVER,
   isAllowedDomain,
 } from '@storeadmin-bridge/http-app';
-import { ConfigError, type Env, int, oneOf, present } from '../config.ts';
+import { ConfigError, type Env, int, oneOf, present, writeLimitsFrom } from '../config.ts';
 import { type Cidr, parseTrustedProxies } from './client-address.ts';
 
 export const SERVE_ENV_KEYS = [
@@ -35,6 +36,12 @@ export const SERVE_ENV_KEYS = [
   'SAB_CALL_BUDGET',
   'SAB_CONCURRENCY',
   'SAB_LOG_LEVEL',
+  // Changes that a person approves (ADR-0023).
+  'SAB_WRITES',
+  'SAB_WRITES_EXPERIMENTAL',
+  'SAB_WRITE_LIMIT',
+  'SAB_WRITE_LIMIT_SERVER',
+  'SAB_WRITE_PRICE_CHANGE_PCT',
   // Sign-in with identity providers (ADR-0019).
   ...IDENTITY_ENV_KEYS,
   // OAuth for MCP clients (ADR-0020).
@@ -82,6 +89,17 @@ export function parsePublicUrlSetting(value: string): string {
 
 function flag(env: Env, name: string): boolean {
   return oneOf(name, env[name], ['true', 'false'], 'false') === 'true';
+}
+
+/** Absent: no change can be made. The other settings say something only when changes are on. */
+function writesFrom(env: Env): Pick<AppConfig, 'writes'> {
+  const on = flag(env, 'SAB_WRITES');
+  const experimental = flag(env, 'SAB_WRITES_EXPERIMENTAL');
+  // Checked also when off, so that a mistake does not wait for the day changes are switched on.
+  const { perDay, priceChangePct } = writeLimitsFrom(env);
+  const perServer = int(env, 'SAB_WRITE_LIMIT_SERVER', DEFAULT_WRITE_LIMIT_SERVER, 10_000);
+  if (experimental && !on) throw new ConfigError('SAB_WRITES_EXPERIMENTAL=true needs SAB_WRITES=true.');
+  return on ? { writes: { experimental, perGrant: perDay, perServer, priceChangePct } } : {};
 }
 
 const list = (value: string | undefined): string[] =>
@@ -140,6 +158,7 @@ export function parseServeEnv(env: Env): ServeConfig {
     requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
     rateLimits: DEFAULT_RATE_LIMITS,
     auditRetentionDays: int(env, 'SAB_AUDIT_RETENTION_DAYS', 90, 3650),
+    ...writesFrom(env),
   };
   return {
     database: database.trim(),

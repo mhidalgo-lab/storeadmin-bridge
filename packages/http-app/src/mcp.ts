@@ -56,6 +56,7 @@ import { issuedHere } from './oauth/issued.ts';
 import { oauthServed } from './oauth/settings.ts';
 import { capResponse, failureBucket, parsePublicUrl } from './security.ts';
 import { type AppServices, WINDOW_MS } from './services.ts';
+import { storageWriteApprovals } from './writes.ts';
 
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 
@@ -316,7 +317,12 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
     let access: ResolvedAccess;
     let registry: ToolRegistry;
     try {
-      access = await resolveAccess(row, deps.keyring, now);
+      access = await resolveAccess(
+        row,
+        deps.keyring,
+        now,
+        config.writes === undefined ? undefined : { experimental: config.writes.experimental === true },
+      );
       if (storeUrlProblems(access.connection.url, config).length > 0)
         throw new ResolveError('invalid-connection', 'The store is outside this server’s policy.');
       registry = await services.registries.for(
@@ -348,9 +354,40 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
       maxCost: config.limits.callBudget,
     });
     // Without the tools that cannot keep to a store limit, for a person who has one.
-    const offered = toolset.offered();
+    const most = config.writes?.maxToolCost;
+    const offered = toolset
+      .offered()
+      .filter((t) => t.write === undefined || most === undefined || t.cost <= most);
     const names = new Set(offered.map((t) => t.name));
     const requestId = newRequestId(deps.random);
+    // Only for a connection that may change something.
+    const writes =
+      connection.writes === undefined
+        ? undefined
+        : storageWriteApprovals({
+            storage,
+            config,
+            clock,
+            random: deps.random,
+            caller: {
+              userId: access.userId,
+              tokenId: access.tokenId,
+              workspaceId: access.workspaceId,
+              grantId: row.grant.id,
+            },
+            policy: row.workspace.writeApproval ?? 'panel',
+            experimental: connection.platform === 'saas',
+            page: (config.identity?.providers.length ?? 0) > 0,
+            source: (name) => {
+              const pack = offered.find((t) => t.name === name)?.pack;
+              if (pack === undefined) throw new Error('write approvals: a tool that was not offered');
+              const id = registry.pack(pack)?.extension?.id;
+              const on = row.extensions.find((e) => e.extensionId === id);
+              return on === undefined
+                ? { pack }
+                : { pack, extension: { id: on.extensionId, digest: on.digest } };
+            },
+          });
     const pending: Promise<void>[] = [];
     const handler = createMcpHandler(
       () =>
@@ -377,6 +414,7 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
             callerKey,
             grantedTools: [],
             signal,
+            ...(writes === undefined ? {} : { writes }),
             ...services.access.callExtras(),
           }),
           onToolCall: (event) => {
