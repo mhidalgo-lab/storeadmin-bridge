@@ -1,5 +1,22 @@
 # storeadmin-bridge
 
+## 0.9.0
+
+### Minor Changes
+
+- b5d79d1: Extensions can declare changes to the store: `POST` or `PUT` with every key that is sent listed, approved like any other change. They stay
+  off until the writes of that extension are allowed (`SAB_WRITE_EXTENSIONS`, `write_extensions`, or an owner in the workspace). The returns
+  extension `mage-os-rma` 0.2.0 can add a comment to a return: if you pinned its digest, review it and update the pin.
+- b5d79d1: Changes to the store, **off by default**. With `SAB_WRITES=true` and the packs you name, an assistant can propose one change at a time:
+  order comments, shipments and tracking (`order-writes`), the stock, price or content of one product (`catalog-writes`), coupons
+  (`promotion-writes`), CMS pages and blocks (`content-writes`). A person sees the exact change and approves it, in the client or on a page of
+  the team server, and it is sent once. Without that approval nothing is sent. E-mail to customers and what cannot be undone need a
+  tick of their own. An extension can declare changes too, behind a switch of its own. On Adobe Commerce as a Cloud Service changes are
+  experimental and need `SAB_WRITES_EXPERIMENTAL`. `doctor` names the permissions that are missing for them. See `docs/guide/writes.md`.
+- b5d79d1: Team server: changes that a person approves. New switches `SAB_WRITES` and the limits for `serve` and the Worker, owner-only
+  switches for workspaces, access and extensions (also `admin` commands), approval pages in the panel, and an extra box when an app
+  connects. Everything is off by default. The database gets a migration.
+
 ## 0.8.0
 
 ### Minor Changes
