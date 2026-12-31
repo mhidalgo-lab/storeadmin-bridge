@@ -64,7 +64,7 @@ describe('registry', () => {
     ['name', { name: 'GetThing' }, /snake_case/],
     ['title', { title: '' }, /title/],
     ['description', { description: 'short' }, /description/],
-    ['kind', { kind: 'write' as never }, /only read tools/],
+    ['kind', { kind: 'write' as never }, /needs a write spec/],
     ['pack', { pack: 'My Pack' }, /pack id/],
     ['store scope', { storeScope: undefined as never }, /storeScope/],
     ['cost', { cost: -1 }, /cost/],

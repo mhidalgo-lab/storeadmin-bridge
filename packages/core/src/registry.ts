@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import type { Platform } from './commerce/connection.ts';
 import { STORE_SCOPES, type ToolDefinition } from './tool.ts';
+import { APPROVAL_SENTENCE } from './writes/common.ts';
 
 const NAME_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 const PACK_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
@@ -166,7 +167,11 @@ export class ToolRegistry {
       fail('needs a title of at most 40 characters');
     if (typeof def.description !== 'string' || def.description.trim().length < 20)
       fail('needs a real description (agents choose tools by it)');
-    if (def.kind !== 'read') fail(`has kind "${String(def.kind)}": only read tools exist (ADR-0011)`);
+    if (def.kind === 'read') {
+      if (def.write !== undefined || def.needs?.some((op) => 'write' in op))
+        fail('is a read tool, so it cannot change anything');
+    } else if (def.kind === 'write' || def.kind === 'destructive') this.#checkWrite(def, fail);
+    else fail(`has an unknown kind "${String(def.kind)}"`);
     if (!PACK_RE.test(def.pack)) fail('needs a pack id in kebab-case');
     if (!(STORE_SCOPES as readonly string[]).includes(def.storeScope))
       fail(`needs a storeScope: ${STORE_SCOPES.join(', ')}`);
@@ -179,6 +184,22 @@ export class ToolRegistry {
       fail(`has secret-like field(s) ${secretLike.join(', ')}: secrets are never tool arguments`);
     this.#tools.set(def.name, def);
     return this;
+  }
+
+  /** A write tool comes with the whole pipeline (ADR-0023). */
+  #checkWrite(def: ToolDefinition, fail: (what: string) => never): void {
+    const { write } = def;
+    if (write === undefined) {
+      fail('changes a store, so it needs a write spec');
+      return;
+    }
+    if (def.needs?.filter((op) => 'write' in op).length !== 1) fail('must need exactly one write operation');
+    if (def.cost !== write.planCost + 1 + write.readBackCost)
+      fail('needs a cost of what it reads, the one write and what it reads back');
+    if (def.storeScope !== 'check' && def.storeScope !== 'hidden')
+      fail('changes a store, so its storeScope must be check or hidden');
+    if (!('approval_id' in def.inputSchema.shape)) fail('needs the argument approval_id');
+    if (!def.description.includes(APPROVAL_SENTENCE)) fail('must say that a person approves');
   }
 
   list(): ToolDefinition[] {

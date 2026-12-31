@@ -7,6 +7,7 @@ import type { Stores } from './commerce/stores.ts';
 import { ErrorCode, SabError } from './errors.ts';
 import type { Logger } from './logger.ts';
 import type { Toolset } from './toolset.ts';
+import type { WriteApprovals } from './writes/types.ts';
 
 export interface Clock {
   now(): number;
@@ -129,6 +130,8 @@ export interface ToolContext {
   readonly gate?: UpstreamGate;
   /** Who calls, for a fair share of the shared limits. Never shown. */
   readonly callerKey?: string;
+  /** Where a person approves a change (ADR-0023). Absent: nothing can be written. */
+  readonly writes?: WriteApprovals;
   /** Names of the tools this caller holds. */
   readonly grantedTools: readonly string[];
   /** Aborted when the host's time limit for this call is over: upstream requests, retries and waits stop. */

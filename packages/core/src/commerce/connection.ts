@@ -45,6 +45,14 @@ export interface StoreLimit {
   readonly storeViews: readonly string[];
 }
 
+/** Present: this caller may propose changes to the store (ADR-0023). */
+export interface WriteSwitches {
+  /** Also where writes were never checked: on the Cloud Service. */
+  readonly experimental?: boolean;
+  /** Ids of the extensions whose writes are allowed. Absent: none. */
+  readonly extensions?: readonly string[];
+}
+
 export interface Connection {
   readonly name: string;
   /**
@@ -70,6 +78,8 @@ export interface Connection {
   readonly customerData: boolean;
   /** Absent: the whole store. */
   readonly storeLimit?: StoreLimit;
+  /** Absent: this caller can only read. */
+  readonly writes?: WriteSwitches;
 }
 
 export const CONNECTION_NAME_RE: RegExp = /^[a-z0-9](?:[a-z0-9_-]{0,38}[a-z0-9])?$/;
@@ -127,6 +137,10 @@ export function signInOf(c: Connection): string {
   ];
 }
 
+/** Whether this caller may propose changes there at all. */
+export const writesTo = ({ platform, writes }: Connection): boolean =>
+  writes !== undefined && (platform !== 'saas' || writes.experimental === true);
+
 export function describeConnection(c: Connection): Record<string, unknown> {
   return {
     name: c.name,
@@ -135,6 +149,7 @@ export function describeConnection(c: Connection): Record<string, unknown> {
     signIn: signInOf(c),
     storeView: c.storeView ?? '(store default)',
     customerData: c.customerData,
+    writes: writesTo(c),
   };
 }
 

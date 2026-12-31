@@ -4,9 +4,10 @@
 import type { Limiter, ToolContext } from '../context.ts';
 import { ErrorCode, SabError } from '../errors.ts';
 import { UNQUEUED_LIMITERS } from '../http/limiter.ts';
-import { discard, readCapped } from '../http/read.ts';
+import { discard, readCapped, throwIfStopped } from '../http/read.ts';
 import type { FetchLike } from '../outbound.ts';
 import type { Secret } from '../secret.ts';
+import type { WriteTicket } from '../writes/ticket.ts';
 import { type SignInResult, signInAdmin, statusError, tokenExpiry } from './admin-login.ts';
 import {
   type Connection,
@@ -26,11 +27,21 @@ export interface SavedLogins {
 }
 
 export interface StoreRequest {
-  /** `/V1/...`, percent-encoded. GET only (ADR-0011). */
+  /** `/V1/...`, percent-encoded. Always a GET: changes go through `write`. */
   readonly path: string;
   readonly query?: Query;
   /** Code of a store view; the connection's own when absent. */
   readonly storeView?: string;
+}
+
+/** A change (ADR-0023). */
+export interface StoreWrite {
+  readonly method: 'POST' | 'PUT';
+  /** `/V1/...`, percent-encoded. */
+  readonly path: string;
+  readonly body: unknown;
+  /** Code of a store view, or `all`. Always said: the default of the connection is never written in by accident. */
+  readonly scope: string;
 }
 
 export interface GraphqlRequest {
@@ -112,7 +123,7 @@ const PROBE: StoreRequest = { path: '/V1/modules', query: [['searchCriteria[page
  * Adobe Commerce checks a signature twice, so a request that fails for any reason, a wrong key or a fault of the store,
  * can come back as this message (RESEARCH.md). It never proves that the credential is wrong.
  */
-const NONCE_RE = /^The nonce is already being used/;
+export const NONCE_RE: RegExp = /^The nonce is already being used/;
 
 export class StoreSession {
   readonly connection: Connection;
@@ -165,6 +176,44 @@ export class StoreSession {
     // Adobe gives a token to any application; whether the store knows it is another question.
     if (kind === 'ims' && !(await this.#probe(ctx))) throw this.#paused(unknownToStore(), ctx);
     throw missingPermission();
+  }
+
+  /**
+   * Sends one change, once, whatever the answer is: a refused token is not renewed here, because nothing may be sent
+   * twice. `onSend`: called right before it leaves, so what fails earlier has surely changed nothing.
+   */
+  async write(
+    request: StoreWrite,
+    ticket: WriteTicket,
+    ctx: CallContext,
+    onSend: () => void,
+  ): Promise<Response> {
+    if (!STORE_VIEW_RE.test(request.scope)) throw badStoreView();
+    const url = restUrl(this.connection, request.path, request.scope);
+    const body = JSON.stringify(request.body);
+    const authorization = await this.#authorization(url, [], ctx, request.method);
+    throwIfStopped(ctx.signal);
+    ctx.budget.spend(1, 'the change was sent');
+    ticket.spend();
+    onSend();
+    const res = await send(
+      url,
+      {
+        method: request.method,
+        headers: {
+          ...restHeaders(this.connection, request.scope),
+          'content-type': 'application/json',
+          authorization,
+        },
+        body,
+      },
+      { fetch: this.#o.fetch, timeoutMs: ctx.limits.requestTimeoutMs, signal: ctx.signal },
+    );
+    if (this.connection.platform === 'saas' && res.status === 403) {
+      discard(res);
+      throw refusedByAdobe();
+    }
+    return res;
   }
 
   /**
@@ -237,7 +286,12 @@ export class StoreSession {
     return res;
   }
 
-  async #authorization(url: string, query: Query, ctx: CallContext): Promise<string> {
+  async #authorization(
+    url: string,
+    query: Query,
+    ctx: CallContext,
+    method: 'GET' | StoreWrite['method'] = 'GET',
+  ): Promise<string> {
     this.#checkReady();
     const c = this.connection.credential;
     if (c === undefined)
@@ -248,7 +302,7 @@ export class StoreSession {
             : 'Add an integration or an admin user to it.',
       });
     if (c.kind === 'oauth')
-      return oauthHeader({ method: 'GET', url, query, credential: c, clock: ctx.clock, random: ctx.random });
+      return oauthHeader({ method, url, query, credential: c, clock: ctx.clock, random: ctx.random });
     if (c.kind === 'bearer') return `Bearer ${c.token.reveal()}`;
     return `Bearer ${(await this.#token(c, ctx)).reveal()}`;
   }
@@ -424,7 +478,7 @@ const badStoreView = (): SabError =>
     hint: 'Use a code such as "default", not a name or an id.',
   });
 
-const missingPermission = (): SabError =>
+export const missingPermission = (): SabError =>
   new SabError(ErrorCode.UpstreamForbidden, 'The credential has no permission for this in the store.', {
     hint: 'Add the permission to the integration, or to the role of the admin user, in the store.',
   });

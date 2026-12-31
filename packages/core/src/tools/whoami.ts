@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from 'zod';
-import { type Connection, connectionKey, describeConnection, signInOf } from '../commerce/connection.ts';
+import {
+  type Connection,
+  connectionKey,
+  describeConnection,
+  signInOf,
+  writesTo,
+} from '../commerce/connection.ts';
 import type { StoreProfile } from '../commerce/profile.ts';
 import type { ToolContext } from '../context.ts';
 import { shapeResult } from '../output/result.ts';
@@ -62,6 +68,8 @@ function describe(ctx: ToolContext, c: Connection) {
             lastChange: p.changed ?? null,
           },
     unavailableTools: unavailable,
+    writes: writesTo(c),
+    writeExtensions: c.writes?.extensions ?? [],
     packsOff: (ctx.toolset?.packsOff(c) ?? []).map((k) => ({ id: k.id, title: k.title })),
     extensions: (ctx.toolset?.extensions(c) ?? []).map((e) => ({
       id: e.id,
@@ -124,6 +132,8 @@ export const whoami: ToolDefinition = defineTool({
         : [stores.session(connection).connection];
     if (refresh === true) for (const c of wanted) await toolset?.profiles?.refresh(connectionKey(c));
     const listed = wanted.map((c) => describe(ctx, c));
+    const writing = ctx.writes !== undefined && listed.some((d) => d.writes);
+    const left = writing ? await ctx.writes?.remaining() : undefined;
     const n = stores.connections.length;
     return shapeResult(ctx, {
       summary:
@@ -148,6 +158,11 @@ export const whoami: ToolDefinition = defineTool({
                       `${c.name} is on Adobe Commerce as a Cloud Service. Support for it is experimental: it was built from the documentation of Adobe.`,
                     ]
                   : []),
+                ...(writing && d.writes
+                  ? [
+                      `Changes to ${c.name} can be proposed. A person approves each one ${ctx.writes?.policy === 'client' ? 'in the client' : 'on a page of this server'}.`,
+                    ]
+                  : []),
                 ...limitNote(c),
                 ...unavailableNotes(c.name, d),
                 ...(d.packsOff.length === 0
@@ -166,12 +181,16 @@ export const whoami: ToolDefinition = defineTool({
                 ),
               ];
             })),
-        'Unofficial project, not affiliated with or endorsed by Adobe. Read-only.',
+        ...(left?.own === undefined
+          ? []
+          : [`Changes left today: ${Math.min(left.own, left.server ?? left.own)}.`]),
+        `Unofficial project, not affiliated with or endorsed by Adobe.${writing ? '' : ' Read-only.'}`,
       ],
       structured: {
         version: VERSION,
         connections: listed,
         defaultConnection: stores.defaultName ?? null,
+        writes: writing ? { approval: ctx.writes?.policy, leftToday: left ?? {} } : null,
         tools: toolset?.granted(ctx.grantedTools) ?? ctx.grantedTools,
       },
     });

@@ -2,6 +2,7 @@
 // The permission each built-in operation needs, by the names a person sees in the admin of the store (System >
 // Extensions > Integrations > API). Taken from the platform's own webapi.xml and acl.xml. `doctor` tries each one.
 import type { OperationInput } from '../commerce/request.ts';
+import type { WriteOperation } from '../commerce/write-operation.ts';
 import type { Operation } from '../extensions/manifest.ts';
 import { b2bAccess } from './b2b.ts';
 import { attribute, categories, product } from './catalog.ts';
@@ -27,6 +28,16 @@ export interface Access {
   /** Not every store has it: then its absence is not a problem. */
   readonly optional?: true;
 }
+
+/** The permission a write needs. It cannot be tried without changing something: `doctor` reads the list of endpoints. */
+export interface WriteAccess {
+  readonly permission: string;
+  readonly pack: string;
+  readonly tools: readonly string[];
+  readonly op: WriteOperation;
+}
+
+export const WRITE_ACCESS: readonly WriteAccess[] = Object.freeze([]);
 
 /** No store has it, and it is not a secret. */
 const NOBODY = 'storeadmin-bridge-check';

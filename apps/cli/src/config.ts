@@ -13,6 +13,8 @@ import {
   type Credential,
   DEFAULT_CONCURRENCY,
   DEFAULT_LIMITS,
+  DEFAULT_PRICE_CHANGE_PCT,
+  DEFAULT_WRITE_LIMIT,
   fitsPlatform,
   imsProblem,
   type Limits,
@@ -53,6 +55,9 @@ const CONNECTION_KEYS = [
   'SAB_PACKS',
   'SAB_CUSTOMER_DATA',
   'SAB_EXTENSIONS',
+  'SAB_WRITES',
+  'SAB_WRITES_EXPERIMENTAL',
+  'SAB_WRITE_EXTENSIONS',
 ] as const;
 
 export const ENV_KEYS = [
@@ -60,6 +65,8 @@ export const ENV_KEYS = [
   ...CONNECTION_KEYS,
   'SAB_CALL_BUDGET',
   'SAB_CONCURRENCY',
+  'SAB_WRITE_LIMIT',
+  'SAB_WRITE_PRICE_CHANGE_PCT',
   'SAB_LOG_LEVEL',
   'SAB_STATE_DIR',
 ] as const;
@@ -85,6 +92,8 @@ export interface Config {
   readonly defaultConnection: string | undefined;
   readonly limits: Limits;
   readonly concurrency: number;
+  /** For changes (ADR-0023): how many a day, and what makes a price change large. */
+  readonly writeLimits: { readonly perDay: number; readonly priceChangePct: number };
   readonly logLevel: (typeof LOG_LEVELS)[number];
 }
 
@@ -124,6 +133,9 @@ interface Draft {
   readonly packs: readonly string[] | undefined;
   readonly extensions?: readonly string[] | undefined;
   readonly customerData: boolean;
+  readonly writes: boolean;
+  readonly writesExperimental: boolean;
+  readonly writeExtensions: readonly string[] | undefined;
   /** A client that asks for the values may start before they are filled in: `whoami` then says so. */
   readonly mayWait?: true;
 }
@@ -172,6 +184,34 @@ function connectionFrom(d: Draft): Connection {
     ...(d.packs === undefined ? {} : { packs: d.packs }),
     ...(d.extensions === undefined ? {} : { extensions: d.extensions }),
     customerData: d.customerData,
+    ...writesFrom(d, platform),
+  };
+}
+
+/** The switches for changes. One that would do nothing is a mistake somebody must see. */
+function writesFrom(d: Draft, platform: Connection['platform']): Pick<Connection, 'writes'> {
+  if (d.writeExtensions?.some((e) => !BUNDLED_RE.test(e)))
+    throw new ConfigError(
+      `${d.at('write_extensions')} must be a list of the ids of extensions, such as "acme-tickets".`,
+    );
+  if (!d.writes) {
+    const useless = [
+      ...(d.writesExperimental ? ['writes_experimental'] : []),
+      ...(d.writeExtensions === undefined ? [] : ['write_extensions']),
+    ];
+    if (useless.length > 0)
+      throw new ConfigError(`${useless.map(d.at).join(' and ')} does nothing without ${d.at('writes')}.`);
+    return {};
+  }
+  if (platform === 'saas' && !d.writesExperimental)
+    throw new ConfigError(
+      `Changes to Adobe Commerce as a Cloud Service were never checked on a real tenant. To allow them all the same, set ${d.at('writes_experimental')} too.`,
+    );
+  return {
+    writes: {
+      ...(d.writesExperimental ? { experimental: true } : {}),
+      ...(d.writeExtensions === undefined ? {} : { extensions: d.writeExtensions }),
+    },
   };
 }
 
@@ -265,6 +305,13 @@ function fromEnv(env: Env): Connection[] {
       packs: present(env['SAB_PACKS']) ? env['SAB_PACKS'].split(',').map((p) => p.trim()) : undefined,
       customerData:
         oneOf('SAB_CUSTOMER_DATA', env['SAB_CUSTOMER_DATA'], ['true', 'false'], 'false') === 'true',
+      writes: oneOf('SAB_WRITES', env['SAB_WRITES'], ['true', 'false'], 'false') === 'true',
+      writesExperimental:
+        oneOf('SAB_WRITES_EXPERIMENTAL', env['SAB_WRITES_EXPERIMENTAL'], ['true', 'false'], 'false') ===
+        'true',
+      writeExtensions: present(env['SAB_WRITE_EXTENSIONS'])
+        ? env['SAB_WRITE_EXTENSIONS'].split(',').map((e) => e.trim())
+        : undefined,
     }),
   ];
 }
@@ -383,6 +430,9 @@ function fromFile(
       'packs',
       'extensions',
       'customer_data',
+      'writes',
+      'writes_experimental',
+      'write_extensions',
     ]);
     const part = (key: string, keys: readonly string[]): Fields =>
       c[key] === undefined ? {} : object(`${where}.${key}`, c[key], keys);
@@ -397,8 +447,9 @@ function fromFile(
       const v = text(`${where}.${group}.${key}`, fields[key]);
       return v !== undefined && REFERENCE_RE.test(v) ? hidden(group, fields, key) : v;
     };
-    if (c['customer_data'] !== undefined && typeof c['customer_data'] !== 'boolean')
-      throw new ConfigError(`${where}.customer_data must be true or false.`);
+    for (const key of ['customer_data', 'writes', 'writes_experimental'])
+      if (c[key] !== undefined && typeof c[key] !== 'boolean')
+        throw new ConfigError(`${where}.${key} must be true or false.`);
     return connectionFrom({
       name,
       at: (p) =>
@@ -423,6 +474,9 @@ function fromFile(
       packs: names(`${where}.packs`, c['packs'], 'pack names, such as [catalog]'),
       extensions: names(`${where}.extensions`, c['extensions'], 'ids of extensions'),
       customerData: c['customer_data'] === true,
+      writes: c['writes'] === true,
+      writesExperimental: c['writes_experimental'] === true,
+      writeExtensions: names(`${where}.write_extensions`, c['write_extensions'], 'ids of extensions'),
     });
   });
   if (connections.length === 0) throw new ConfigError('The file in SAB_CONFIG has no connections.');
@@ -435,6 +489,12 @@ function fromFile(
     defaultConnection: named ?? (connections.length === 1 ? connections[0]?.name : undefined),
   };
 }
+
+/** The same names and values for stdio and for a team server. */
+export const writeLimitsFrom = (env: Env): Config['writeLimits'] => ({
+  perDay: int(env, 'SAB_WRITE_LIMIT', DEFAULT_WRITE_LIMIT, 1_000),
+  priceChangePct: int(env, 'SAB_WRITE_PRICE_CHANGE_PCT', DEFAULT_PRICE_CHANGE_PCT, 50),
+});
 
 export function loadConfig(env: Env): Config {
   const used = new Set<string>();
@@ -465,6 +525,7 @@ export function loadConfig(env: Env): Config {
     extensionsOnEverywhere: !present(path),
     limits: { ...DEFAULT_LIMITS, callBudget: int(env, 'SAB_CALL_BUDGET', DEFAULT_LIMITS.callBudget, 100) },
     concurrency: int(env, 'SAB_CONCURRENCY', DEFAULT_CONCURRENCY, MAX_CONCURRENCY),
+    writeLimits: writeLimitsFrom(env),
     logLevel: oneOf('SAB_LOG_LEVEL', env['SAB_LOG_LEVEL'], LOG_LEVELS, 'info'),
   };
 }

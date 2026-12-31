@@ -73,10 +73,10 @@ export interface Paging {
   readonly limit: number;
 }
 
-function paramValue(
+export function paramValue(
   name: string,
   p: ManifestParam,
-  input: OperationInput,
+  input: Pick<OperationInput, 'params' | 'storeViewId'>,
   paging: Paging,
 ): string | number | undefined {
   if ('use' in p)

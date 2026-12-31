@@ -3,7 +3,7 @@
 // what the tool needs. With several connections a tool is listed when it works on one of them, and checked again for
 // the connection of each call.
 
-import { type Connection, connectionKey } from './commerce/connection.ts';
+import { type Connection, connectionKey, writesTo } from './commerce/connection.ts';
 import { onPlatform } from './commerce/platform.ts';
 import { canConnect, hasModule, hasOperation, type Profiles } from './commerce/profile.ts';
 import type { Stores } from './commerce/stores.ts';
@@ -11,9 +11,16 @@ import { ErrorCode, SabError } from './errors.ts';
 import type { ExtensionInfo, Pack, ToolRegistry } from './registry.ts';
 import { CORE_PACK } from './registry.ts';
 import type { ToolDefinition } from './tool.ts';
+import { writesOff } from './writes/errors.ts';
 
 /** Why a tool cannot be used on a connection. */
-export type Missing = 'pack-off' | 'other-platform' | 'not-in-store' | 'not-supported' | 'not-granted';
+export type Missing =
+  | 'pack-off'
+  | 'other-platform'
+  | 'not-in-store'
+  | 'not-supported'
+  | 'not-granted'
+  | 'writes-off';
 
 /** A tool that cannot be narrowed is not for a person with a limit (ADR-0017). */
 const hiddenFrom = (tool: ToolDefinition, connection: Connection): boolean =>
@@ -58,8 +65,19 @@ export class Toolset {
       .filter((t) => t.needs === undefined || connections.some((c) => this.#possibleOn(t, c)));
   }
 
+  /** Whether a tool that changes something may do so here (ADR-0023). True for one that only reads. */
+  #writesOn(tool: ToolDefinition, c: Connection): boolean {
+    if (tool.kind === 'read') return true;
+    if (!writesTo(c)) return false;
+    return (
+      this.#o.registry.pack(tool.pack)?.extension === undefined ||
+      c.writes?.extensions?.includes(tool.pack) === true
+    );
+  }
+
   #possibleOn(tool: ToolDefinition, c: Connection): boolean {
-    if (!this.#o.registry.packOn(tool.pack, c) || hiddenFrom(tool, c)) return false;
+    if (!this.#o.registry.packOn(tool.pack, c) || hiddenFrom(tool, c) || !this.#writesOn(tool, c))
+      return false;
     return c.storeLimit === undefined || (tool.limitedCost ?? tool.cost) <= this.#o.maxCost;
   }
 
@@ -88,12 +106,13 @@ export class Toolset {
     if (!canConnect(connection) && !(connection.personal === true && connection.credential === undefined))
       return 'not-supported';
     if (!this.#o.registry.packOn(tool.pack, connection)) return 'pack-off';
+    if (!this.#writesOn(tool, connection)) return 'writes-off';
     if (!tool.needs.every((op) => onPlatform(op, connection.platform))) return 'other-platform';
     const profile = this.#o.profiles?.get(connectionKey(connection));
     // A store lists its REST paths but not its GraphQL queries: for those the modules decide.
     const modules = this.#o.registry.pack(tool.pack)?.extension?.modules ?? [];
     const noModule = modules.length > 0 && modules.every((m) => hasModule(profile, m) === false);
-    return tool.needs.every((op) => hasOperation(profile, op) && ('rest' in op || !noModule))
+    return tool.needs.every((op) => hasOperation(profile, op) && (!('graphql' in op) || !noModule))
       ? undefined
       : 'not-in-store';
   }
@@ -103,6 +122,7 @@ export class Toolset {
     const why = this.missing(tool, connection);
     if (why === undefined || why === 'not-supported') return;
     if (why === 'not-granted') throw toolNotGranted();
+    if (why === 'writes-off') throw writesOff(connection.name);
     if (why === 'other-platform')
       throw new SabError(
         ErrorCode.NotSupported,
@@ -189,6 +209,7 @@ export class Toolset {
           p.tools.some(
             (t) =>
               !hiddenFrom(t, connection) &&
+              this.#writesOn(t, connection) &&
               (t.needs ?? []).every((op) => onPlatform(op, connection.platform) && hasOperation(profile, op)),
           ),
       );
