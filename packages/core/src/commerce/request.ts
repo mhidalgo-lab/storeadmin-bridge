@@ -29,7 +29,12 @@ export interface OperationInput {
   /** All must match. */
   readonly filters?: readonly Filter[];
   /** Default: the first declared sort field, newest first. */
-  readonly sort?: { readonly field: string; readonly direction?: 'ASC' | 'DESC' };
+  readonly sort?: {
+    readonly field: string;
+    readonly direction?: 'ASC' | 'DESC';
+    /** Declared too: orders rows with the same value, upwards, so that pages do not overlap. */
+    readonly tieBy?: string;
+  };
   /** The only fields asked for and returned. */
   readonly fields: readonly string[];
   readonly page?: number;
@@ -170,13 +175,21 @@ function searchQuery(
       out.push([`${at}[field]`, f.field], [`${at}[value]`, value], [`${at}[conditionType]`, condition]);
     });
   });
-  const sort = input.sort ?? (op.sort?.[0] === undefined ? undefined : { field: op.sort[0] });
+  const sort: OperationInput['sort'] =
+    input.sort ?? (op.sort?.[0] === undefined ? undefined : { field: op.sort[0] });
   if (sort !== undefined) {
     if (!op.sort?.includes(sort.field)) throw undeclared(op, `sort ${sort.field}`);
     out.push(
       ['searchCriteria[sortOrders][0][field]', sort.field],
       ['searchCriteria[sortOrders][0][direction]', sort.direction ?? 'DESC'],
     );
+    if (sort.tieBy !== undefined) {
+      if (!op.sort?.includes(sort.tieBy)) throw undeclared(op, `sort ${sort.tieBy}`);
+      out.push(
+        ['searchCriteria[sortOrders][1][field]', sort.tieBy],
+        ['searchCriteria[sortOrders][1][direction]', 'ASC'],
+      );
+    }
   }
   // Always sent: without a page size the store returns everything.
   out.push(
