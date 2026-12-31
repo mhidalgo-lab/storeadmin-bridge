@@ -284,6 +284,20 @@ describe('profiles and tools', () => {
     expect((await t.call('list_orders'))?.text).toContain('on "fake"');
   });
 
+  it('names a pack that is off only when the store is known to have what it needs', async () => {
+    const t = setup();
+    const off = (over = {}) => t.toolset.packsOff({ ...t.session.connection, ...over }).map((p) => p.id);
+    expect(off()).toEqual([]);
+    await t.profiles.refresh('fake');
+    expect(off()).toEqual(['extra']);
+    expect(off({ packs: ['extra'] })).toEqual(['orders']);
+    // A slash at the end of a declared path is the same endpoint.
+    t.store.paths = ['/V1/orders/'];
+    now += HOUR;
+    await t.profiles.refresh('fake');
+    expect(off()).toEqual(['extra']);
+  });
+
   it('follows the packs of the connection', () => {
     expect(setup({ packs: ['extra'] }).names()).toEqual(['list_extra']);
     expect(setup({ packs: [] }).names()).toEqual([]);

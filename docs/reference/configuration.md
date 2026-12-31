@@ -12,7 +12,7 @@ start, so a typing mistake is never ignored.
 | `SAB_BEARER_TOKEN` | An integration token used alone. Stores refuse this by default |
 | `SAB_ADMIN_USERNAME`, `SAB_ADMIN_PASSWORD` | An admin user. The password may be left out: `login` then asks for it |
 | `SAB_STORE_VIEW` | Code of the store view to use when a question names none |
-| `SAB_PACKS` | Packs to turn on, separated by commas. Default: all of the ones below |
+| `SAB_PACKS` | Packs to turn on, separated by commas. Default: the [first table below](#packs). A list replaces it, so name those too |
 | `SAB_EXTENSIONS` | Extensions to turn on, separated by commas: ids of those that come with the package, or full paths of files. A path with a comma needs `SAB_CONFIG`. See [Extensions](#extensions) |
 | `SAB_CUSTOMER_DATA` | `true` shows personal data of customers. Default `false` |
 | `SAB_PLATFORM` | `self-managed` (default) or `saas`, which is not supported yet |
@@ -29,6 +29,21 @@ permissions to give.
 | `orders` | `search_orders`, `get_order`, `list_order_documents` |
 | `stock` | `get_stock` |
 | `diagnostics` | `diagnose_product`, `diagnose_order` |
+
+These are off until you name them, because each one makes the tool list longer and needs its own permissions. `whoami` and
+`doctor` say which ones your store could use:
+
+| Pack | Tools |
+|---|---|
+| `inventory` | `list_sources`, `list_low_stock` |
+| `promotions` | `search_price_rules`, `get_price_rule`, `search_coupons`. Shows coupon codes, which work like money |
+| `content` | `search_content`, `get_content`: CMS pages and blocks |
+| `customers` | `search_customers`, `get_customer`, `list_customer_groups`. Names, e-mail and addresses only with `SAB_CUSTOMER_DATA` |
+| `b2b` | `search_companies`, `get_company`, `list_shared_catalogs`, `search_quotes`. Adobe Commerce with B2B |
+| `returns` | `search_returns`, `get_return`. Adobe Commerce; for Mage-OS use the extension `mage-os-rma` |
+| `reports` | `report_catalog_quality`, `report_orders_at_risk`, `report_promotion_conflicts`, `compare_store_views` |
+
+For example `SAB_PACKS=catalog,orders,stock,diagnostics,reports,promotions`.
 
 A tool is offered when its pack is on and the store has what it needs. The server looks at each store on first use, once
 a day, and when `whoami` is called with `refresh`: after an upgrade nothing has to be configured.
