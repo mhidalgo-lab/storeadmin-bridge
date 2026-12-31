@@ -254,7 +254,12 @@ export function defineStoreWriteTool<S extends z.ZodRawShape>(spec: StoreWriteTo
     spec;
   const readBackCost = readBack === undefined ? 0 : (spec.readBackCost ?? 1);
   const cost = planCost + 1 + readBackCost;
-  const saas = needs.every((op) => onPlatform(op, 'saas'));
+  const onSaas = (op: Operation | WriteOperation) => onPlatform(op, 'saas');
+  // Of alternatives one is enough for the tool to be offered there.
+  const saas =
+    alternatives === true
+      ? needs.every((op) => 'write' in op || onSaas(op)) && needs.some((op) => 'write' in op && onSaas(op))
+      : needs.every(onSaas);
   const { connection, store_view } = COMMON;
   const tool: ToolDefinition = defineTool({
     name: rest.name,
