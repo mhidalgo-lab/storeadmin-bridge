@@ -8,6 +8,8 @@ import {
 import { freezeContext, type ToolContext } from './context.ts';
 import { ERROR_META_KEY, ErrorCode, SabError, toToolErrorResult } from './errors.ts';
 import { envelopeRenderer, newEnvelopeId } from './output/envelope.ts';
+import { offeredPrompts, PROMPTS } from './prompts.ts';
+import { RESOURCES } from './resources.ts';
 import { annotationsFor, type ToolDefinition, type ToolOutput } from './tool.ts';
 import { VERSION } from './version.ts';
 
@@ -26,19 +28,32 @@ export interface ToolCallEvent {
   readonly argNames: readonly string[];
 }
 
+/** One prompt that was given to a client. Never what the person typed. */
+export interface PromptEvent {
+  readonly prompt: string;
+  /** Names of the arguments that were given, sorted. */
+  readonly argNames: readonly string[];
+}
+
 export interface BuildServerOptions {
   readonly tools: readonly ToolDefinition[];
   /** A fresh context per call (ADR-0008): the budget and request id are per call. */
   readonly contextFor: () => ToolContext;
   readonly onToolCall?: (event: ToolCallEvent) => void;
+  readonly onPrompt?: (event: PromptEvent) => void;
   /** Names offered at the start; absent: all of `tools`. */
   readonly offered?: Iterable<string>;
+  /**
+   * Prompts and resources (ADR-0021). Absent: the prompts that the offered tools can answer. A list: the names of all
+   * tools the person has, where `tools` is only a part of them. `false`: neither.
+   */
+  readonly guides?: false | Iterable<string>;
 }
 
 /** A server for a long connection, whose tools can appear and disappear. */
 export interface ChangingServer {
   readonly server: McpServer;
-  /** Offers exactly these tools from now on, and tells the client if that is a change. */
+  /** Offers exactly these tools and the prompts they can answer from now on, and tells the client if that is a change. */
   offer(names: Iterable<string>): void;
 }
 
@@ -84,6 +99,53 @@ function argumentNames(def: ToolDefinition, input: unknown): readonly string[] {
   return [...names].sort();
 }
 
+/** Registers every prompt and offers those that fit. Returns what to call with the tools of the person when they change. */
+function addPrompts(
+  server: McpServer,
+  start: ReadonlySet<string>,
+  onPrompt: BuildServerOptions['onPrompt'],
+): (names: ReadonlySet<string>) => void {
+  let names = start;
+  const all = PROMPTS.map((prompt) => {
+    const declared = Object.keys(prompt.arguments.shape);
+    const handle = server.registerPrompt(
+      prompt.id,
+      { title: prompt.title, description: prompt.description, argsSchema: prompt.arguments },
+      (args: Record<string, unknown>) => {
+        const given = args as Record<string, string | undefined>;
+        const text = prompt.build(given, names);
+        try {
+          onPrompt?.({ prompt: prompt.id, argNames: declared.filter((k) => given[k] !== undefined).sort() });
+        } catch {
+          // An observer never changes an answer.
+        }
+        return { messages: [{ role: 'user' as const, content: { type: 'text' as const, text } }] };
+      },
+    );
+    return { id: prompt.id, handle };
+  });
+  const offer = (now: ReadonlySet<string>) => {
+    names = now;
+    const fits = new Set(offeredPrompts(now).map((p) => p.id));
+    for (const { id, handle } of all) {
+      if (fits.has(id) === handle.enabled) continue;
+      if (fits.has(id)) handle.enable();
+      else handle.disable();
+    }
+  };
+  offer(start);
+  return offer;
+}
+
+function addResources(server: McpServer): void {
+  for (const { id, uri, title, description, text } of RESOURCES) {
+    const mimeType = 'text/markdown';
+    server.registerResource(id, uri, { title, description, mimeType }, () => ({
+      contents: [{ uri, mimeType, text }],
+    }));
+  }
+}
+
 function toCallToolResult(out: ToolOutput): CallToolResult {
   return {
     content: [{ type: 'text', text: out.text }],
@@ -102,10 +164,16 @@ export function buildChangingServer(options: BuildServerOptions): ChangingServer
 }
 
 function build(options: BuildServerOptions, changes: boolean): ChangingServer {
-  const { tools, contextFor, onToolCall } = options;
+  const { tools, contextFor, onToolCall, guides } = options;
   const server = new McpServer(
     { name: 'storeadmin-bridge', version: VERSION },
-    { capabilities: { tools: { listChanged: changes } }, instructions: SERVER_INSTRUCTIONS },
+    {
+      capabilities: {
+        tools: { listChanged: changes },
+        ...(guides === false ? {} : { prompts: { listChanged: changes }, resources: { listChanged: false } }),
+      },
+      instructions: SERVER_INSTRUCTIONS,
+    },
   );
   const on = new Set(options.offered ?? tools.map((t) => t.name));
   const registered = new Map<string, RegisteredTool>();
@@ -158,6 +226,9 @@ function build(options: BuildServerOptions, changes: boolean): ChangingServer {
     if (!on.has(def.name)) handle.disable();
     registered.set(def.name, handle);
   }
+  const offerPrompts =
+    guides === false ? undefined : addPrompts(server, new Set(guides ?? on), options.onPrompt);
+  if (guides !== false) addResources(server);
   return {
     server,
     offer(names) {
@@ -172,6 +243,7 @@ function build(options: BuildServerOptions, changes: boolean): ChangingServer {
           handle.disable();
         }
       }
+      offerPrompts?.(wanted);
     },
   };
 }

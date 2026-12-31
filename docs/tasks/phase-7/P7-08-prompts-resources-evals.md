@@ -9,6 +9,6 @@ adr: [0021]
 
 ## Acceptance
 
-- [ ] Prompts name only tools that are offered
+- [x] Prompts name only tools that are offered
 - [ ] `pnpm eval:llm` with routing and hostile parts; report in docs/dev/evals.md
 - [ ] Run with and without extensions

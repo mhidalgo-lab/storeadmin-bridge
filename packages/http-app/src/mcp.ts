@@ -20,6 +20,7 @@ import {
   createBudget,
   ErrorCode,
   newRequestId,
+  offeredPrompts,
   redact,
   type ToolDefinition,
   type ToolRegistry,
@@ -29,7 +30,14 @@ import {
 import type { AccessRow } from '@storeadmin-bridge/storage';
 import type { Context } from 'hono';
 import { storeUrlProblems } from './addresses.ts';
-import { appendAudit, toolAuditRow, unofferedToolCall, unofferedToolRow } from './audit.ts';
+import {
+  appendAudit,
+  promptAuditRow,
+  toolAuditRow,
+  unofferedPrompt,
+  unofferedToolCall,
+  unofferedToolRow,
+} from './audit.ts';
 import { HttpCode } from './codes.ts';
 import type { AppDeps } from './deps.ts';
 import {
@@ -91,6 +99,12 @@ function needed(body: unknown, offered: readonly ToolDefinition[]): readonly Too
   if (called === undefined) return offered.slice(0, 1);
   return called.name === 'whoami' ? offered : [called];
 }
+
+/** A call and the list of tools need no prompts and resources: every other message may ask what there is. */
+const needsGuides = (body: unknown): boolean => {
+  const method = (body as { method?: unknown } | null | undefined)?.method;
+  return method !== 'tools/call' && method !== 'tools/list';
+};
 
 export function mcpRoute(deps: AppDeps, services: AppServices) {
   const { storage, config, clock, logger } = deps;
@@ -341,6 +355,10 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
       () =>
         buildMcpServer({
           tools: needed(parsedBody, offered),
+          guides: needsGuides(parsedBody) ? names : false,
+          onPrompt: (event) => {
+            pending.push(appendAudit(storage, logger, promptAuditRow(event, access, clock.now(), requestId)));
+          },
           contextFor: () => ({
             requestId: newRequestId(deps.random),
             clock,
@@ -372,6 +390,10 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
     const unoffered = unofferedToolCall(parsedBody, names);
     if (unoffered !== undefined)
       pending.push(appendAudit(storage, logger, unofferedToolRow(unoffered, access, clock.now(), requestId)));
+
+    const noPrompt = unofferedPrompt(parsedBody, new Set(offeredPrompts(names).map((p) => p.id)));
+    if (noPrompt !== undefined)
+      pending.push(appendAudit(storage, logger, unofferedToolRow(noPrompt, access, clock.now(), requestId)));
 
     // The SDK needs no token: it never sees it.
     const headers = new Headers(req.headers);

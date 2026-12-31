@@ -12,6 +12,9 @@ const method = fc.constantFrom(
   'tools/list',
   'initialize',
   'server/discover',
+  'prompts/list',
+  'prompts/get',
+  'resources/read',
   'ping',
   'no/such',
 );

@@ -16,6 +16,9 @@ export async function smoke(command: string, args: string[]): Promise<void> {
     const { tools } = await client.listTools();
     if (tools.length !== 1 || tools[0]?.name !== 'whoami')
       throw new Error(`unexpected tools: ${tools.map((t) => t.name).join(', ')}`);
+    // Without a store there are no prompts and resources.
+    const can = client.getServerCapabilities();
+    if (can?.prompts !== undefined || can?.resources !== undefined) throw new Error('unexpected prompts');
     const r = (await client.callTool({ name: 'whoami', arguments: {} })) as {
       isError?: boolean;
       content: Array<{ text?: string }>;

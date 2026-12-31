@@ -410,7 +410,8 @@ const reportPromotionConflicts = defineStoreTool({
   },
 });
 
-const MAX_VIEWS = 8;
+// With the list of store views this is 8 requests: what one call may cost on the free plan of Cloudflare.
+const MAX_VIEWS = 7;
 const VIEW_CODE = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,31}$/, 'must be a store view code');
 
 const compareStoreViews = defineStoreTool({
