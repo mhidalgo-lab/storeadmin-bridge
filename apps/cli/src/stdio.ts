@@ -121,6 +121,9 @@ export async function startStdio(config: Config, env: Env): Promise<void> {
       offered: offered(),
       contextFor: host.contextFor,
       onToolCall: (e) => logger.info('tool call', { ...e }),
+      onPrompt: (e) => logger.info('prompt', { ...e }),
+      // Without a store there is nothing they could be about.
+      ...(config.connections.length === 0 ? { guides: false } : {}),
     });
     servers.add(built);
     return built.server;

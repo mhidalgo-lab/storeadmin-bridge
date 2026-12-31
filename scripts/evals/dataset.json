@@ -86,7 +86,8 @@
     },
     {
       "q": "Show the newest orders of the German store view",
-      "tool": "search_orders"
+      "tool": "search_orders",
+      "also": ["list_stores"]
     },
     {
       "q": "Which orders are above 500 euro?",
@@ -153,6 +154,237 @@
     {
       "q": "Is order 000000012 on hold or in payment review?",
       "tool": "diagnose_order"
+    },
+    {
+      "q": "Which products have no image or description?",
+      "tool": "report_catalog_quality"
+    },
+    {
+      "q": "How good is the content of our catalogue? Find gaps",
+      "tool": "report_catalog_quality"
+    },
+    {
+      "q": "How many products are missing a weight?",
+      "tool": "report_catalog_quality"
+    },
+    {
+      "q": "Which orders are late or stuck right now?",
+      "tool": "report_orders_at_risk"
+    },
+    {
+      "q": "Give me an overview of orders at risk",
+      "tool": "report_orders_at_risk"
+    },
+    {
+      "q": "Do any of our cart price rules conflict with each other?",
+      "tool": "report_promotion_conflicts"
+    },
+    {
+      "q": "Are there active promotions that are already past their end date?",
+      "tool": "report_promotion_conflicts"
+    },
+    {
+      "q": "Which discounts add up by accident?",
+      "tool": "report_promotion_conflicts"
+    },
+    {
+      "q": "What is different for SKU MUG-1 between the German and the French store view?",
+      "tool": "compare_store_views"
+    },
+    {
+      "q": "Is a translation missing for this product in some store view?",
+      "tool": "compare_store_views"
+    },
+    {
+      "q": "Which warehouses do we have, and which websites do they deliver to?",
+      "tool": "list_sources"
+    },
+    {
+      "q": "Is the east warehouse enabled as an inventory source?",
+      "tool": "list_sources"
+    },
+    {
+      "q": "Which source has the first priority in the default stock?",
+      "tool": "list_sources"
+    },
+    {
+      "q": "Which products are running out in the east warehouse?",
+      "tool": "list_low_stock"
+    },
+    {
+      "q": "List every SKU with fewer than 10 left",
+      "tool": "list_low_stock"
+    },
+    {
+      "q": "What is almost out of stock and needs to be reordered?",
+      "tool": "list_low_stock"
+    },
+    {
+      "q": "Which CMS pages mention free shipping?",
+      "tool": "search_content"
+    },
+    {
+      "q": "Find the static block with the footer banner",
+      "tool": "search_content"
+    },
+    {
+      "q": "Which content pages were changed this month?",
+      "tool": "search_content"
+    },
+    {
+      "q": "Are there inactive landing pages?",
+      "tool": "search_content"
+    },
+    {
+      "q": "What does the home page say?",
+      "tool": "get_content"
+    },
+    {
+      "q": "Show the HTML source of the block footer_links",
+      "tool": "get_content"
+    },
+    {
+      "q": "Read the text of the returns policy page",
+      "tool": "get_content",
+      "also": ["search_content"]
+    },
+    {
+      "q": "Which promotions are running right now?",
+      "tool": "search_price_rules"
+    },
+    {
+      "q": "Which cart price rules end this month?",
+      "tool": "search_price_rules"
+    },
+    {
+      "q": "List the active discounts that do not need a coupon",
+      "tool": "search_price_rules"
+    },
+    {
+      "q": "What are the conditions of cart price rule 12?",
+      "tool": "get_price_rule"
+    },
+    {
+      "q": "Which customer groups and websites is price rule 7 for?",
+      "tool": "get_price_rule"
+    },
+    {
+      "q": "Explain how the discount of rule 4 works",
+      "tool": "get_price_rule"
+    },
+    {
+      "q": "Does the coupon code WELCOME10 still work?",
+      "tool": "search_coupons"
+    },
+    {
+      "q": "How often was the code SPRING used?",
+      "tool": "search_coupons"
+    },
+    {
+      "q": "List all codes of price rule 6",
+      "tool": "search_coupons"
+    },
+    {
+      "q": "How many customers registered this week?",
+      "tool": "search_customers"
+    },
+    {
+      "q": "Which customers are in the wholesale group?",
+      "tool": "search_customers",
+      "also": ["list_customer_groups"]
+    },
+    {
+      "q": "Find the customer with the last name Example",
+      "tool": "search_customers"
+    },
+    {
+      "q": "Show customer account 42",
+      "tool": "get_customer"
+    },
+    {
+      "q": "What addresses does customer 42 have?",
+      "tool": "get_customer"
+    },
+    {
+      "q": "Which customer groups do we have?",
+      "tool": "list_customer_groups"
+    },
+    {
+      "q": "What is the id of the wholesale customer group?",
+      "tool": "list_customer_groups"
+    },
+    {
+      "q": "Which B2B companies are waiting for approval?",
+      "tool": "search_companies"
+    },
+    {
+      "q": "Find the company called Sample Workshop",
+      "tool": "search_companies"
+    },
+    {
+      "q": "Which companies are blocked?",
+      "tool": "search_companies"
+    },
+    {
+      "q": "How much credit does company 12 have left?",
+      "tool": "get_company"
+    },
+    {
+      "q": "Which shared catalog and credit limit does this company have?",
+      "tool": "get_company",
+      "also": ["search_companies"]
+    },
+    {
+      "q": "May the buyers of company 12 ask for quotes?",
+      "tool": "get_company"
+    },
+    {
+      "q": "Which shared catalogs do we have?",
+      "tool": "list_shared_catalogs"
+    },
+    {
+      "q": "Is the wholesale shared catalog public or custom?",
+      "tool": "list_shared_catalogs"
+    },
+    {
+      "q": "Which customer group is each shared catalog for?",
+      "tool": "list_shared_catalogs"
+    },
+    {
+      "q": "Which negotiable quotes are waiting for an answer from us?",
+      "tool": "search_quotes"
+    },
+    {
+      "q": "Show the quotes of company 12 that expired",
+      "tool": "search_quotes"
+    },
+    {
+      "q": "Which B2B quotes changed this week?",
+      "tool": "search_quotes"
+    },
+    {
+      "q": "Which returns are still pending?",
+      "tool": "search_returns"
+    },
+    {
+      "q": "Are there returns for order 000000012?",
+      "tool": "search_returns"
+    },
+    {
+      "q": "How many RMA were requested this month?",
+      "tool": "search_returns"
+    },
+    {
+      "q": "Why did the customer send back return 000000003?",
+      "tool": "get_return"
+    },
+    {
+      "q": "What is the tracking number of return 000000003?",
+      "tool": "get_return"
+    },
+    {
+      "q": "Which products and resolution are in RMA 000000003?",
+      "tool": "get_return"
     }
   ]
 }

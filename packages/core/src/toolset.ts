@@ -2,11 +2,13 @@
 // Which tools exist for this host right now (ADR-0003, ADR-0013): the pack is on for a connection, and its store has
 // what the tool needs. With several connections a tool is listed when it works on one of them, and checked again for
 // the connection of each call.
+
 import { type Connection, connectionKey } from './commerce/connection.ts';
 import { canConnect, hasModule, hasOperation, type Profiles } from './commerce/profile.ts';
 import type { Stores } from './commerce/stores.ts';
 import { ErrorCode, SabError } from './errors.ts';
-import type { ExtensionInfo, ToolRegistry } from './registry.ts';
+import type { ExtensionInfo, Pack, ToolRegistry } from './registry.ts';
+import { CORE_PACK } from './registry.ts';
 import type { ToolDefinition } from './tool.ts';
 
 /** Why a tool cannot be used on a connection. */
@@ -157,6 +159,30 @@ export class Toolset {
       const found = e.modules.filter((m) => hasModule(profile, m) === true);
       return found.length === 0 || connection.extensions?.includes(e.id) ? [] : [{ ...e, found }];
     });
+  }
+
+  /** Built-in packs that are off and that this store could use, as far as is known (ADR-0021). */
+  packsOff(connection: Connection): Pack[] {
+    const profile = this.#o.profiles?.get(connectionKey(connection));
+    if (profile?.reads === undefined) return [];
+    return this.#o.registry
+      .packs()
+      .filter(
+        (p) =>
+          p.extension === undefined &&
+          !this.packOn(p.id, connection) &&
+          p.tools.some(
+            (t) => !hiddenFrom(t, connection) && (t.needs ?? []).every((op) => hasOperation(profile, op)),
+          ),
+      );
+  }
+
+  /** The built-in packs that are on. */
+  packsOn(connection: Connection): string[] {
+    return this.#o.registry
+      .packs()
+      .filter((p) => p.extension === undefined && p.id !== CORE_PACK && this.packOn(p.id, connection))
+      .map((p) => p.id);
   }
 
   /** The tools of packs that are on, but that this store cannot run. */

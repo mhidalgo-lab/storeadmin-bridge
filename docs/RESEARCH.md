@@ -239,3 +239,24 @@ Local Adobe Commerce 2.4.9 with B2B 1.5.3, `spikes/store-profile`, 2026-12-29.
 - What is left to ship after a refund depends on the version. Mage-OS 4.2 and Adobe Commerce 2.4.9 count ordered - shipped -
   refunded - canceled; a copy of `module-sales` 103.0.7-p8 takes off only the larger of shipped and refunded. Where the
   two differ, `diagnose_order` says that it is not known.
+
+## Optional packs (2026-12-31)
+
+Measured on Mage-OS 4.2 and Adobe Commerce 2.4.9 with B2B 1.5.3, the same on both unless it says otherwise.
+
+- **Cart price rules** cannot be searched by website (400 with the SQL query). `coupon_type` is searched by number (1 none, 2
+  specific, 3 auto) and answered as a word. A rule without dates leaves the fields out. Rules are applied by `sort_order` alone, so
+  two with the same one have no defined order (read in the platform's code). A cart may take several coupons on Adobe Commerce.
+- **Coupons**: limits sent when one is created are not kept; they seem to come from the rule. Codes and customer e-mails are
+  searched without regard to upper and lower case.
+- **CMS** pages and blocks never say their store views. A search by `store_id` finds only those assigned to exactly that view, not the ones
+  for all views. `content` is raw HTML, with `{{...}}` directives as they are.
+- **Missing values**: `null` finds products without a value of an attribute, and can share a filter group with `eq` for an empty
+  text, `no_selection` or 0. It works on `/V1`, `/default/V1` and `/all/V1`.
+- **Sources**: source items can be sorted by `quantity` and then `source_item_id`.
+- **Customers**: an answer has birthday and tax number unless `fields` leaves them out. Groups are searched by `id`.
+- **B2B** (Adobe Commerce): quotes are carts with `extension_attributes.negotiable_quote`; ordinary carts carry it with empty values.
+  The filter is `extension_attribute_negotiable_quote.status`. A company is `id` in an answer and `entity_id` in a search. Its status
+  is 0 pending, 1 approved, 2 rejected, 3 blocked. A negative credit balance is what it owes. `/V1/sharedCatalog/{id}/companies` is JSON in a string.
+- **Returns** (Adobe Commerce): `GET /V1/returns/{id}` answers 200 with empty fields for one that does not exist. Reason, condition
+  and resolution are option ids; `/V1/returnsAttributeMetadata` has the labels.

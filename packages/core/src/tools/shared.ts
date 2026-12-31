@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Row } from '../commerce/answer.ts';
 import type { Filter, OperationInput } from '../commerce/request.ts';
 import type { OperationResult } from '../commerce/run.ts';
-import { storeViews } from '../commerce/store-limit.ts';
+import { OutsideLimitError, storeViews } from '../commerce/store-limit.ts';
 import { ErrorCode, isSabError, SabError } from '../errors.ts';
 import type { Operation } from '../extensions/manifest.ts';
 import { shapeResult } from '../output/result.ts';
@@ -53,6 +53,11 @@ export interface PageSpec {
   readonly row: (row: Row) => Row;
   /** Asked of every row the store returns, also of those that are not shown. One that fails ends the call. */
   readonly inside?: { readonly row: (row: Row) => boolean; readonly error: () => SabError };
+  /**
+   * For records that say themselves which websites they belong to, where the store cannot search by it (ADR-0021): rows
+   * outside the limit are left out, so a page may hold fewer rows than asked for.
+   */
+  readonly keep?: (row: Row) => boolean;
   /** Label of the block. Default: the noun. */
   readonly source?: string;
   /** A function is asked once every row has been read. */
@@ -71,14 +76,17 @@ export async function pageResult(call: StoreCall, spec: PageSpec): Promise<ToolO
   const got = rowsIn(await call.run(spec.op, { ...spec.input, page, limit: from.size }));
   const inside = spec.inside;
   if (inside !== undefined && !got.rows.every(inside.row)) throw inside.error();
-  const rows = got.rows.slice(skip).map(spec.row);
+  const kept = spec.keep === undefined ? got.rows : got.rows.filter(spec.keep);
+  const rows = kept.slice(skip).map(spec.row);
   // A total cannot be checked like a row: it would count other stores where the store ignores a filter.
   const total = call.visible === undefined ? got.total : undefined;
   const next = got.hasMore ? { nextCursor: encodeCursor(page + 1, from.size, binding) } : {};
   return shapeResult(call.ctx, {
     summary: (shown) =>
       rows.length === 0
-        ? `No ${spec.noun} found ${call.where}.`
+        ? got.hasMore
+          ? `No ${spec.noun} on this page, ${call.where}. There are more pages: pass nextCursor back as cursor.`
+          : `No ${spec.noun} found ${call.where}.`
         : `${shown(rows)}${total === undefined ? '' : ` of ${total}`} ${spec.noun} shown, ${call.where}.`,
     notes: (typeof spec.notes === 'function' ? spec.notes() : spec.notes) ?? [],
     blocks: [{ source: spec.source ?? spec.noun, rows, columns: spec.columns }],
@@ -115,7 +123,8 @@ export async function attempt<T>(work: Promise<T>): Promise<{ value: T } | { fai
   try {
     return { value: await work };
   } catch (error) {
-    if (isSabError(error) && PARTIAL.has(error.code)) return { failed: error.code };
+    if (isSabError(error) && !(error instanceof OutsideLimitError) && PARTIAL.has(error.code))
+      return { failed: error.code };
     throw error;
   }
 }

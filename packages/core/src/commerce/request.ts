@@ -11,13 +11,18 @@ import {
 import { fieldsParam } from './answer.ts';
 import { percentEncode } from './oauth.ts';
 
-/** `under` is ours only, not of the manifest format: a category path and everything below it. */
-export type Condition = 'eq' | 'in' | 'gteq' | 'lteq' | 'like' | 'under';
+/**
+ * Two are ours only, not of the manifest format. `under`: a category path and everything below it. `blank`: the field has
+ * no value, or the one given, which stands for none (such as `no_selection` for an image). For a field declared with `eq`.
+ */
+export type Condition = 'eq' | 'in' | 'gteq' | 'lteq' | 'like' | 'under' | 'blank';
 
 export interface Filter {
   readonly field: string;
   readonly condition: Condition;
   readonly value: string | number | ReadonlyArray<string | number>;
+  /** Or this one: a row must match one of the two. */
+  readonly or?: Filter;
 }
 
 export interface OperationInput {
@@ -26,7 +31,12 @@ export interface OperationInput {
   /** All must match. */
   readonly filters?: readonly Filter[];
   /** Default: the first declared sort field, newest first. */
-  readonly sort?: { readonly field: string; readonly direction?: 'ASC' | 'DESC' };
+  readonly sort?: {
+    readonly field: string;
+    readonly direction?: 'ASC' | 'DESC';
+    /** Declared too: orders rows with the same value, upwards, so that pages do not overlap. */
+    readonly tieBy?: string;
+  };
   /** The only fields asked for and returned. */
   readonly fields: readonly string[];
   readonly page?: number;
@@ -120,6 +130,12 @@ const literal = (v: string): string => v.replace(/[\\%_]/g, '\\$&');
 
 /** The filters of one group, of which one must match: `[value, condition]`. */
 function alternatives(f: Filter): Array<[string, string]> {
+  // Alone it may be empty, which `text` refuses elsewhere.
+  if (f.condition === 'blank')
+    return [
+      ['1', 'null'],
+      [f.value === '' ? '' : filterValue(f), 'eq'],
+    ];
   const value = filterValue(f);
   return f.condition === 'under'
     ? [
@@ -152,22 +168,38 @@ function searchQuery(
 ): Array<[string, string]> {
   const declared = op.search ?? {};
   const out: Array<[string, string]> = [];
-  (input.filters ?? []).forEach((f, i) => {
-    const needed = f.condition === 'under' ? (['eq', 'like'] as const) : [f.condition];
-    if (!Object.hasOwn(declared, f.field) || !needed.every((c) => declared[f.field]?.includes(c)))
-      throw undeclared(op, `search ${f.field} ${f.condition}`);
-    alternatives(f).forEach(([value, condition], n) => {
-      const at = `searchCriteria[filterGroups][${i}][filters][${n}]`;
-      out.push([`${at}[field]`, f.field], [`${at}[value]`, value], [`${at}[conditionType]`, condition]);
-    });
+  (input.filters ?? []).forEach((filter, i) => {
+    let n = 0;
+    for (let f: Filter | undefined = filter; f !== undefined; f = f.or) {
+      const needed =
+        f.condition === 'under'
+          ? (['eq', 'like'] as const)
+          : f.condition === 'blank'
+            ? (['eq'] as const)
+            : [f.condition];
+      if (!Object.hasOwn(declared, f.field) || !needed.every((c) => declared[f?.field ?? '']?.includes(c)))
+        throw undeclared(op, `search ${f.field} ${f.condition}`);
+      for (const [value, condition] of alternatives(f)) {
+        const at = `searchCriteria[filterGroups][${i}][filters][${n++}]`;
+        out.push([`${at}[field]`, f.field], [`${at}[value]`, value], [`${at}[conditionType]`, condition]);
+      }
+    }
   });
-  const sort = input.sort ?? (op.sort?.[0] === undefined ? undefined : { field: op.sort[0] });
+  const sort: OperationInput['sort'] =
+    input.sort ?? (op.sort?.[0] === undefined ? undefined : { field: op.sort[0] });
   if (sort !== undefined) {
     if (!op.sort?.includes(sort.field)) throw undeclared(op, `sort ${sort.field}`);
     out.push(
       ['searchCriteria[sortOrders][0][field]', sort.field],
       ['searchCriteria[sortOrders][0][direction]', sort.direction ?? 'DESC'],
     );
+    if (sort.tieBy !== undefined) {
+      if (!op.sort?.includes(sort.tieBy)) throw undeclared(op, `sort ${sort.tieBy}`);
+      out.push(
+        ['searchCriteria[sortOrders][1][field]', sort.tieBy],
+        ['searchCriteria[sortOrders][1][direction]', 'ASC'],
+      );
+    }
   }
   // Always sent: without a page size the store returns everything.
   out.push(

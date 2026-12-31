@@ -83,7 +83,9 @@ const shape = (path: string): string => path.replace(/\{\w+\}/g, '{}');
 /** Whether the store has what an operation needs, as far as is known. */
 export function hasOperation(profile: StoreProfile | undefined, op: Operation): boolean {
   if (!('rest' in op)) return profile?.graphql !== 'closed';
-  return profile?.reads === undefined || profile.reads.includes(shape(op.rest.slice(4)));
+  const path = shape(op.rest.slice(4));
+  // Some modules declare their path with a slash at the end. The store answers with or without it.
+  return profile?.reads === undefined || profile.reads.includes(path) || profile.reads.includes(`${path}/`);
 }
 
 export function hasModule(profile: StoreProfile | undefined, module: string): boolean | undefined {

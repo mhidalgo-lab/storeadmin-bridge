@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import { CORE_PACK, type Pack, ToolRegistry } from '../registry.ts';
+import { b2bPack } from './b2b.ts';
 import { catalogPack } from './catalog.ts';
+import { contentPack } from './content.ts';
+import { customersPack } from './customers.ts';
 import { diagnosticsPack } from './diagnostics.ts';
+import { inventoryPack } from './inventory.ts';
 import { ordersPack } from './orders.ts';
+import { promotionsPack } from './promotions.ts';
+import { reportsPack } from './reports.ts';
+import { returnsPack } from './returns.ts';
 import { stockPack } from './stock.ts';
 import { listStores } from './stores.ts';
 import { whoami } from './whoami.ts';
@@ -14,6 +21,14 @@ export const BUILT_IN_PACKS: readonly Pack[] = Object.freeze([
   ordersPack,
   stockPack,
   diagnosticsPack,
+  // Off until they are named (ADR-0021).
+  inventoryPack,
+  promotionsPack,
+  contentPack,
+  customersPack,
+  b2bPack,
+  returnsPack,
+  reportsPack,
 ]);
 
 /** A registry with the built-in packs. Extensions are added to it with `registerPack` too. */

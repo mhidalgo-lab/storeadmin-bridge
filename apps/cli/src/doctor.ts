@@ -130,6 +130,12 @@ async function examine(host: Host, connection: Connection, say: Say): Promise<bo
   const ofExtensions = new Set(host.toolset.extensions(connection).flatMap((e) => e.unavailable));
   const off = host.toolset.unavailable(connection).filter((t) => !ofExtensions.has(t));
   if (off.length > 0) say('note', `Tools not offered for this store: ${off.join(', ')}.`);
+  const packsOff = host.toolset.packsOff(connection);
+  if (packsOff.length > 0)
+    say(
+      'note',
+      `Packs that are off and that this store could use: ${packsOff.map((p) => `${p.id} (${p.title})`).join(', ')}. To turn one on, name it in SAB_PACKS or in the packs of the connection, together with those that are on now: ${host.toolset.packsOn(connection).join(', ')}.`,
+    );
   for (const e of host.toolset.suggested(connection))
     say('note', `The store has ${e.found.join(' and ')}: the extension "${e.id}" can read it. It is off.`);
   return true;

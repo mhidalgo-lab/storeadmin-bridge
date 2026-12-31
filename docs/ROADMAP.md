@@ -52,7 +52,7 @@ Phase 8 blocks nothing: without a SaaS tenant it ships as experimental, or waits
 
 ## Task index
 
-Phases 0 to 6 have task files. Later phases get theirs when they start, so they can use what was learned.
+Phases 0 to 7 have task files. Later phases get theirs when they start, so they can use what was learned.
 
 ### Phase 0: Foundations and spikes
 
@@ -139,15 +139,15 @@ Phases 0 to 6 have task files. Later phases get theirs when they start, so they 
 
 | ID | Task | Priority | Depends on |
 |---|---|---|---|
-| P7-01 | Pack `inventory`: sources, stocks, salable quantity (MSI) | high | P1-06 |
-| P7-02 | Pack `promotions`: cart price rules, coupons | high | P1-06 |
-| P7-03 | Pack `content`: CMS pages and blocks | medium | P1-06 |
-| P7-04 | Pack `customers`: off by default, personal data opt-in | medium | P1-06 |
-| P7-05 | Pack `b2b`: companies, shared catalogs, quotes (Adobe Commerce) | medium | P1-06 |
-| P7-06 | Pack `returns` (Adobe Commerce) | low | P1-06 |
-| P7-07 | Reports: catalogue quality, orders at risk, promotion conflicts, store view differences | high | P7-01, P7-02 |
-| P7-08 | Prompts, resources and LLM evals, with and without extensions on | high | P7-07 |
-| P7-09 | Review, live check, release | high | all of the phase |
+| P7-01 | [Pack `inventory`: sources, stocks, salable quantity (MSI)](tasks/phase-7/P7-01-pack-inventory.md) | high | P1-06 |
+| P7-02 | [Pack `promotions`: cart price rules, coupons](tasks/phase-7/P7-02-pack-promotions.md) | high | P1-06 |
+| P7-03 | [Pack `content`: CMS pages and blocks](tasks/phase-7/P7-03-pack-content.md) | medium | P1-06 |
+| P7-04 | [Pack `customers`: off by default, personal data opt-in](tasks/phase-7/P7-04-pack-customers.md) | medium | P1-06 |
+| P7-05 | [Pack `b2b`: companies, shared catalogs, quotes (Adobe Commerce)](tasks/phase-7/P7-05-pack-b2b.md) | medium | P1-06 |
+| P7-06 | [Pack `returns` (Adobe Commerce)](tasks/phase-7/P7-06-pack-returns.md) | low | P1-06 |
+| P7-07 | [Reports: catalogue quality, orders at risk, promotion conflicts, store view differences](tasks/phase-7/P7-07-reports.md) | high | P7-01, P7-02 |
+| P7-08 | [Prompts, resources and LLM evals, with and without extensions on](tasks/phase-7/P7-08-prompts-resources-evals.md) | high | P7-07 |
+| P7-09 | [Review, live check, release](tasks/phase-7/P7-09-seventh-release.md) | high | all of the phase |
 
 ### Phase 8: Cloud Service (SaaS)
 

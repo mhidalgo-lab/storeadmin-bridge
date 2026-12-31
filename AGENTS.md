@@ -27,6 +27,7 @@ pnpm lint          # biome + runtime imports + SPDX + leftover names + denylist 
 pnpm typecheck
 pnpm test
 pnpm eval:router   # do the tool descriptions still match the questions people ask
+pnpm eval:llm      # the same with a real model, by hand: it uses your plan (docs/dev/evals.md)
 pnpm build && pnpm smoke:stdio && pnpm check:package && pnpm check:guide
 pnpm smoke:docker  # builds the image and tests it (skips without Docker locally; CI never skips)
 ```

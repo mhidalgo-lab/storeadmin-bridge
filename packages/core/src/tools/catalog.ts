@@ -33,11 +33,16 @@ export const products: Operation = defineOperation('catalog.products', {
     sku: ['like', 'eq'],
     name: ['like'],
     status: ['eq'],
-    visibility: ['eq'],
-    type_id: ['eq'],
+    visibility: ['eq', 'in'],
+    type_id: ['eq', 'in'],
     category_id: ['eq'],
     website_id: ['in'],
-    price: ['gteq', 'lteq'],
+    price: ['eq', 'gteq', 'lteq'],
+    // Asked for what is missing only (reports).
+    description: ['eq'],
+    short_description: ['eq'],
+    image: ['eq'],
+    weight: ['eq'],
     created_at: ['gteq', 'lteq'],
     updated_at: ['gteq', 'lteq'],
   },
@@ -57,7 +62,14 @@ export const inWebsites = (p: Row, ids: readonly number[]): boolean => {
  * The product with this SKU. One with a slash cannot go into an address, so it is searched. For a person with a limit, one
  * of no visible website is answered exactly like one that does not exist.
  */
-export async function readProduct(call: StoreCall, sku: string, fields: readonly string[]): Promise<Row> {
+export async function readProduct(
+  call: StoreCall,
+  sku: string,
+  fields: readonly string[],
+  /** Another store view than the one of the call. The caller checks that the person may see it. */
+  storeView?: string,
+): Promise<Row> {
+  const view = storeView === undefined ? {} : { storeView };
   const { visible } = call;
   const wanted =
     visible === undefined ? fields : [...new Set([...fields, 'sku', 'extension_attributes.website_ids'])];
@@ -69,8 +81,8 @@ export async function readProduct(call: StoreCall, sku: string, fields: readonly
     const filters: Filter[] = [{ field: 'sku', condition: 'eq', value: sku }];
     if (visible !== undefined)
       filters.push({ field: 'website_id', condition: 'in', value: visible.websiteIds });
-    found = rowsIn(await call.run(products, { fields: wanted, filters, limit: 1 })).rows[0];
-  } else found = recordIn(await call.run(product, { params: { sku }, fields: wanted }));
+    found = rowsIn(await call.run(products, { ...view, fields: wanted, filters, limit: 1 })).rows[0];
+  } else found = recordIn(await call.run(product, { ...view, params: { sku }, fields: wanted }));
   if (found === undefined) throw missing();
   if (
     visible !== undefined &&

@@ -48,7 +48,7 @@ export interface CallLimit extends Visible {
 }
 
 /** Requests that reading what a person may see can add to a call. */
-const LIMIT_COST = 3;
+export const LIMIT_COST = 3;
 
 export interface StoreToolSpec<S extends z.ZodRawShape> {
   readonly name: string;

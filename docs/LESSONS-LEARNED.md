@@ -278,3 +278,15 @@ although every test passed. Answer with a page that goes on by itself.
 
 **L-248 An open form is a way to act as the visitor.** An address that counts failures and takes a plain form can be used by any web page
 to block its visitors, without CORS and without a cookie. Do not count what carries the `Origin` of another site.
+
+**L-249 An invented store must compare as the database does.** It kept `true` for a flag and was asked for `1`, so a report over active
+rules found none and still said "0 findings". Whenever a new kind of value is filtered, look at what the real store matches.
+
+**L-250 A count of nothing looks like good news.** A report that reads no rows must be tested with rows it has to find, on a real
+store too: "no conflicts" is what a broken filter says as well.
+
+**L-251 A row dropped after the search still shows in the pages.** Whoever can search by a name and count empty pages can spell out what is hidden.
+Let the store filter, or do not send it the question.
+
+**L-252 Two things that fit in pairs can be wrong together.** Rules compared two by two looked right in every test with two rules. Where order
+matters, test with three.

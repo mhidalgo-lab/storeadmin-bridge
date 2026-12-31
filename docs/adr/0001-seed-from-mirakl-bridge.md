@@ -42,3 +42,4 @@ nothing links the two afterwards.
 | 2026-12-30 | P3-01 | `8cca4db` (shape of `v0.3.0`) | Storage, sealing, tokens, HTTP app, `serve`, admin CLI, shared limits |
 | 2026-12-30 | P5-01 | `f3a74c0` | Identity providers, sessions, panel views and routes, browser tests |
 | 2026-12-31 | P6-01 | `f3a74c0` | OAuth: primitives, storage, routes, consent and apps screens |
+| 2026-12-31 | P7-08 | `f3a74c0` | Shape of the prompts and of the evals with a model; texts and code are new |

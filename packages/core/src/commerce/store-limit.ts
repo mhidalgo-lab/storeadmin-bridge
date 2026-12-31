@@ -174,9 +174,12 @@ export const notGranted = (): SabError =>
     hint: 'list_stores shows the store views you may see.',
   });
 
+/** Ends the call: `attempt` does not take it for a part that is not known. */
+export class OutsideLimitError extends SabError {}
+
 /** A row outside the limit: the store did not keep to the filter, so nothing of the answer can be trusted. */
 export const outsideLimit = (): SabError =>
-  new SabError(
+  new OutsideLimitError(
     ErrorCode.UpstreamError,
     'The store returned records outside your limit, although they were filtered out. Nothing is shown.',
     { hint: 'A module of the store may ignore the filter. Tell the person who manages this server.' },

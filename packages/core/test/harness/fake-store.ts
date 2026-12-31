@@ -86,6 +86,9 @@ function like(pattern: string, text: string): boolean {
   return reach[chars.length] === true;
 }
 
+/** A store can search products by these, although a product lists only the ones that have a value. */
+const PRODUCT_ATTRIBUTES = new Set(['description', 'short_description', 'image', 'weight', 'price']);
+
 export function search(rows: readonly Row[], q: URLSearchParams): FakeReply {
   let found = [...rows];
   const key = (g: number, f: number, k: string) => `searchCriteria[filterGroups][${g}][filters][${f}][${k}]`;
@@ -98,7 +101,14 @@ export function search(rows: readonly Row[], q: URLSearchParams): FakeReply {
       return (more.category_links ?? []).map((c) => c.category_id);
     }
     const name = field === 'entity_id' && !(field in r) ? 'id' : field;
-    return name in r ? [r[name]] : undefined;
+    if (name in r) return [r[name]];
+    // A name of the store's own for a nested field.
+    if (PRODUCT_ATTRIBUTES.has(name) && 'custom_attributes' in r) {
+      const custom = r['custom_attributes'] as Array<{ attribute_code: string; value: unknown }>;
+      return [custom.find((a) => a.attribute_code === name)?.value];
+    }
+    const nested = name.split('.').reduce<unknown>((v, k) => (v as Row | undefined)?.[k], r);
+    return nested === undefined ? undefined : [nested];
   };
   // All groups must match, and one filter of each group.
   for (let g = 0; q.has(key(g, 0, 'field')); g++) {
@@ -113,10 +123,17 @@ export function search(rows: readonly Row[], q: URLSearchParams): FakeReply {
         ];
       tests.push((r) =>
         (held(r, field) ?? []).some((x) => {
-          const v = String(x);
+          if (condition === 'null') return x === null || x === undefined;
+          // The database keeps yes and no as numbers.
+          const v = typeof x === 'boolean' ? String(Number(x)) : String(x);
           if (condition === 'in') return value.split(',').includes(v);
-          if (condition === 'gteq') return v >= value;
-          if (condition === 'lteq') return v <= value;
+          const [m, n] = [v, value].map((t) => (t.trim() === '' ? Number.NaN : Number(t))) as [
+            number,
+            number,
+          ];
+          const numbers = !Number.isNaN(m) && !Number.isNaN(n);
+          if (condition === 'gteq') return numbers ? m >= n : v >= value;
+          if (condition === 'lteq') return numbers ? m <= n : v <= value;
           return condition === 'like' ? like(value, v) : v === value;
         }),
       );

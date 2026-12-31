@@ -2,7 +2,14 @@
 // The audit trail of the MCP route: one row per tool call, one per refused sign-in. Rows hold names, ids and numbers:
 // never an argument value, a text of a store, a token or a secret. A failed write is logged and never changes what the
 // caller receives. Admin changes are different: they are written in the same batch as the change.
-import { ErrorCode, type ExtensionInfo, type Logger, type ToolCallEvent } from '@storeadmin-bridge/core';
+import {
+  ErrorCode,
+  type ExtensionInfo,
+  type Logger,
+  PROMPTS,
+  type PromptEvent,
+  type ToolCallEvent,
+} from '@storeadmin-bridge/core';
 import type { NewAuditRecord, Storage } from '@storeadmin-bridge/storage';
 
 /** This server refusing the caller (its own limits and grants). */
@@ -48,6 +55,53 @@ export function toolAuditRow(
     durationMs: event.durationMs,
     requestId: event.requestId,
   };
+}
+
+/** A dot is in no tool name, so a prompt is never taken for one. */
+const promptAction = (id: string): string => `prompts.get.${id}`;
+
+/** The row of one prompt that was given: listed with the calls, because a person asks this server for it. */
+export function promptAuditRow(
+  event: PromptEvent,
+  who: ToolAuditContext,
+  at: number,
+  requestId: string,
+): NewAuditRecord {
+  return {
+    at,
+    kind: 'tool',
+    action: promptAction(event.prompt),
+    outcome: 'ok',
+    userId: who.userId,
+    tokenId: who.tokenId,
+    workspaceId: who.workspaceId,
+    argNames: [...event.argNames],
+    upstreamRequests: 0,
+    requestId,
+  };
+}
+
+/** What to write down for a message that asks for a prompt the person is not offered. The SDK refuses it. */
+export function unofferedPrompt(body: unknown, offered: ReadonlySet<string>): string | undefined {
+  const msg = body as { method?: unknown; params?: { name?: unknown } | null } | null | undefined;
+  if (msg?.method !== 'prompts/get') return undefined;
+  const name = msg.params?.name;
+  if (typeof name === 'string' && offered.has(name)) return undefined;
+  return promptAction(PROMPTS.find((p) => p.id === name)?.id ?? '(unknown)');
+}
+
+/** The same for a prompt that is offered, asked for with arguments that do not fit. The SDK refuses that too. */
+export function badPromptCall(body: unknown, offered: ReadonlySet<string>): string | undefined {
+  const msg = body as
+    | { method?: unknown; params?: { name?: unknown; arguments?: unknown } | null }
+    | null
+    | undefined;
+  if (msg?.method !== 'prompts/get') return undefined;
+  const prompt = PROMPTS.find((p) => p.id === msg.params?.name);
+  if (prompt === undefined || !offered.has(prompt.id)) return undefined;
+  return prompt.arguments.safeParse(msg.params?.arguments ?? {}).success
+    ? undefined
+    : promptAction(prompt.id);
 }
 
 const TOOL_NAME_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
