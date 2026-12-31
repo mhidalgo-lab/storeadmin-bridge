@@ -1,5 +1,13 @@
 # storeadmin-bridge
 
+## 0.7.1
+
+### Patch Changes
+
+- 71518e0: `search_products`, `search_orders` and `list_categories` no longer repeat or lose rows between pages when several have the same time or
+  position, as after an import.
+- 922c1f0: The page on npm names the optional packs and the team server.
+
 ## 0.7.0
 
 ### Minor Changes
