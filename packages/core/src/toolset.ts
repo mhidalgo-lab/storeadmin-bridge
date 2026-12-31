@@ -22,6 +22,16 @@ export type Missing =
   | 'not-granted'
   | 'writes-off';
 
+/** Every operation the tool needs, and of write operations that are alternatives at least one. */
+function meets(
+  tool: ToolDefinition,
+  has: (op: NonNullable<ToolDefinition['needs']>[number]) => boolean,
+): boolean {
+  const needs = tool.needs ?? [];
+  if (tool.write?.alternatives !== true) return needs.every(has);
+  return needs.every((op) => 'write' in op || has(op)) && needs.some((op) => 'write' in op && has(op));
+}
+
 /** A tool that cannot be narrowed is not for a person with a limit (ADR-0017). */
 const hiddenFrom = (tool: ToolDefinition, connection: Connection): boolean =>
   connection.storeLimit !== undefined && tool.storeScope === 'hidden';
@@ -107,12 +117,12 @@ export class Toolset {
       return 'not-supported';
     if (!this.#o.registry.packOn(tool.pack, connection)) return 'pack-off';
     if (!this.#writesOn(tool, connection)) return 'writes-off';
-    if (!tool.needs.every((op) => onPlatform(op, connection.platform))) return 'other-platform';
+    if (!meets(tool, (op) => onPlatform(op, connection.platform))) return 'other-platform';
     const profile = this.#o.profiles?.get(connectionKey(connection));
     // A store lists its REST paths but not its GraphQL queries: for those the modules decide.
     const modules = this.#o.registry.pack(tool.pack)?.extension?.modules ?? [];
     const noModule = modules.length > 0 && modules.every((m) => hasModule(profile, m) === false);
-    return tool.needs.every((op) => hasOperation(profile, op) && (!('graphql' in op) || !noModule))
+    return meets(tool, (op) => hasOperation(profile, op) && (!('graphql' in op) || !noModule))
       ? undefined
       : 'not-in-store';
   }
@@ -210,7 +220,7 @@ export class Toolset {
             (t) =>
               !hiddenFrom(t, connection) &&
               this.#writesOn(t, connection) &&
-              (t.needs ?? []).every((op) => onPlatform(op, connection.platform) && hasOperation(profile, op)),
+              meets(t, (op) => onPlatform(op, connection.platform) && hasOperation(profile, op)),
           ),
       );
   }

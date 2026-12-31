@@ -2,7 +2,8 @@
 
 An MCP server that lets AI assistants read an Adobe Commerce or Magento Open Source store over its REST and GraphQL APIs:
 products, categories, attributes, orders and their documents, and stock. It also explains why a product cannot be bought or
-an order does not move. Read-only.
+an order does not move. Read-only until you switch on
+[changes](https://github.com/mhidalgo-lab/storeadmin-bridge/blob/main/docs/guide/writes.md), each approved by a person.
 
 More packs can be turned on with `SAB_PACKS`: reports (orders at risk, gaps in the catalogue, promotions that conflict, differences
 between store views), promotions, inventory sources, CMS content, customers, B2B and returns.

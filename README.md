@@ -6,7 +6,7 @@ visible, where an order is stuck, or which promotions conflict, and get the answ
 > **Unofficial.** Not affiliated with, endorsed by or supported by Adobe. Adobe, Adobe Commerce and Magento are trademarks
 > of Adobe Inc.
 
-- **Read-only.** No tool can change the store.
+- **Read-only by default.** Nothing changes until you switch on [changes](docs/guide/writes.md), and a person approves each one.
 - **On your computer or for a team.** Run it next to your MCP client, or host one server with sign-in, a panel and limits for each person.
 - **Knows your store.** It finds out what the store offers and shows only the tools that work there.
 - **Your modules too.** A short YAML file turns the endpoints of a custom module into tools.
@@ -72,6 +72,7 @@ or store views, and whether customer data is shown. Every call is in an audit lo
 ## More
 
 - [Configuration](docs/reference/configuration.md): every setting, pack and tool
+- [Changes to the store](docs/guide/writes.md): off by default, each one approved by a person
 - [Adobe Commerce as a Cloud Service](docs/guide/cloud-service.md), experimental
 - [Roadmap](docs/ROADMAP.md) and [releases](https://github.com/mhidalgo-lab/storeadmin-bridge/releases)
 - [Contributing](CONTRIBUTING.md), [security policy](SECURITY.md), [rules for changes](AGENTS.md)

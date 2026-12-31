@@ -1,6 +1,6 @@
 # Getting started
 
-Unofficial and not affiliated with Adobe. The server only reads.
+Unofficial and not affiliated with Adobe. The server only reads, until you switch on [changes](writes.md).
 
 ## 1. Create an integration in the store
 

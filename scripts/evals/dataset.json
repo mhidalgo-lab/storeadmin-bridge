@@ -385,6 +385,30 @@
     {
       "q": "Which products and resolution are in RMA 000000003?",
       "tool": "get_return"
+    },
+    {
+      "q": "Create the coupon code SUMMER10 for the welcome price rule",
+      "tool": "create_coupon"
+    },
+    {
+      "q": "Add a new code VIP2027 that shoppers can type to get the discount of rule 4",
+      "tool": "create_coupon"
+    },
+    {
+      "q": "Generate 50 coupon codes for the partners rule",
+      "tool": "generate_coupons"
+    },
+    {
+      "q": "Make me a batch of random vouchers with prefix XMAS-",
+      "tool": "generate_coupons"
+    },
+    {
+      "q": "Replace the opening hours in the text of the About us page",
+      "tool": "update_content"
+    },
+    {
+      "q": "Switch off the homepage banner block",
+      "tool": "update_content"
     }
   ]
 }

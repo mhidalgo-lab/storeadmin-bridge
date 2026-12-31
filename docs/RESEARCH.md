@@ -275,3 +275,36 @@ file of SaaS dated December 2026, and [adobe-dev-console](https://github.com/Ado
 - **GraphQL**: `products` takes `skus` and answers another type, `ProductView`. It is documented to need headers for website, store, store view and
   customer group. The core `products` and `categories` queries do not exist.
 - The version page and the REST schema are not mentioned for SaaS.
+
+## Changes to content and coupons (2026-12-31)
+
+Measured on Mage-OS 4.2 and Adobe Commerce 2.4.9, the same on both, by writing and then reading the tables and the API.
+`dev/local-store/writes-check-content.ts` repeats the checks.
+
+Saving a page or block (`PUT /V1/cmsPage/{id}`, `PUT /V1/cmsBlock/{id}`):
+
+- A body with only what changes keeps the store views (also when the address says `all` or another view), layout, theme
+  and its days, meta texts, sort order and the URL rewrite. Assigned to several views was not tried; the platform's code
+  loads the whole list and saves it again.
+- **A page saved without `identifier` gets a new one made from its title**, also when only the text is sent. It fails when
+  another page has that address. So the identifier and title of the store are always sent. A block keeps its identifier.
+- Content comes back byte for byte: CRLF, spaces at line ends, invisible characters, entities.
+- Any text with a complete `<script ...>...</script>` is refused with 400 `does not contains valid value`, also one that
+  the page had already. An unclosed `<script>`, event handlers, frames, `javascript:` and `{{...}}` directives are taken.
+- Adobe Commerce keeps versions of pages and blocks for scheduled updates. Only the current one is read and saved (read
+  in the platform's code; no scheduled update was tried).
+
+Coupons:
+
+- `POST /V1/coupons` replaces `usage_limit` and `usage_per_customer` with those of the rule, without a word.
+- `expiration_date` is stored and **not applied**: a code with a date in the past was accepted in a cart.
+- A second code on a rule without auto generation is accepted when `is_primary` is not true; only one code of a rule can
+  be the primary one, which its page in the admin shows. A code that exists, in any case, is 400.
+- `POST /V1/coupons/generate` answers the codes. Formats are `alphanum`, `alpha` and `num`. It needs a rule with auto
+  generation. It saves the codes one by one, and may make them longer than asked when the space is small.
+
+Permissions, as the admin names them: Content > Elements > Pages > Save Page; Content > Elements > Blocks; Marketing >
+Promotions > Cart Price Rules. A limited integration was not tried against these writes.
+
+Cloud Service: the OpenAPI file at `22c28fc` has `POST /V1/coupons` and `/V1/coupons/generate`, and no CMS. Not tried on a
+tenant.

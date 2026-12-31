@@ -7,9 +7,11 @@ import type { Operation } from '../extensions/manifest.ts';
 import { b2bAccess } from './b2b.ts';
 import { attribute, categories, product } from './catalog.ts';
 import { contentAccess } from './content.ts';
+import { contentWritesAccess } from './content-writes.ts';
 import { customersAccess } from './customers.ts';
 import { inventoryAccess } from './inventory.ts';
 import { creditMemos, invoices, orders, shipments } from './orders.ts';
+import { promotionWritesAccess } from './promotion-writes.ts';
 import { promotionsAccess } from './promotions.ts';
 import { reportsAccess } from './reports.ts';
 import { returnsAccess } from './returns.ts';
@@ -37,7 +39,10 @@ export interface WriteAccess {
   readonly op: WriteOperation;
 }
 
-export const WRITE_ACCESS: readonly WriteAccess[] = Object.freeze([]);
+export const WRITE_ACCESS: readonly WriteAccess[] = Object.freeze([
+  ...promotionWritesAccess,
+  ...contentWritesAccess,
+]);
 
 /** No store has it, and it is not a secret. */
 const NOBODY = 'storeadmin-bridge-check';

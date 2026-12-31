@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { builtInRegistry } from '../src/index.ts';
+import { APPROVAL_SENTENCE, builtInRegistry } from '../src/index.ts';
 import { PACK_FIXTURES } from './harness/packs/index.ts';
 import { connectShop, type ShopResult, shopData } from './harness/shop.ts';
 
@@ -38,8 +38,10 @@ const checks = (r: ShopResult) =>
 describe('every tool', () => {
   it('is called by these tests', () => {
     expect(CALLS.map(([name]) => name).sort()).toEqual(
+      // Those that change something have tests of their own.
       builtInRegistry()
         .list()
+        .filter((t) => t.kind === 'read')
         .map((t) => t.name)
         .sort(),
     );
@@ -390,7 +392,8 @@ describe('the tool list', () => {
 
   it('stays within its budget', async () => {
     const all = (await (await connectShop()).client.listTools()).tools;
-    expect(all).toHaveLength(tools.length);
+    // Writes are off here, so the tools that change something are not listed.
+    expect(all).toHaveLength(tools.filter((x) => x.kind === 'read').length);
     // Clients pay for it on every turn: adding text is a decision. A connection that names no packs keeps the small one.
     expect(JSON.stringify(all).length).toBeLessThan(48_000);
     const usual = builtInRegistry()
@@ -412,7 +415,15 @@ describe('the tool list', () => {
   });
 
   it('has no two descriptions that say nearly the same', () => {
-    const words = (s: string) => new Set(s.toLowerCase().match(/[a-z]{4,}/g) ?? []);
+    // Every write tool ends with the same sentences on approval.
+    const words = (s: string) =>
+      new Set(
+        s
+          .replace(APPROVAL_SENTENCE, '')
+          .replace('Unverified on Adobe Commerce as a Cloud Service.', '')
+          .toLowerCase()
+          .match(/[a-z]{4,}/g) ?? [],
+      );
     for (const a of tools)
       for (const b of tools) {
         if (a.name >= b.name) continue;
