@@ -9,6 +9,9 @@ import type {
   ExtensionVersionRecord,
   GrantRecord,
   IdentityRecord,
+  OAuthClientRecord,
+  OAuthCodeRecord,
+  OAuthTokenRecord,
   PersonalCredentialRecord,
   SealedSecret,
   SessionRecord,
@@ -102,10 +105,46 @@ export const TOKEN_COLS = [
   'hash',
   'issued_by',
   'customer_data',
+  'oauth_client_id',
   'created_at',
   'expires_at',
   'revoked_at',
   'last_used_at',
+] as const;
+export const OAUTH_CLIENT_COLS = [
+  'id',
+  'client_id',
+  'kind',
+  'name',
+  'redirect_uris',
+  'auth_method',
+  'secret_hash',
+  'fetched_at',
+  'stale_at',
+  'created_at',
+  'last_used_at',
+  'disabled_at',
+] as const;
+export const OAUTH_CODE_COLS = [
+  'hash',
+  'device_id',
+  'client_row_id',
+  'redirect_uri',
+  'resource',
+  'code_challenge',
+  'expires_at',
+  'used_at',
+] as const;
+export const OAUTH_TOKEN_COLS = [
+  'hash',
+  'kind',
+  'device_id',
+  'client_row_id',
+  'created_at',
+  'expires_at',
+  'rotated_at',
+  'grace_sealed',
+  'grace_until',
 ] as const;
 export const VERSION_INFO_COLS = [
   'digest',
@@ -307,10 +346,55 @@ export function mapToken(r: R): TokenRecord {
     hash: str(r, 'hash'),
     issuedBy: optStr(r, 'issued_by'),
     customerData: int(r, 'customer_data') === 1 ? true : undefined,
+    oauthClientId: optStr(r, 'oauth_client_id'),
     createdAt: int(r, 'created_at'),
     expiresAt: optInt(r, 'expires_at'),
     revokedAt: optInt(r, 'revoked_at'),
     lastUsedAt: optInt(r, 'last_used_at'),
+  });
+}
+
+export function mapOAuthClient(r: R): OAuthClientRecord {
+  return compact<OAuthClientRecord>({
+    id: str(r, 'id'),
+    clientId: str(r, 'client_id'),
+    kind: str(r, 'kind') as OAuthClientRecord['kind'],
+    name: optStr(r, 'name'),
+    redirectUris: list(r, 'redirect_uris'),
+    authMethod: str(r, 'auth_method') as OAuthClientRecord['authMethod'],
+    secretHash: optStr(r, 'secret_hash'),
+    fetchedAt: optInt(r, 'fetched_at'),
+    staleAt: optInt(r, 'stale_at'),
+    createdAt: int(r, 'created_at'),
+    lastUsedAt: optInt(r, 'last_used_at'),
+    disabledAt: optInt(r, 'disabled_at'),
+  });
+}
+
+export function mapOAuthCode(r: R): OAuthCodeRecord {
+  return compact<OAuthCodeRecord>({
+    hash: str(r, 'hash'),
+    deviceId: str(r, 'device_id'),
+    clientRowId: str(r, 'client_row_id'),
+    redirectUri: str(r, 'redirect_uri'),
+    resource: str(r, 'resource'),
+    codeChallenge: str(r, 'code_challenge'),
+    expiresAt: int(r, 'expires_at'),
+    usedAt: optInt(r, 'used_at'),
+  });
+}
+
+export function mapOAuthToken(r: R): OAuthTokenRecord {
+  return compact<OAuthTokenRecord>({
+    hash: str(r, 'hash'),
+    kind: str(r, 'kind') as OAuthTokenRecord['kind'],
+    deviceId: str(r, 'device_id'),
+    clientRowId: str(r, 'client_row_id'),
+    createdAt: int(r, 'created_at'),
+    expiresAt: int(r, 'expires_at'),
+    rotatedAt: optInt(r, 'rotated_at'),
+    graceSealed: optStr(r, 'grace_sealed'),
+    graceUntil: optInt(r, 'grace_until'),
   });
 }
 
@@ -373,7 +457,7 @@ const ACCESS_EXTENSIONS = `(SELECT json_group_array(json_object(
   JOIN extension_versions ev ON ev.digest = we.digest
   WHERE ge.grant_id = g.id) AS extensions`;
 
-export const ACCESS_SELECT: string = [
+const ACCESS_SELECT: string = [
   selectCols(TOKEN_COLS, 't', 't_'),
   selectCols(USER_COLS, 'u', 'u_'),
   selectCols(WORKSPACE_COLS, 'w', 'w_'),
@@ -383,6 +467,23 @@ export const ACCESS_SELECT: string = [
   selectCols(PERSONAL_COLS, 'p', 'p_'),
   ACCESS_EXTENSIONS,
 ].join(', ');
+
+/**
+ * The one query behind every MCP request, so that a personal token and an app's access token cannot drift. `from`
+ * yields the device row `t`; `match` picks it. Parameters: the workspace slug, those of `match`, then the time.
+ */
+export function accessSql(from: string, match: string): string {
+  return `SELECT ${ACCESS_SELECT}
+    FROM ${from}
+    JOIN users u ON u.id = t.user_id
+    JOIN workspaces w ON w.slug = ? AND w.id = t.workspace_id
+    JOIN grants g ON g.workspace_id = w.id AND g.user_id = u.id
+    JOIN stores s ON s.id = w.store_id
+    LEFT JOIN credentials c ON c.id = w.credential_id
+    LEFT JOIN personal_credentials p ON p.workspace_id = w.id AND p.user_id = u.id AND p.store_id = w.store_id
+    WHERE ${match} AND t.kind = 'device' AND t.revoked_at IS NULL
+      AND (t.expires_at IS NULL OR t.expires_at > ?) AND u.disabled_at IS NULL`;
+}
 
 export function mapAccess(r: R): AccessRow {
   const extensions = (JSON.parse(str(r, 'extensions')) as SqlRow[])

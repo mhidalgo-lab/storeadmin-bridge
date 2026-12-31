@@ -359,3 +359,26 @@ describe('sealed store logins of people', () => {
     expect(none.connection.personal).toBe(true);
   });
 });
+
+// The device of an approved app (ADR-0020): a device token row that names its client, made by the person.
+describe('resolveAccess for the device of an app', () => {
+  const device = { oauthClientId: 'ocl_1', issuedBy: 'usr_1', name: 'Example app' };
+
+  it('resolves as any device, with no customer data when the box was not ticked', async () => {
+    const got = await resolveAccess(await row({ token: { ...device, customerData: false } }), keyring, NOW);
+    expect(got.tokenId).toBe('tok_1');
+    expect(got.connection.customerData).toBe(false);
+    expect(got.connection.packs).toEqual(['catalog', 'orders']);
+  });
+
+  it('acts as its person in a personal workspace', async () => {
+    const { credential: _shared, ...rest } = await row({
+      token: device,
+      workspace: { mode: 'personal' },
+    });
+    const { credentialId: _id, ...personalWorkspace } = rest.workspace;
+    const got = await resolveAccess({ ...rest, workspace: personalWorkspace }, keyring, NOW);
+    expect(got.connection).toMatchObject({ personal: true, key: 'none:wsp_1:usr_1', customerData: true });
+    expect(got.connection.credential).toBeUndefined();
+  });
+});

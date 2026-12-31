@@ -20,7 +20,8 @@ import {
   Time,
 } from '../components.tsx';
 import { renderPage } from '../render.ts';
-import type { ClientSnippet } from '../snippets.ts';
+import { type ClientSnippet, oauthSnippets, serverName } from '../snippets.ts';
+import { type AppIdentity, appLabel } from './oauth.tsx';
 
 export type WorkspaceMode = 'shared' | 'personal';
 export type LoginState = 'none' | 'valid' | 'ended';
@@ -106,12 +107,55 @@ export interface ConnectProps extends PageFrame {
   readonly mcpUrl: string;
   /** `clientSnippets()` with the new token, or with `TOKEN_PLACEHOLDER`. */
   readonly snippets: readonly ClientSnippet[];
+  /** Apps can connect by signing in (ADR-0020): the page shows that way first. */
+  readonly oauth: boolean;
   /** Only in the answer to the POST that made the token. */
   readonly created?:
     | { readonly token: string; readonly name: string; readonly expiresAt?: number | undefined }
     | undefined;
   /** What was typed, when the token was refused. */
   readonly values?: { readonly name?: string; readonly expiresInDays?: string } | undefined;
+}
+
+/** The way without a token: the app opens this server, the person signs in and approves. */
+function SignInFromApp(props: { readonly name: string; readonly url: string }): JSX.Element {
+  return (
+    <section aria-labelledby="by-sign-in">
+      <h2 id="by-sign-in">The easy way: sign in from your app</h2>
+      <p>
+        Give your app the address. It opens this server in your browser, where you sign in and approve it.
+        There is no token to copy.
+      </p>
+      {oauthSnippets(props).map((s) => (
+        <Snippet id={`easy-${s.id}`} snippet={s} />
+      ))}
+      <p class="hint">
+        If an app says it cannot sign in, use a device token below, or ask an owner of this server about
+        self-registration.
+      </p>
+    </section>
+  );
+}
+
+function Snippet(props: {
+  readonly id: string;
+  readonly snippet: { readonly label: string; readonly where: string; readonly code: string };
+}): JSX.Element {
+  const { id, snippet: s } = props;
+  return (
+    <section class="snippet" aria-labelledby={`${id}-h`}>
+      <h3 id={`${id}-h`}>{s.label}</h3>
+      <p>{s.where}</p>
+      <pre>
+        <code id={id}>{s.code}</code>
+      </pre>
+      <p class="copy-row">
+        <button type="button" class="button button-secondary" data-copy={id} hidden>
+          {`Copy ${s.label} settings`}
+        </button>
+      </p>
+    </section>
+  );
 }
 
 export function connectPage(props: ConnectProps): string {
@@ -139,6 +183,10 @@ export function connectPage(props: ConnectProps): string {
           <a href={`${workspacePath(w.slug)}/login`}>My store login</a>
           {w.login === 'valid' ? null : '. Tools will not answer until you sign in.'}
         </p>
+      ) : null}
+      {/* Not on the answer that shows a new token: that one must be at the top. */}
+      {props.oauth && created === undefined ? (
+        <SignInFromApp name={serverName(w.slug)} url={props.mcpUrl} />
       ) : null}
       {created === undefined ? (
         <section aria-labelledby="new-token">
@@ -195,18 +243,7 @@ export function connectPage(props: ConnectProps): string {
           <p>These carry a placeholder. Create a device token above and they come back with it filled in.</p>
         ) : null}
         {props.snippets.map((s) => (
-          <section class="snippet" aria-labelledby={`snip-${s.id}-h`}>
-            <h3 id={`snip-${s.id}-h`}>{s.label}</h3>
-            <p>{s.where}</p>
-            <pre>
-              <code id={`snip-${s.id}`}>{s.code}</code>
-            </pre>
-            <p class="copy-row">
-              <button type="button" class="button button-secondary" data-copy={`snip-${s.id}`} hidden>
-                {`Copy ${s.label} settings`}
-              </button>
-            </p>
-          </section>
+          <Snippet id={`snip-${s.id}`} snippet={s} />
         ))}
       </section>
     </Layout>,
@@ -344,6 +381,8 @@ export interface DeviceItem {
   readonly lastUsedAt?: number | undefined;
   readonly expiresAt?: number | undefined;
   readonly status: 'live' | 'expired' | 'revoked';
+  /** Made by approving an app (ADR-0020). */
+  readonly app?: AppIdentity | undefined;
 }
 
 export interface DevicesProps extends PageFrame {
@@ -362,7 +401,7 @@ export function devicesPage(props: DevicesProps): string {
     >
       <PageHeader
         title="My devices"
-        lead="The device tokens made for you. Revoke one you no longer use: the client holding it stops working at once."
+        lead="The device tokens made for you and the apps you approved. Revoke one you no longer use: it stops working at once."
       />
       <DataTable
         caption="Your device tokens"
@@ -375,7 +414,19 @@ export function devicesPage(props: DevicesProps): string {
           </>
         }
         columns={[
-          { header: 'Name', cell: (d: DeviceItem) => d.name },
+          {
+            header: 'Name',
+            cell: (d: DeviceItem) =>
+              d.app === undefined ? (
+                d.name
+              ) : (
+                <>
+                  {d.name} <Badge tone="info">approved app</Badge>
+                  <br />
+                  {appLabel(d.app)}
+                </>
+              ),
+          },
           { header: 'Workspace', cell: (d) => d.workspaceName },
           { header: 'Created', cell: (d) => <Time at={d.createdAt} /> },
           {

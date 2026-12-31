@@ -16,6 +16,10 @@
 //  - Gemini CLI: `~/.gemini/settings.json`, `mcpServers`, `httpUrl` (`url` there means SSE)
 //    (https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md, read 2026-12-22)
 //  - Zed: `settings.json`, `context_servers`, `url` + `headers` (https://zed.dev/docs/ai/mcp, read 2026-12-22)
+//  - Signing in instead of a token: Claude Code `/mcp`, VS Code and Cursor take the url alone, claude.ai a custom
+//    connector (https://code.claude.com/docs/en/mcp,
+//    https://code.visualstudio.com/docs/agents/reference/mcp-configuration, https://cursor.com/docs/context/mcp,
+//    read 2026-12-31)
 // With no token yet the snippets carry a placeholder, never a real secret.
 
 export const CLIENT_IDS = [
@@ -126,6 +130,44 @@ export function zed(i: SnippetInput): string {
 /** For any other client that speaks streamable HTTP: the URL and the one header. */
 export function generic(i: SnippetInput): string {
   return json({ url: i.url, headers: { Authorization: bearer(i.token) } });
+}
+
+/** A way to connect by signing in (ADR-0020): the address only, never a token. */
+export interface SignInSnippet {
+  readonly id: 'claude-ai' | 'claude-code' | 'vscode' | 'cursor';
+  readonly label: string;
+  readonly where: string;
+  readonly code: string;
+}
+
+export function oauthSnippets(i: Omit<SnippetInput, 'token'>): SignInSnippet[] {
+  return [
+    {
+      id: 'claude-ai',
+      label: 'claude.ai',
+      where:
+        'Settings, Connectors, "Add custom connector": paste this address. The connector is then in the Claude apps of your account too.',
+      code: i.url,
+    },
+    {
+      id: 'claude-code',
+      label: 'Claude Code',
+      where: 'Run this in a terminal. Then type /mcp in Claude Code and choose the server to sign in.',
+      code: `claude mcp add --transport http ${i.name} "${i.url}"`,
+    },
+    {
+      id: 'vscode',
+      label: 'VS Code',
+      where: 'Save as .vscode/mcp.json in your project, or run "MCP: Open User Configuration".',
+      code: json({ servers: { [i.name]: { type: 'http', url: i.url } } }),
+    },
+    {
+      id: 'cursor',
+      label: 'Cursor',
+      where: 'Save as ~/.cursor/mcp.json (all projects) or .cursor/mcp.json (one project).',
+      code: json({ mcpServers: { [i.name]: { url: i.url } } }),
+    },
+  ];
 }
 
 export function clientSnippets(i: SnippetInput): ClientSnippet[] {

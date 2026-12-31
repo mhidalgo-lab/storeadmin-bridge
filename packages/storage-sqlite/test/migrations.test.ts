@@ -47,6 +47,9 @@ describe('migrations', () => {
         'identities',
         'sessions',
         'personal_credentials',
+        'oauth_clients',
+        'oauth_codes',
+        'oauth_tokens',
       ].sort(),
     );
     const idx = await names(d, 'index');
@@ -67,6 +70,11 @@ describe('migrations', () => {
       'tokens_revoked',
       'tokens_expiry',
       'workspaces_id_store_mode',
+      'oauth_clients_client_id',
+      'oauth_codes_device',
+      'oauth_tokens_device',
+      'oauth_tokens_grace',
+      'tokens_oauth_client',
     ]) {
       expect(idx).toContain(i);
     }
