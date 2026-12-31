@@ -14,7 +14,7 @@ adr: [0020]
 - [x] Code review and security audit; findings fixed
 - [x] Guide for connecting apps, configuration reference, threat model
 - [ ] Matrix of real clients
-- [ ] 0.6.0 released (the owner merges the version pull request)
+- [x] 0.6.0 released (the owner merges the version pull request)
 
 ## Review (2026-12-31)
 

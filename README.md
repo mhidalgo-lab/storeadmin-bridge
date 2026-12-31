@@ -1,23 +1,78 @@
 # storeadmin-bridge
 
-Unofficial MCP server for Adobe Commerce and Magento Open Source, over their REST and GraphQL APIs. Not affiliated
-with Adobe.
+An MCP server that lets AI assistants read an Adobe Commerce, Magento Open Source or Mage-OS store: ask why a product is not
+visible, where an order is stuck, or which promotions conflict, and get the answer from the store itself.
 
-**Status: 0.x.** It only reads. Settings and tool names can still change between minor versions.
+> **Unofficial.** Not affiliated with, endorsed by or supported by Adobe. Adobe, Adobe Commerce and Magento are trademarks
+> of Adobe Inc.
 
-- [Getting started](docs/guide/getting-started.md): the integration, its permissions, and your MCP client
-- [Extensions](docs/guide/extensions.md): tools for the modules of your store, from a YAML file
-- [Self-hosting](docs/guide/self-hosting.md): one server for a team, with a key and limits for each person
+- **Read-only.** No tool can change the store.
+- **On your computer or for a team.** Run it next to your MCP client, or host one server with sign-in, a panel and limits for each person.
+- **Knows your store.** It finds out what the store offers and shows only the tools that work there.
+- **Your modules too.** A short YAML file turns the endpoints of a custom module into tools.
+- **Careful with data.** Personal data of customers is hidden unless you allow it, and text from the store is marked as
+  untrusted for the assistant.
+
+**Status: 0.x.** Settings and tool names can still change between minor versions. Adobe Commerce as a Cloud Service (SaaS) is
+not supported yet.
+
+## Quick start
+
+You need Node 24 or later, and an integration in the store with the
+[permissions you want to give](docs/guide/getting-started.md#1-create-an-integration-in-the-store).
+
+```sh
+npx -y storeadmin-bridge config claude-code
+```
+
+prints the command for Claude Code, with placeholders for your store. Other clients: `claude-desktop`, `cursor`, `vscode`, `codex`,
+`gemini-cli`. Then, with the same settings in the environment, check the connection and every permission:
+
+```sh
+npx -y storeadmin-bridge doctor
+```
+
+The [getting started guide](docs/guide/getting-started.md) goes through it step by step.
+
+## What you can ask
+
+| Ask | Pack | On by default |
+|---|---|---|
+| Which stores, websites and store views are there? | `core` | always |
+| Find products, categories and attributes | `catalog` | yes |
+| Find orders, their invoices, shipments and refunds | `orders` | yes |
+| How many can be sold, and from where? | `stock` | yes |
+| Why can nobody buy this product? What is this order waiting for? | `diagnostics` | yes |
+| Which orders are late? What is missing in the catalogue? Which promotions conflict? What differs between store views? | `reports` | no |
+| Price rules and coupons | `promotions` | no |
+| Inventory sources, and what runs low in each | `inventory` | no |
+| CMS pages and blocks | `content` | no |
+| Customers and their groups | `customers` | no |
+| Companies, shared catalogs and quotes (Adobe Commerce) | `b2b` | no |
+| Returns (Adobe Commerce) | `returns` | no |
+
+Turn packs on with [`SAB_PACKS`](docs/reference/configuration.md#packs). Your assistant can call `whoami` to see which ones your store
+could use. Clients that show prompts also get starting points, such as a daily check.
+
+**Modules.** Extensions for Mage-OS RMA, Magefan Blog and Cron Job Manager come with the package, off by default.
+[Write your own](docs/guide/extensions.md), starting from a draft made from your store.
+
+## For a team
+
+One server holds the store credentials, and each person gets their own access: which packs and extensions, which websites
+or store views, and whether customer data is shown. Every call is in an audit log.
+
+- [Self-hosting](docs/guide/self-hosting.md) with Node or Docker
 - [On Cloudflare](docs/guide/cloudflare.md): the same server on a Worker with D1
-- [The panel](docs/guide/admin-panel.md): sign in, manage the server and connect clients in the browser
+- [The panel](docs/guide/admin-panel.md): sign in and manage it in the browser
 - [Apps with OAuth](docs/guide/connect-apps.md): claude.ai, mobile and IDE clients, without a token to paste
-- [Threat model](docs/THREAT-MODEL.md): what the team server protects, and what not
-- [Roadmap](docs/ROADMAP.md): phases and tasks
-- [Research](docs/RESEARCH.md): similar projects and API facts
-- [ADR-0003](docs/adr/0003-extensions.md): extensions, and turning them on per project
-- [Contributing](CONTRIBUTING.md), [security policy](SECURITY.md), [rules for changes](AGENTS.md)
+- [Threat model](docs/THREAT-MODEL.md): what it protects, and what not
 
-Twelve read-only tools to begin with: stores, products, categories, attributes, orders and their documents, stock, and two that explain
-why a product cannot be bought or an order does not move. Twenty more are in packs that you turn on: promotions, reports, inventory sources, CMS content, customers,
-B2B and returns. Clients that show prompts get starting points too, such as a daily check. See
-[configuration](docs/reference/configuration.md).
+## More
+
+- [Configuration](docs/reference/configuration.md): every setting, pack and tool
+- [Roadmap](docs/ROADMAP.md) and [releases](https://github.com/mhidalgo-lab/storeadmin-bridge/releases)
+- [Contributing](CONTRIBUTING.md), [security policy](SECURITY.md), [rules for changes](AGENTS.md)
+- [Decisions](docs/adr) and [research](docs/RESEARCH.md): why it is built like this, and how the platform behaves
+
+Apache-2.0, see [LICENSE](LICENSE).
