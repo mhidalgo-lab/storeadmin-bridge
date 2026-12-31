@@ -1,7 +1,7 @@
 ---
 id: P5-06
 title: Browser tests, security review, docs, release 0.5.0
-status: doing
+status: done
 priority: high
 depends: [P5-01, P5-02, P5-03, P5-04, P5-05]
 adr: [0019]
@@ -13,7 +13,7 @@ adr: [0019]
 - [x] Code review and security audit; findings fixed
 - [x] Panel guide, configuration reference, threat model
 - [x] Live check on a local store
-- [ ] 0.5.0 released (the owner merges the version pull request)
+- [x] 0.5.0 released (the owner merges the version pull request)
 
 ## Review
 

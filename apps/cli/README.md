@@ -4,6 +4,12 @@ An MCP server that lets AI assistants read an Adobe Commerce or Magento Open Sou
 products, categories, attributes, orders and their documents, and stock. It also explains why a product cannot be bought or
 an order does not move. Read-only.
 
+More packs can be turned on with `SAB_PACKS`: reports (orders at risk, gaps in the catalogue, promotions that conflict, differences
+between store views), promotions, inventory sources, CMS content, customers, B2B and returns.
+
+For a team, `storeadmin-bridge serve` runs one server with sign-in, a panel, limits for each person and an audit log:
+see [self-hosting](https://github.com/mhidalgo-lab/storeadmin-bridge/blob/main/docs/guide/self-hosting.md).
+
 > **Unofficial.** Not affiliated with, endorsed by or supported by Adobe. Adobe, Adobe Commerce and Magento are trademarks
 > of Adobe Inc.
 
