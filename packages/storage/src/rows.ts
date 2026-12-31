@@ -12,6 +12,7 @@ import type {
   OAuthClientRecord,
   OAuthCodeRecord,
   OAuthTokenRecord,
+  PendingWriteRecord,
   PersonalCredentialRecord,
   SealedSecret,
   SessionRecord,
@@ -49,6 +50,9 @@ export const WORKSPACE_COLS = [
   'packs',
   'customer_data',
   'created_at',
+  'writes',
+  'writes_experimental',
+  'write_approval',
 ] as const;
 export const IDENTITY_COLS = [
   'id',
@@ -95,6 +99,7 @@ export const GRANT_COLS = [
   'websites',
   'store_views',
   'created_at',
+  'writes',
 ] as const;
 export const TOKEN_COLS = [
   'id',
@@ -110,6 +115,34 @@ export const TOKEN_COLS = [
   'expires_at',
   'revoked_at',
   'last_used_at',
+  'writes',
+] as const;
+export const PENDING_WRITE_COLS = [
+  'id',
+  'user_id',
+  'token_id',
+  'workspace_id',
+  'grant_id',
+  'tool',
+  'pack',
+  'extension_id',
+  'extension_digest',
+  'experimental',
+  'connection',
+  'operation',
+  'fingerprint',
+  'summary',
+  'changes_json',
+  'confirmations_json',
+  'notes_json',
+  'targets_json',
+  'status',
+  'created_at',
+  'expires_at',
+  'approved_via',
+  'outcome',
+  'error_code',
+  'ended_at',
 ] as const;
 export const OAUTH_CLIENT_COLS = [
   'id',
@@ -270,6 +303,9 @@ export function mapWorkspace(r: R): WorkspaceRecord {
     storeView: optStr(r, 'store_view'),
     packs: list(r, 'packs'),
     customerData: bool(r, 'customer_data'),
+    writes: bool(r, 'writes'),
+    writesExperimental: bool(r, 'writes_experimental'),
+    writeApproval: str(r, 'write_approval') as WorkspaceRecord['writeApproval'],
     createdAt: int(r, 'created_at'),
   });
 }
@@ -328,6 +364,7 @@ export function mapGrant(r: R): GrantRecord {
     packs: list(r, 'packs'),
     extensions: list(r, 'extensions').sort(),
     customerData: bool(r, 'customer_data'),
+    writes: bool(r, 'writes'),
     storeLimit:
       websites === undefined
         ? undefined
@@ -346,11 +383,42 @@ export function mapToken(r: R): TokenRecord {
     hash: str(r, 'hash'),
     issuedBy: optStr(r, 'issued_by'),
     customerData: int(r, 'customer_data') === 1 ? true : undefined,
+    writes: int(r, 'writes') === 1 ? true : undefined,
     oauthClientId: optStr(r, 'oauth_client_id'),
     createdAt: int(r, 'created_at'),
     expiresAt: optInt(r, 'expires_at'),
     revokedAt: optInt(r, 'revoked_at'),
     lastUsedAt: optInt(r, 'last_used_at'),
+  });
+}
+
+export function mapPendingWrite(r: R): PendingWriteRecord {
+  const extension = optStr(r, 'extension_id');
+  return compact<PendingWriteRecord>({
+    id: str(r, 'id'),
+    userId: str(r, 'user_id'),
+    tokenId: str(r, 'token_id'),
+    workspaceId: str(r, 'workspace_id'),
+    grantId: str(r, 'grant_id'),
+    tool: str(r, 'tool'),
+    pack: str(r, 'pack'),
+    extension: extension === undefined ? undefined : { id: extension, digest: str(r, 'extension_digest') },
+    experimental: bool(r, 'experimental'),
+    connection: str(r, 'connection'),
+    operation: str(r, 'operation'),
+    fingerprint: str(r, 'fingerprint'),
+    summary: str(r, 'summary'),
+    changes: JSON.parse(str(r, 'changes_json')) as unknown[],
+    confirmations: JSON.parse(str(r, 'confirmations_json')) as unknown[],
+    notes: list(r, 'notes_json'),
+    targets: list(r, 'targets_json'),
+    status: str(r, 'status') as PendingWriteRecord['status'],
+    createdAt: int(r, 'created_at'),
+    expiresAt: int(r, 'expires_at'),
+    approvedVia: optStr(r, 'approved_via') as PendingWriteRecord['approvedVia'],
+    outcome: optStr(r, 'outcome') as PendingWriteRecord['outcome'],
+    errorCode: optStr(r, 'error_code'),
+    endedAt: optInt(r, 'ended_at'),
   });
 }
 
@@ -420,6 +488,7 @@ export function mapWorkspaceExtension(r: R): WorkspaceExtensionRecord {
     digest: str(r, 'digest'),
     version: str(r, 'version'),
     previousDigest: optStr(r, 'previous_digest'),
+    writes: bool(r, 'writes'),
     updatedAt: int(r, 'updated_at'),
   });
 }
@@ -451,7 +520,7 @@ export function mapAudit(r: R): AuditRecord {
 /** The extensions that are on and granted, as one column of the access row. */
 const ACCESS_EXTENSIONS = `(SELECT json_group_array(json_object(
   'workspace_id', we.workspace_id, 'extension_id', we.extension_id, 'digest', we.digest, 'version', ev.version,
-  'previous_digest', we.previous_digest, 'updated_at', we.updated_at))
+  'previous_digest', we.previous_digest, 'updated_at', we.updated_at, 'writes', we.writes))
   FROM grant_extensions ge
   JOIN workspace_extensions we ON we.workspace_id = ge.workspace_id AND we.extension_id = ge.extension_id
   JOIN extension_versions ev ON ev.digest = we.digest

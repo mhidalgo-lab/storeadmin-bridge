@@ -526,6 +526,7 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
         const on = await switchOn(ws.id, 1);
         expect(on).toEqual({
           workspaceId: ws.id,
+          writes: false,
           extensionId: 'wishlist',
           digest: digest(1),
           version: '1.0.1',

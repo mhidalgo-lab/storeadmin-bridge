@@ -196,8 +196,16 @@ export interface WorkspaceRecord {
   readonly packs: readonly string[];
   /** Customer data allowed; shown only when the grant allows it too. */
   readonly customerData: boolean;
+  /** Changes may be proposed here (ADR-0023), when the grant and the token allow it too. Absent: off. */
+  readonly writes?: boolean;
+  /** Also on the Cloud Service, where no change was ever checked. Absent: off. */
+  readonly writesExperimental?: boolean;
+  /** `client`: a client that can ask may approve. Absent: `panel`, only the page. */
+  readonly writeApproval?: WriteApprovalPolicy;
   readonly createdAt: number;
 }
+
+export type WriteApprovalPolicy = 'panel' | 'client';
 
 /** One installed version of an extension. Never changed: another text is another version (ADR-0003). */
 export interface ExtensionVersionRecord {
@@ -221,6 +229,8 @@ export interface WorkspaceExtensionRecord {
   readonly version: string;
   /** The version before the last change, for going back. */
   readonly previousDigest?: string;
+  /** Its changes are allowed (ADR-0023). Off again when the version changes. */
+  readonly writes?: boolean;
   readonly updatedAt: number;
 }
 
@@ -243,6 +253,8 @@ export interface GrantRecord {
    */
   readonly extensions: readonly string[];
   readonly customerData: boolean;
+  /** The person may propose changes. Absent: they may not. */
+  readonly writes?: boolean;
   /** Absent: the whole store. Never empty in both lists. */
   readonly storeLimit?: StoreLimitRecord;
   readonly createdAt: number;
@@ -265,6 +277,8 @@ export interface TokenRecord {
   readonly issuedBy?: string;
   /** Made by its person or by an owner. Any other token never shows customer data: whoever made it may have a copy. */
   readonly customerData?: boolean;
+  /** The same for proposing changes. A device of an app has it only when the person ticked the box. */
+  readonly writes?: boolean;
   /**
    * The device of an approved app (ADR-0020): the row id of its `oauth_clients`. Nobody has the text of its `hash`; its access and
    * refresh tokens are in `oauth_tokens`.
@@ -321,6 +335,117 @@ export interface AccessRow {
   readonly personal?: PersonalCredentialRecord;
   /** On in the workspace and granted to the person, with the pinned version. */
   readonly extensions: readonly WorkspaceExtensionRecord[];
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Changes that a person approves (ADR-0023).
+
+export type PendingWriteStatus = 'pending' | 'approved' | 'declined' | 'executing' | 'done';
+export type PendingWriteOutcome = 'ok' | 'error' | 'unknown';
+export type ApprovedVia = 'client' | 'panel';
+
+/** One change, as it was proposed. The text (summary, changes, confirmations, notes) is emptied once it is over. */
+export interface PendingWriteRecord {
+  /** 32 hex characters, made by the host. */
+  readonly id: string;
+  readonly userId: string;
+  readonly tokenId: string;
+  readonly workspaceId: string;
+  readonly grantId: string;
+  readonly tool: string;
+  /** The pack of the tool: every step checks that the workspace and the grant still have it. */
+  readonly pack: string;
+  /** For a tool of an extension: its version, whose writes must still be allowed. */
+  readonly extension?: { readonly id: string; readonly digest: string };
+  /** The store is on the Cloud Service, which needs one more switch. */
+  readonly experimental: boolean;
+  readonly connection: string;
+  readonly operation: string;
+  readonly fingerprint: string;
+  readonly summary: string;
+  readonly changes: readonly unknown[];
+  readonly confirmations: readonly unknown[];
+  readonly notes: readonly string[];
+  readonly targets: readonly string[];
+  readonly status: PendingWriteStatus;
+  readonly approvedVia?: ApprovedVia;
+  readonly outcome?: PendingWriteOutcome;
+  readonly errorCode?: string;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+  readonly endedAt?: number;
+}
+
+export type NewPendingWrite = Omit<
+  PendingWriteRecord,
+  'status' | 'approvedVia' | 'outcome' | 'errorCode' | 'createdAt' | 'endedAt'
+>;
+
+/** Whose pending writes a call may see: a person on their page; a connection names its token and workspace too. */
+export interface PendingWriteScope {
+  readonly userId: string;
+  readonly tokenId?: string;
+  readonly workspaceId?: string;
+}
+
+/** The two daily allowances an approval is counted against, in one step with it. */
+export interface WriteLimits {
+  readonly grantId: string;
+  readonly perGrant: number;
+  readonly perServer: number;
+}
+
+/** `writes_off`: a switch is off now, or the person, grant or token is gone. Nothing was approved or counted. */
+export type PendingDecision = 'ok' | 'not_pending' | 'limit' | 'policy' | 'writes_off';
+export type PendingClaim = 'claimed' | 'not_approved' | 'mismatch' | 'expired' | 'writes_off';
+
+/**
+ * Every change of state is ONE batch whose statements apply only when the first did, together with its audit row. An id
+ * outside the scope is unknown.
+ */
+export interface PendingWriteStore {
+  /**
+   * Keeps a proposal while every switch allows it and the person has fewer than `maxPending` waiting. Throws
+   * `StorageError('conflict')` with message `pending-cap` or `writes-off`.
+   */
+  create(
+    input: NewPendingWrite,
+    now: number,
+    opts: { maxPending: number; audit?: NewAuditRecord },
+  ): Promise<PendingWriteRecord>;
+  get(id: string, scope: PendingWriteScope): Promise<PendingWriteRecord | undefined>;
+  /** Those of a person that wait for their decision, newest first; at most 20. */
+  listPending(userId: string, now: number): Promise<readonly PendingWriteRecord[]>;
+  /** A decision on a waiting write. Approving counts one write of the day; `client` needs the policy of the workspace. */
+  decide(
+    id: string,
+    scope: PendingWriteScope,
+    decision: 'approve' | 'decline',
+    via: ApprovedVia,
+    now: number,
+    limits: WriteLimits,
+    opts?: MutationOptions,
+  ): Promise<PendingDecision>;
+  /** approved → executing, checking every switch again. No audit row, no claim. */
+  claim(
+    id: string,
+    scope: PendingWriteScope,
+    fingerprint: string,
+    now: number,
+    opts: { audit: NewAuditRecord },
+  ): Promise<PendingClaim>;
+  /** executing → done, and the text is gone. False when it was not being executed. */
+  finish(
+    id: string,
+    scope: PendingWriteScope,
+    outcome: PendingWriteOutcome,
+    errorCode: string | null,
+    now: number,
+    opts?: MutationOptions,
+  ): Promise<boolean>;
+  remaining(limits: WriteLimits, now: number): Promise<{ readonly grant: number; readonly server: number }>;
+  /** Empties the text of what expired, and deletes at most `max` rows that ended more than a day ago. */
+  purge(now: number, max: number): Promise<number>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -539,6 +664,8 @@ export interface OAuthStore {
       maxLiveDevices: number;
       /** The person ticked the box: the `customerData` of the device. */
       customerData: boolean;
+      /** The same for proposing changes. */
+      writes?: boolean;
       code: Omit<OAuthCodeRecord, 'deviceId' | 'clientRowId' | 'usedAt'>;
     },
     now: number,
@@ -778,7 +905,18 @@ export interface Storage {
     /** Another credential must belong to the same store, and drops the stored profiles. Shared workspaces only. */
     update(
       id: string,
-      patch: Partial<Pick<WorkspaceRecord, 'name' | 'packs' | 'customerData' | 'credentialId'>> & {
+      patch: Partial<
+        Pick<
+          WorkspaceRecord,
+          | 'name'
+          | 'packs'
+          | 'customerData'
+          | 'credentialId'
+          | 'writes'
+          | 'writesExperimental'
+          | 'writeApproval'
+        >
+      > & {
         storeView?: string | null;
       },
       opts?: MutationOptions,
@@ -818,6 +956,11 @@ export interface Storage {
       now: number,
       opts?: MutationOptions,
     ): Promise<WorkspaceExtensionRecord>;
+    /** Allows or forbids its changes, only for the version the caller saw; another one is a conflict. */
+    setWrites(
+      input: { workspaceId: string; extensionId: string; digest: string; writes: boolean },
+      opts?: MutationOptions,
+    ): Promise<WorkspaceExtensionRecord>;
     /** Switches it off and takes it from every grant of the workspace, in one batch. */
     remove(workspaceId: string, extensionId: string, opts?: MutationOptions): Promise<void>;
   };
@@ -843,7 +986,7 @@ export interface Storage {
     /** `extensions` replaces the whole list; conflict when one is not on in the workspace. */
     update(
       id: string,
-      patch: Partial<Pick<GrantRecord, 'packs' | 'extensions' | 'customerData'>> & {
+      patch: Partial<Pick<GrantRecord, 'packs' | 'extensions' | 'customerData' | 'writes'>> & {
         storeLimit?: StoreLimitRecord | null;
       },
       opts?: MutationOptions,
@@ -891,6 +1034,7 @@ export interface Storage {
   readonly limits: LimitStore;
   /** OAuth for MCP clients (ADR-0020). */
   readonly oauth: OAuthStore;
+  readonly pendingWrites: PendingWriteStore;
   /** Key-value settings of the server (audit retention days, owner bootstrapped). */
   readonly settings: {
     get(key: string): Promise<string | undefined>;

@@ -289,6 +289,7 @@ export function createOAuthStore(driver: SqlDriver, sql: Sql, id: (prefix: strin
         now,
         input.deviceExpiresAt,
         clientRowId,
+        input.writes === true ? 1 : 0,
       ];
       const [, , made, code] = await write(
         [
@@ -303,7 +304,7 @@ export function createOAuthStore(driver: SqlDriver, sql: Sql, id: (prefix: strin
             params: [now, userId, workspaceId, clientRowId, now, ...allowed.params],
           },
           {
-            sql: `INSERT INTO tokens (id, kind, user_id, workspace_id, name, hash, issued_by, customer_data, created_at, expires_at, oauth_client_id) SELECT ${marks(device)} WHERE ${allowed.sql}`,
+            sql: `INSERT INTO tokens (id, kind, user_id, workspace_id, name, hash, issued_by, customer_data, created_at, expires_at, oauth_client_id, writes) SELECT ${marks(device)} WHERE ${allowed.sql}`,
             params: [...device, ...allowed.params],
           },
           {
