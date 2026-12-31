@@ -390,6 +390,7 @@ const reportPromotionConflicts = defineStoreTool({
           : []),
         ...(all.length > findings.length ? [`Only the first ${MAX_FINDINGS} findings are shown.`] : []),
         'Rules are compared by website, customer group, dates, priority and coupon. Their conditions are not: where both have some, the rules may never apply to the same cart.',
+        'Two rules that both need a coupon are not compared: Adobe Commerce can be set to take several coupons in one cart, and there both would apply.',
         'Catalogue price rules are not read: the store does not offer them.',
       ],
       blocks: [

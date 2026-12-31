@@ -64,10 +64,12 @@ export function ruleConflicts(rules: readonly ActiveRule[], today: string): Row[
   inOrder.forEach((a, i) => {
     for (const b of inOrder.slice(i + 1)) {
       if (!share(a.websites, b.websites) || !share(a.groups, b.groups) || !meet(a, b, today)) continue;
-      // One coupon for each cart, so two rules that need one never meet.
+      // Most stores take one coupon for each cart. The report says that these pairs are not compared.
       if (a.coupon && b.coupon) continue;
       const certain = !a.conditional && !b.conditional && !a.coupon && !b.coupon;
       const when = a.coupon || b.coupon ? ' when the coupon is used' : '';
+      const first = a.coupon ? ' when its coupon is used' : '';
+      const second = b.coupon ? ', even with its coupon' : '';
       const add = (kind: string, explanation: string) =>
         found.push({
           kind,
@@ -84,7 +86,10 @@ export function ruleConflicts(rules: readonly ActiveRule[], today: string): Row[
           `Both have priority ${a.priority} and one stops the others${when}: which of them applies is not defined.`,
         );
       else if (a.stops)
-        add('stopped', `The first rule stops the ones after it${when}, so the second gives no discount.`);
+        add(
+          'stopped',
+          `The first rule stops the ones after it${first}, so the second gives no discount${second}.`,
+        );
       else add('adds up', `Both apply to the same cart${when}: their discounts add up.`);
     }
   });

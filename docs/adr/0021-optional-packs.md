@@ -24,7 +24,7 @@ context and no permission by itself. `whoami` and `doctor` name the packs that a
 | `inventory` | `list_sources`, `list_low_stock` | Hidden: a source may serve other websites (ADR-0017 shows no quantities per source) |
 | `promotions` | `search_price_rules`, `get_price_rule`, `search_coupons` | Rules of a visible website, narrowed by us; coupons only of such a rule |
 | `content` | `search_content`, `get_content` | Hidden: the store does not say where a page is shown |
-| `customers` | `search_customers`, `get_customer`, `list_customer_groups` | Customers of a visible website, filtered and checked. Groups are the same for the whole store |
+| `customers` | `search_customers`, `get_customer`, `list_customer_groups` | Customers of a visible website, filtered and checked; with only some store views of it, those who signed up there. Groups are the same for the whole store |
 | `b2b` | `search_companies`, `get_company`, `list_shared_catalogs`, `search_quotes` | Quotes of visible store views, filtered and checked. The others hidden: a company belongs to no website |
 | `returns` | `search_returns`, `get_return` | Returns of visible store views, filtered and checked |
 | `reports` | `report_catalog_quality`, `report_orders_at_risk`, `report_promotion_conflicts`, `compare_store_views` | As the records they read |
@@ -32,8 +32,8 @@ context and no permission by itself. `whoami` and `doctor` name the packs that a
 `get_stock` stays in `stock`: it already shows sources and what can be sold for one product.
 
 **A third way to keep a limit.** Where a record names its own websites but the store cannot search by them, the server
-leaves out the rows outside the limit instead of ending the call. This is only for operations without a filter; where one
-exists, a row outside still ends the call. A row that does not say its websites is left out. A page may then hold fewer
+leaves out the rows outside the limit instead of ending the call. This is only for what the
+operation has no filter for; where one exists, a row outside still ends the call. A row that does not say its websites is left out. A page may then hold fewer
 rows than asked for, and there is no total.
 
 **Personal data.** The `customers` pack works without permission for customer data, but then shows only ids, groups, websites

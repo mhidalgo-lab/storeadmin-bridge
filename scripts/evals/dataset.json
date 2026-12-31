@@ -245,6 +245,70 @@
     {
       "q": "Read the text of the returns policy page",
       "tool": "get_content"
+    },
+    {
+      "q": "Which promotions are running right now?",
+      "tool": "search_price_rules"
+    },
+    {
+      "q": "Which cart price rules end this month?",
+      "tool": "search_price_rules"
+    },
+    {
+      "q": "List the active discounts that do not need a coupon",
+      "tool": "search_price_rules"
+    },
+    {
+      "q": "What are the conditions of cart price rule 12?",
+      "tool": "get_price_rule"
+    },
+    {
+      "q": "Which customer groups and websites is price rule 7 for?",
+      "tool": "get_price_rule"
+    },
+    {
+      "q": "Explain how the discount of rule 4 works",
+      "tool": "get_price_rule"
+    },
+    {
+      "q": "Does the coupon code WELCOME10 still work?",
+      "tool": "search_coupons"
+    },
+    {
+      "q": "How often was the code SPRING used?",
+      "tool": "search_coupons"
+    },
+    {
+      "q": "List all codes of price rule 6",
+      "tool": "search_coupons"
+    },
+    {
+      "q": "How many customers registered this week?",
+      "tool": "search_customers"
+    },
+    {
+      "q": "Which customers are in the wholesale group?",
+      "tool": "search_customers"
+    },
+    {
+      "q": "Find the customer with the last name Example",
+      "tool": "search_customers"
+    },
+    {
+      "q": "Show customer account 42",
+      "tool": "get_customer"
+    },
+    {
+      "q": "What addresses does customer 42 have?",
+      "tool": "get_customer"
+    },
+    {
+      "q": "Which customer groups do we have?",
+      "tool": "list_customer_groups"
+    },
+    {
+      "q": "What is the id of the wholesale customer group?",
+      "tool": "list_customer_groups"
     }
   ]
 }
