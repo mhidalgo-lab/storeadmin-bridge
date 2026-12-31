@@ -15,23 +15,21 @@ import { listStores } from './stores.ts';
 import { whoami } from './whoami.ts';
 
 /** The packs of this server, in catalogue order. Their ids are reserved: an extension cannot use one. */
-export const BUILT_IN_PACKS: readonly Pack[] = Object.freeze(
-  [
-    { id: CORE_PACK, title: 'Server and stores', byDefault: true, tools: [whoami, listStores] },
-    catalogPack,
-    ordersPack,
-    stockPack,
-    diagnosticsPack,
-    // Off until they are named (ADR-0021).
-    inventoryPack,
-    promotionsPack,
-    contentPack,
-    customersPack,
-    b2bPack,
-    returnsPack,
-    reportsPack,
-  ].filter((p) => p.tools.length > 0),
-);
+export const BUILT_IN_PACKS: readonly Pack[] = Object.freeze([
+  { id: CORE_PACK, title: 'Server and stores', byDefault: true, tools: [whoami, listStores] },
+  catalogPack,
+  ordersPack,
+  stockPack,
+  diagnosticsPack,
+  // Off until they are named (ADR-0021).
+  inventoryPack,
+  promotionsPack,
+  contentPack,
+  customersPack,
+  b2bPack,
+  returnsPack,
+  reportsPack,
+]);
 
 /** A registry with the built-in packs. Extensions are added to it with `registerPack` too. */
 export function builtInRegistry(): ToolRegistry {

@@ -305,7 +305,7 @@ const listCustomerGroups = defineStoreTool({
   name: 'list_customer_groups',
   title: 'List customer groups',
   description:
-    'List the customer groups, such as General, Wholesale or guests (NOT LOGGED IN), with their id and tax class. Price rules, tier prices and shared catalogs refer to these ids. For the people in a group use search_customers with group_id. Paged: pass nextCursor back as cursor.',
+    'Show which customer groups exist, such as General, Wholesale or guests (NOT LOGGED IN), with id and tax class. Price rules and tier prices refer to them by number. For the people in one use search_customers with group_id. Paged: pass nextCursor back as cursor.',
   pack: 'customers',
   storeScope: 'global',
   limitView: 'any',

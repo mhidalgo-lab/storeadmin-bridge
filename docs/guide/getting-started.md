@@ -24,7 +24,26 @@ In the admin: **System > Extensions > Integrations > Add New Integration**.
 | Stores > Inventory > Stocks | `stock` | `get_stock` |
 | Stores > Inventory > Sales Stock | `stock` | `get_stock` |
 
-   The three under Stores > Inventory only exist on stores that use inventory sources. Ticking a parent also ticks what
+   For the packs that are off by default, only when you turn them on:
+
+| Permission | Pack | Tools that need it |
+|---|---|---|
+| Stores > Inventory > Sources | `inventory` | `list_sources`, `list_low_stock` |
+| Stores > Inventory > Stocks, and Source to Stock Assigning below it | `inventory` | `list_sources` |
+| Marketing > Promotions > Cart Price Rules | `promotions`, `reports` | `search_price_rules`, `get_price_rule`, `search_coupons`, `report_promotion_conflicts` |
+| Content > Elements > Pages | `content` | `search_content`, `get_content` |
+| Content > Elements > Blocks | `content` | `search_content`, `get_content` |
+| Customers (the entry itself) | `customers` | `search_customers`, `get_customer` |
+| Customers > Customer Groups | `customers`, `promotions` | `list_customer_groups`, and names of groups in `get_customer` and `get_price_rule` |
+| Customers > Companies | `b2b` | `search_companies`, `get_company` |
+| Catalog > Shared Catalog | `b2b` | `list_shared_catalogs`, `get_company` |
+| Carts > Manage carts | `b2b` | `search_quotes`. It also allows changes to carts |
+| Sales > Operations > Returns | `returns` | `search_returns`, `get_return` |
+
+   The other reports need the permissions of `catalog` and `orders`. The credit of a company is only shown to an integration
+   with access to all resources: `get_company` works without it.
+
+   Those under Stores > Inventory only exist on stores that use inventory sources. Ticking a parent also ticks what
    is below it: untick what is not in the table. Some of these also allow changes in the store. This server never makes
    any, but keep the credential as safe as an admin password.
 3. Save, then **Activate** and **Allow**. The store shows four values: consumer key, consumer secret, access token and
