@@ -393,6 +393,7 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
       () =>
         buildMcpServer({
           tools: needed(parsedBody, offered),
+          writes: offered.some((t) => t.kind !== 'read'),
           guides: needsGuides(parsedBody) ? names : false,
           onPrompt: (event) => {
             pending.push(appendAudit(storage, logger, promptAuditRow(event, access, clock.now(), requestId)));

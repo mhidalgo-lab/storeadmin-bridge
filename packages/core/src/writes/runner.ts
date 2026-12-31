@@ -7,6 +7,7 @@ import { sendWrite } from '../commerce/write.ts';
 import type { ToolContext } from '../context.ts';
 import { ErrorCode, isSabError, SabError } from '../errors.ts';
 import { shapeResult } from '../output/result.ts';
+import { withoutStoreDetails } from '../store-tool.ts';
 import type { ToolDefinition, ToolOutput } from '../tool.ts';
 import { EXPERIMENTAL_LINE } from './common.ts';
 import { writesOff } from './errors.ts';
@@ -30,7 +31,12 @@ const CONFIRMATION_KEY_RE = /^[a-z][a-z0-9_]{0,40}$/;
 const COLUMNS = ['change', 'before', 'after'] as const;
 
 const rowsOf = (changes: readonly PreviewChange[]): Record<string, unknown>[] =>
-  changes.map((c) => ({ change: c.label, before: c.before ?? '', after: c.after ?? '' }));
+  changes.map((c) => ({
+    change: c.label,
+    before: c.before ?? '',
+    // Shown so that a person knows what is there: it stays.
+    after: c.after === undefined ? '(stays)' : (c.after ?? ''),
+  }));
 
 const invalid = (message: string, tool: string, hint?: string): SabError =>
   new SabError(ErrorCode.ApprovalInvalid, `${message} Nothing was sent.`, {
@@ -298,7 +304,8 @@ async function execute(
     });
   }
   if (sent.outcome === 'ok') return report(prepared, proposal, pending, sent.response, ctx);
-  if (sent.outcome === 'error') throw failure;
+  if (sent.outcome === 'error')
+    throw call.connection.storeLimit === undefined ? failure : withoutStoreDetails(failure);
   ctx.logger.warn('unknown outcome of a write', { approvalId: pending.id, error: failure });
   throw new SabError(
     ErrorCode.WriteOutcomeUnknown,

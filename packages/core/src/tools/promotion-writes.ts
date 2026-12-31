@@ -127,6 +127,7 @@ async function ruleChanges(call: StoreCall, row: Row): Promise<PreviewChange[]> 
 }
 
 const RULE_NOTE =
+  'The conditions and customer groups of the rule are not shown here, and a rule outside its days gives no discount. ' +
   'A code works as long as its rule does: an expiry date or limits of its own are not applied by the store, so none are set.';
 
 const RULE_ID = z.number().int().positive().describe('Id from search_price_rules');

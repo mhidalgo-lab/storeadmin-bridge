@@ -484,6 +484,14 @@ export const MIGRATIONS: readonly Migration[] = [
       `ALTER TABLE workspace_extensions ADD COLUMN writes INTEGER NOT NULL DEFAULT 0 CHECK (writes IN (0,1))`,
       `ALTER TABLE grants ADD COLUMN writes INTEGER NOT NULL DEFAULT 0 CHECK (writes IN (0,1))`,
       `ALTER TABLE tokens ADD COLUMN writes INTEGER NOT NULL DEFAULT 0 CHECK (writes IN (0,1))`,
+      // Another version may write something else: an owner allows it anew. Here and not only in the code, because during
+      // a deploy a server of the version before, which does not know the column, can still change the digest.
+      `CREATE TRIGGER workspace_extensions_new_version AFTER UPDATE OF digest ON workspace_extensions
+        WHEN NEW.digest <> OLD.digest AND NEW.writes <> 0
+        BEGIN
+          UPDATE workspace_extensions SET writes = 0
+            WHERE workspace_id = NEW.workspace_id AND extension_id = NEW.extension_id;
+        END`,
       // What a person decides on. No keys to the records it names: deleting one of those ends or removes its rows in the
       // same batch, and every state change checks them again.
       `CREATE TABLE pending_writes (

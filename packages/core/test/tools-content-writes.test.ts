@@ -53,8 +53,10 @@ describe('update_content', () => {
     });
     expect(s.page['identifier']).toBe('about');
     const { message } = question(s);
-    expect(message).toContain('Replacement 1 of 2, from line 3: this text: "Call us."');
-    expect(message).toContain('    | 9 to 5.  </p>');
+    expect(message).toContain('Replacement 1 of 2, from line 3, with the text around it');
+    // Where it is, not only what: the text on both sides stands there before and after.
+    expect(message).toMatch(/ {4}\| <p>Open 9 to 5\. {2}<\/p>/);
+    expect(message).toMatch(/ {4}\| <p>Open 8 to 6\.<\/p>/);
     expect(message).toContain('CRLF');
     expect(message).toContain('the whole store');
     expect(boxes(s)).toEqual(['approve']);
@@ -79,7 +81,10 @@ describe('update_content', () => {
     const t = await setup();
     await t.call({ kind: 'page', id: 3, content: '<img src=x onerror=a()>{{config path="a"}}' });
     expect(boxes(t)).toEqual(['approve', 'new_code']);
-    expect(question(t).message).toContain('New text, whole');
+    // What goes away is shown whole too.
+    expect(question(t).message).toContain('The whole text, now:');
+    expect(question(t).message).toContain('The whole text, after the change:');
+    expect(question(t).message).toContain('Call us.');
   });
 
   it('keeps CRLF when all of the text is replaced', async () => {

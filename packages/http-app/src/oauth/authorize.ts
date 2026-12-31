@@ -19,6 +19,7 @@ import {
   csrfMatches,
   hashToken,
   isDcrClientId,
+  isRecentAuth,
   MAX_LIVE_TOKENS_PER_USER,
   newDeviceHash,
   newOAuthSecret,
@@ -383,6 +384,13 @@ export function mountAuthorize(app: OAuthApp, kit: OAuthKit): void {
       return refused('access_denied', req.redirectUri, 'access_denied', req.state, live);
 
     const shown = await consentProps(live, access.workspace, access.grant, now);
+    // The app could approve by itself: a session that somebody left open must not be enough to give that.
+    if (shown.offerWrites?.clientApproves === true && !isRecentAuth(live.session.authenticatedAt, now)) {
+      const back = safeReturn(`${url.pathname}${url.search}`, '');
+      return back === ''
+        ? page('invalid_request', live)
+        : redirect(`/auth/reauth?${new URLSearchParams({ return: back })}`);
+    }
     const request: SealedRequest = {
       clientId: req.clientId,
       redirectUri: req.redirectUri,

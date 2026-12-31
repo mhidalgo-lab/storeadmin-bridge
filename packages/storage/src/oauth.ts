@@ -5,6 +5,7 @@
 // comes first, so its guard sees the state before the change (inserts before "mark used").
 
 import { decodeCursor, encodeCursor, pageLimit } from './cursor.ts';
+import { endedOfRevoked } from './pending-writes.ts';
 import {
   accessSql,
   mapAccess,
@@ -214,6 +215,7 @@ export function createOAuthStore(driver: SqlDriver, sql: Sql, id: (prefix: strin
                   AND EXISTS (SELECT 1 FROM tokens t WHERE t.id = oauth_tokens.device_id AND t.revoked_at IS NOT NULL)`,
             params: [cid],
           },
+          ...endedOfRevoked,
         ],
         { audit: forCreate(opts, cid), guard: enabled },
       );
@@ -327,6 +329,7 @@ export function createOAuthStore(driver: SqlDriver, sql: Sql, id: (prefix: strin
                   (SELECT id FROM tokens WHERE user_id = ? AND workspace_id = ? AND oauth_client_id = ? AND revoked_at = ?)`,
             params: [userId, workspaceId, clientRowId, now],
           },
+          ...endedOfRevoked,
         ],
         { audit: forCreate(opts, did, workspaceId), guard: allowed, fk: 'create' },
       );
@@ -378,6 +381,7 @@ export function createOAuthStore(driver: SqlDriver, sql: Sql, id: (prefix: strin
                   AND EXISTS (SELECT 1 FROM tokens t WHERE t.id = oauth_codes.device_id AND ${deviceLive('t')} AND ${personEnabled('t')})`,
             params: [now, codeHash, clientRowId, now, now],
           },
+          ...endedOfRevoked,
         ],
         { audit: opts?.audit, guard, fk: 'create' },
       );
@@ -431,6 +435,7 @@ export function createOAuthStore(driver: SqlDriver, sql: Sql, id: (prefix: strin
                   AND EXISTS (SELECT 1 FROM tokens t WHERE t.id = oauth_tokens.device_id AND ${deviceLive('t')} AND ${personEnabled('t')})`,
             params: [now, grace.sealed, grace.until, refreshHash, clientRowId, now, now],
           },
+          ...endedOfRevoked,
         ],
         { audit: opts?.replayAudit, guard: replay, fk: 'create' },
       );
@@ -472,6 +477,7 @@ export function createOAuthStore(driver: SqlDriver, sql: Sql, id: (prefix: strin
                   AND EXISTS (SELECT 1 FROM tokens t WHERE t.id = oauth_tokens.device_id AND t.revoked_at IS NOT NULL)`,
             params: [tokenHash, clientRowId],
           },
+          ...endedOfRevoked,
         ],
         { audit: opts?.audit, guard },
       );

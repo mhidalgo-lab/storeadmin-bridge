@@ -116,7 +116,9 @@ describe('a change over stdio', () => {
     } finally {
       await no.client.close();
     }
-    const off = await connect('accept', {});
+    // A pack that would do nothing stops the start.
+    await expect(connect('accept', {})).rejects.toThrow();
+    const off = await connect('accept', { SAB_PACKS: 'catalog' });
     try {
       expect(await off.names()).not.toContain('update_product');
     } finally {

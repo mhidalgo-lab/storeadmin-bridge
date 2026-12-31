@@ -238,9 +238,10 @@ function shipping(lines: readonly Line[], wanted: ReadonlyMap<number, number> | 
         bundleHead(l);
         for (const c of partsOf(l)) part(c, id, Math.min(c.left, round((c.ordered / l.ordered) * qty)));
       } else if (head !== undefined) {
-        // The store takes a part only together with its bundle, where the parts ship separately.
+        // Measured: the store takes the bundle or its parts, by how the bundle ships, and never both.
+        if (wanted.has(head.id))
+          throw invalid(`Item ${id} is a part of item ${head.id}: name the bundle or its parts, not both.`);
         bundles = true;
-        if (!wanted.has(head.id)) items.set(head.id, 1);
         part(l, head.id, qty);
       } else one(l, qty);
     }

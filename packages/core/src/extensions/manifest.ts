@@ -786,6 +786,11 @@ function checkWrite(
       if (!fits)
         fail(`write.before: its argument "${name}" must be an argument of the tool, of the same type`);
     }
+  // Else the state shown could be of another record than the one that is changed.
+  if (operationProblems(before).length === 0)
+    for (const [name, a] of args)
+      if (typeof a.target === 'object' && 'param' in a.target && !argumentPlan(before).has(name))
+        fail(`write.before: it must read by "${name}" too, which says what is changed`);
   for (const [path, field] of compare) {
     if (!Object.hasOwn(op.body ?? {}, path)) fail(`write.compare: "${path}" is not a key of the body`);
     if (!t.fields.includes(field)) fail(`write.compare: "${field}" must be one of the fields`);

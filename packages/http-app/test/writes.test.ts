@@ -67,6 +67,33 @@ const writeRows = async (p: Panel) =>
   (await p.storage.audit.list({ limit: 100 })).items.filter((r) => r.action.startsWith('write.'));
 
 describe('the switches', () => {
+  it('tell the assistant at the start whether changes are possible', async () => {
+    const instructions = async (s: Awaited<ReturnType<typeof scene>>) => {
+      const res = await s.p.app.request(`${s.p.base}/w/${s.me.workspace.slug}/mcp`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${s.me.token}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-06-18',
+            capabilities: {},
+            clientInfo: { name: 't', version: '0' },
+          },
+        }),
+      });
+      return res.text();
+    };
+    expect(await instructions(await scene())).toContain('only a person can approve it');
+    const off = await instructions(await scene({ writer: { grant: false } }));
+    expect(off).toContain('Read-only tools');
+  });
+
   it.each([
     ['the workspace', { workspace: false }],
     ['the grant', { grant: false }],

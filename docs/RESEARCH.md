@@ -309,8 +309,10 @@ Stock:
 Shipments and comments:
 
 - `POST /V1/order/{id}/ship` with `{}` ships all that is left. A quantity above what is left is **silently cut down**.
-- A bundle that ships as one is named alone; its parts then count as shipped too. A bundle that ships by parts needs the
-  bundle line and the parts. The store refuses the other way with a clear message.
+- A bundle that ships as one is named alone; its parts then count as shipped too. A bundle that ships by parts takes
+  the parts alone. The store refuses the other way, and the bundle line together with a part, with a clear message. `{}` ships both kinds
+  right.
+- The special price of a bundle is a **percentage** of its price: 80 on a bundle of 50.00 sells at 40.00.
 - Without `source_code` the store chooses; with a source that has no stock it answers only that the shipment could not be
   saved. A new order moves to processing; no invoice is made.
 - `POST /V1/orders/{id}/comments` keeps the status when it is left out in 2.4.9. Older versions would clear it, so we send

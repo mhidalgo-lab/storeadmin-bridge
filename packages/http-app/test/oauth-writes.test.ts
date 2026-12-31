@@ -41,6 +41,53 @@ describe('consent and changes', () => {
     expect((await consent(s.ada)).page.text).toContain('tick this only for an app you trust');
   });
 
+  it('wants a recent sign-in where the app itself may ask, and not where the page does', async () => {
+    for (const client of [true, false]) {
+      const s = await writing({ client });
+      s.p.advance(15 * 60_000);
+      const { page } = await consent(s.ada);
+      if (client) expect(page.location).toContain('/auth/reauth?return=%2Foauth%2Fauthorize');
+      else expect(page.text).toContain('name="writes"');
+    }
+  });
+
+  it('takes the waiting changes of an app away with its access', async () => {
+    const s = await writing();
+    await exchange(s.p, await grant(s.ada, { extra: { writes: 'true' } }));
+    const app = await device(s);
+    const [given] = (await s.p.storage.grants.list({ userId: s.userId })).items;
+    await s.p.storage.workspaces.update(s.workspace.id, { packs: ['order-writes'] });
+    await s.p.storage.grants.update(given?.id ?? '', { packs: ['order-writes'] });
+    const now = s.p.deps.clock.now();
+    const { id } = await s.p.storage.pendingWrites.create(
+      {
+        id: '7'.repeat(32),
+        userId: s.userId,
+        tokenId: app?.id ?? '',
+        workspaceId: s.workspace.id,
+        grantId: given?.id ?? '',
+        tool: 'add_order_comment',
+        pack: 'order-writes',
+        experimental: false,
+        connection: 'x',
+        operation: 'sales.add_comment',
+        fingerprint: '7'.repeat(64),
+        summary: 'Add a comment',
+        changes: [{ label: 'Comment', after: 'Hello' }],
+        confirmations: [],
+        notes: [],
+        targets: [],
+        expiresAt: now + 600_000,
+      },
+      now,
+      { maxPending: 5 },
+    );
+    const { storage } = s.p;
+    expect((await storage.pendingWrites.get(id, { userId: s.userId }))?.status).toBe('pending');
+    await storage.oauth.clients.disable(app?.oauthClientId ?? '', now + 1);
+    expect(await storage.pendingWrites.get(id, { userId: s.userId })).toBeUndefined();
+  });
+
   it.each([
     ['the workspace', { workspace: false }],
     ['the grant', { grant: false }],

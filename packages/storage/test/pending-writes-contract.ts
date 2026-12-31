@@ -250,7 +250,6 @@ export function describePendingWritesContract(name: string, make: () => Promise<
       ['the pack of the workspace', (w) => s.workspaces.update(w.workspace.id, { packs: [] })],
       ['the grant switch', (w) => s.grants.update(w.grant.id, { writes: false })],
       ['the pack of the grant', (w) => s.grants.update(w.grant.id, { packs: [] })],
-      ['a disabled person', (w) => s.users.update(w.user.id, { disabledAt: T0 })],
     ];
     it.each(switches)('stops at %s: no proposal, no approval, no claim', async (_name, off) => {
       const waiting = await world();
@@ -265,6 +264,14 @@ export function describePendingWritesContract(name: string, make: () => Promise<
       expect(await claim(ready, q.id)).toBe('writes_off');
       // Nothing was counted for what was refused.
       expect((await s.pendingWrites.remaining(limitsOf(waiting), T0 + 2)).grant).toBe(20);
+    });
+
+    it('sends nothing for a disabled person', async () => {
+      const w = await world();
+      const p = await approved(w);
+      await s.users.update(w.user.id, { disabledAt: T0 });
+      expect(await claim(w, p.id)).toBe('not_approved');
+      await expect(propose(w)).rejects.toMatchObject({ message: 'writes-off' });
     });
 
     it('takes no proposal from a token that may not write', async () => {
@@ -348,6 +355,7 @@ export function describePendingWritesContract(name: string, make: () => Promise<
       ['the workspace is deleted', (w) => s.workspaces.delete(w.workspace.id, T0 + 5)],
       ['the grant is deleted', (w) => s.grants.delete(w.grant.id, T0 + 5)],
       ['the token is revoked', (w) => s.tokens.revoke(w.token.id, T0 + 5)],
+      ['the person is disabled', (w) => s.users.update(w.user.id, { disabledAt: T0 + 5 })],
     ];
     it.each(ends)('takes the pending writes with it when %s', async (_name, end) => {
       const w = await world();

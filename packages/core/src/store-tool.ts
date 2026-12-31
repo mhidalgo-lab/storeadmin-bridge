@@ -107,7 +107,7 @@ const chooseView = (views: readonly VisibleView[]): SabError =>
   });
 
 /** What the store said about an error may name another store: a person with a limit does not get it. */
-function withoutStoreDetails(error: unknown): unknown {
+export function withoutStoreDetails(error: unknown): unknown {
   if (!isSabError(error) || error.details === undefined || error.localDetails) return error;
   return new SabError(error.code, error.message, {
     ...(error.hint === undefined ? {} : { hint: error.hint }),

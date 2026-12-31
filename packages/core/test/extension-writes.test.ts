@@ -293,6 +293,23 @@ describe('a write of an extension', () => {
     expect(r.text).toContain('SAB_UPSTREAM_REJECTED');
   });
 
+  it.each([[[]], [''], [{}], [null], [false]])('is not refused by an error that says %j', async (errors) => {
+    const text = manifest({ save: { ...SAVE, answer: { error: 'errors' } } });
+    const { t } = await setup({ text, saved: [200, { id: 1, errors }] });
+    expect((await t.call(ARGS)).structured['status']).toBe('done');
+  });
+
+  it('must read the record that it changes', async () => {
+    const other = {
+      rest: 'GET /V1/acme/claims/{id}',
+      params: { id: { type: 'integer', argument: 'shown_id' } },
+    };
+    const body = { ...BODY, shown_id: { type: 'integer' } };
+    expect(await errorsOf(manifest({ claim: other, save: { ...SAVE, body } }))).toMatch(
+      /must read by "claim_id" too/,
+    );
+  });
+
   it('refuses what is not declared, and values that would change the address', async () => {
     const text = manifest(
       {
@@ -313,7 +330,7 @@ describe('a write of an extension', () => {
 
   it('needs the store view named where the manifest says so', async () => {
     const { t } = await setup({ text: manifest({}, { write: { ...WRITE, scope: 'store_view' } }) });
-    for (const args of [ARGS, { ...ARGS, store_view: 'all' }])
+    for (const args of [ARGS, { ...ARGS, store_view: 'all' }, { ...ARGS, store_view: 'admin' }])
       expect((await t.call(args)).text).toContain('SAB_INPUT_INVALID');
     expect(t.requests).toEqual([]);
     await t.call({ ...ARGS, store_view: 'fr' });

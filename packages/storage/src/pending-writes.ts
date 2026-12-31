@@ -38,6 +38,12 @@ export const endedWith = (match: Guard): readonly SqlStatement[] => [
   { sql: `DELETE FROM pending_writes WHERE status <> 'executing' AND ${match.sql}`, params: match.params },
 ];
 
+/** The same for every device that was revoked: at the end of a batch that revokes some, whatever chose them. */
+export const endedOfRevoked: readonly SqlStatement[] = endedWith({
+  sql: 'token_id IN (SELECT id FROM tokens WHERE revoked_at IS NOT NULL)',
+  params: [],
+});
+
 /** A value of a JSON list column of another table. */
 const listed = (column: string): string =>
   `EXISTS (SELECT 1 FROM json_each(${column}) WHERE value = pending_writes.pack)`;

@@ -110,6 +110,11 @@ export async function loadExtensions(config: Config): Promise<LoadedExtensions> 
       throw new ConfigError(
         `connections.${c.name}.extensions has "${unknown[0]}", which is not one of the extensions of this file${ids.length === 0 ? '' : `: ${ids.join(', ')}`}.`,
       );
+    const stray = c.writes?.extensions?.find((id) => !ids.includes(id));
+    if (stray !== undefined)
+      throw new ConfigError(
+        `The connection "${c.name}" allows changes by "${stray}", which is not one of the extensions that are on${ids.length === 0 ? '' : `: ${ids.join(', ')}`}.`,
+      );
     return config.extensionsOnEverywhere ? { ...c, extensions: ids } : c;
   });
   // What one connection could offer at most: a client sees the tools of all of them.

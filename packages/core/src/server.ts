@@ -61,6 +61,8 @@ export interface BuildServerOptions {
   readonly guides?: false | Iterable<string>;
   /** One connection for as long as the client is there (stdio): then a client of 2025 can be asked for an approval too. */
   readonly sessionful?: boolean;
+  /** Whether the person has a tool that changes something, where `tools` is only a part of theirs. */
+  readonly writes?: boolean;
 }
 
 /** How the client of this request can be asked for an approval, and what it answered. */
@@ -213,7 +215,8 @@ function build(options: BuildServerOptions, changes: boolean): ChangingServer {
         tools: { listChanged: changes },
         ...(guides === false ? {} : { prompts: { listChanged: changes }, resources: { listChanged: false } }),
       },
-      instructions: tools.some((t) => t.kind !== 'read') ? WRITE_INSTRUCTIONS : SERVER_INSTRUCTIONS,
+      instructions:
+        (options.writes ?? tools.some((t) => t.kind !== 'read')) ? WRITE_INSTRUCTIONS : SERVER_INSTRUCTIONS,
       inputRequired: { legacyShim: sessionful, maxRounds: 4 },
       requestState: {
         // The id of a pending write, which the host checks again for its caller.

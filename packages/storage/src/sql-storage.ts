@@ -158,6 +158,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
             };
         const guard = and({ sql: 'user_id = ?', params: [uid] }, changed, lastOwner) as Guard;
         statements.push({ sql: `DELETE FROM sessions WHERE ${guard.sql}`, params: guard.params });
+        if (disabling) statements.push(...endedWith(guard));
       }
       // A member has no admin tokens, and becoming an admin again must not bring the old ones back.
       if (patch.role === 'member')

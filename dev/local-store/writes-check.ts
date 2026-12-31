@@ -119,41 +119,55 @@ check('it is disabled', (await read())['status'] === 2, (await read())['status']
 await change('update_product', { sku: SKU, status: 'enabled', name: 'Check product' });
 
 // Orders: a simple product and a bundle of it.
-await must('POST', '/rest/all/V1/products', {
-  product: {
-    ...base,
-    sku: BUNDLE,
-    name: 'Check bundle',
-    type_id: 'bundle',
-    price: 0,
-    custom_attributes: Object.entries({
-      price_type: '1',
-      price_view: '0',
-      shipment_type: '0',
-      sku_type: '1',
-      weight_type: '1',
-    }).map(([attribute_code, value]) => ({ attribute_code, value })),
-    extension_attributes: {
-      stock_item: { is_in_stock: true },
-      bundle_product_options:
-        (await api('GET', `/rest/all/V1/bundle-products/${BUNDLE}/options/all`)).status === 200
-          ? undefined
-          : [
-              {
-                title: 'Parts',
-                type: 'checkbox',
-                required: true,
-                sku: BUNDLE,
-                product_links: [{ sku: SKU, qty: 2 }],
-              },
-            ],
+// One that ships as one, and one that ships by its parts.
+async function bundle(sku: string, shipment: '0' | '1') {
+  await must('POST', '/rest/all/V1/products', {
+    product: {
+      ...base,
+      sku,
+      name: shipment === '0' ? 'Check bundle' : 'Check bundle by parts',
+      type_id: 'bundle',
+      price: 0,
+      custom_attributes: Object.entries({
+        price_type: '1',
+        price_view: '0',
+        shipment_type: shipment,
+        sku_type: '1',
+        weight_type: '1',
+      }).map(([attribute_code, value]) => ({ attribute_code, value })),
+      extension_attributes: {
+        stock_item: { is_in_stock: true },
+        bundle_product_options:
+          (await api('GET', `/rest/all/V1/bundle-products/${sku}/options/all`)).status === 200
+            ? undefined
+            : [
+                {
+                  title: 'Parts',
+                  type: 'checkbox',
+                  required: true,
+                  sku,
+                  product_links: [{ sku: SKU, qty: 2 }],
+                },
+              ],
+      },
     },
-  },
-});
-const [option] = await must<Array<{ option_id: number; product_links: Array<{ id: string }> }>>(
-  'GET',
-  `/rest/all/V1/bundle-products/${BUNDLE}/options/all`,
-);
+  });
+  const [option] = await must<Array<{ option_id: number; product_links: Array<{ id: string }> }>>(
+    'GET',
+    `/rest/all/V1/bundle-products/${sku}/options/all`,
+  );
+  return {
+    extension_attributes: {
+      bundle_options: [
+        {
+          option_id: option?.option_id,
+          option_qty: 1,
+          option_selections: option?.product_links.map((l) => Number(l.id)),
+        },
+      ],
+    },
+  };
+}
 
 async function order(sku: string, qty: number, productOption?: object): Promise<number> {
   const cart = await must<string>('POST', '/rest/default/V1/guest-carts');
@@ -231,17 +245,7 @@ await change('create_shipment', { order_id: simple });
 check('all is shipped', (await items(simple))[0]?.['qty_shipped'] === 3, await items(simple));
 await refused('create_shipment', { order_id: simple }, 'Nothing is left');
 
-const bundleOption = {
-  extension_attributes: {
-    bundle_options: [
-      {
-        option_id: option?.option_id,
-        option_qty: 1,
-        option_selections: option?.product_links.map((l) => Number(l.id)),
-      },
-    ],
-  },
-};
+const bundleOption = await bundle(BUNDLE, '0');
 for (const [how, pick] of [
   ['named', true],
   ['all', false],
@@ -259,6 +263,22 @@ for (const [how, pick] of [
     now,
   );
 }
+
+const PARTS = `${BUNDLE}-PARTS`;
+const byParts = await order(PARTS, 1, await bundle(PARTS, '1'));
+const [whole, part] = await items(byParts);
+await refused(
+  'create_shipment',
+  { order_id: byParts, items: [whole, part].map((i) => ({ order_item_id: i?.['item_id'], qty: 1 })) },
+  'name the bundle or its parts',
+);
+await change('create_shipment', { order_id: byParts, items: [{ order_item_id: part?.['item_id'], qty: 1 }] });
+check(
+  'one of two parts of a bundle is shipped',
+  (await items(byParts))[1]?.['qty_shipped'] === 1,
+  await items(byParts),
+);
+await refused('update_price', { sku: PARTS, special_price: 80 }, 'is a percentage');
 
 console.log(failed === 0 ? 'writes-check: OK' : `writes-check: ${failed} failed`);
 process.exitCode = failed === 0 ? 0 : 1;

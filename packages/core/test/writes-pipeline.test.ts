@@ -240,6 +240,14 @@ describe('what a person is shown', () => {
     expect(message.replace(/\s+/g, ' ')).toContain('word end');
   });
 
+  it('shows also what goes away whole', async () => {
+    const old = `${'word '.repeat(60)}the end`;
+    const s = await setup({ label: old });
+    await s.call(ARGS);
+    const { message } = s.asked[0] as { message: string };
+    expect(message).toContain(`- Label, now:\n    | ${old}\n  Label, after the change: "new"`);
+  });
+
   it('is refused when it is too large or cannot be shown', async () => {
     const s = await setup();
     expect((await s.call({ ...ARGS, label: 'x'.repeat(25_000) })).text).toMatch(

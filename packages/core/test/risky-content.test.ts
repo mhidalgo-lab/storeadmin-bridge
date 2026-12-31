@@ -56,7 +56,7 @@ describe('riskyContent', () => {
 
   it.each<[string, string, string]>([
     ['a()', 'steal()', HANDLER],
-    ['a.png', 'b.png', DIRECTIVE],
+    ['a.png', 'b.png?x', DIRECTIVE],
     ['src="one"', 'src="two"', FRAME],
     ['x()', 'y()', SCRIPT],
   ])('sees a change from %s to %s inside what was there', (from, to, words) => {
@@ -96,9 +96,52 @@ describe('what a new text brings that can act', () => {
     const before = '<p>{{media url="a.png"}}</p><script>one()</script>';
     expect(riskyContent(before, `${before}<p>more</p>`)).toEqual([]);
     expect(riskyContent(before, '<p>{{media url="a.png"}}</p>')).toEqual([]);
-    expect(riskyContent(before, '<p>{{media url="b.png"}}</p>')).toEqual([DIRECTIVE]);
+    expect(riskyContent(before, '<p>{{media url="b.png"}}</p>')).toEqual([]);
+    expect(riskyContent(before, '<p>{{block id="b"}}</p>')).toEqual([DIRECTIVE]);
     expect(riskyContent(before, '<script>two()</script>')).toEqual([SCRIPT]);
     // A second copy is new too.
     expect(riskyContent(before, `${before}<script>one()</script>`)).toEqual([SCRIPT]);
+  });
+});
+
+const LEADS = 'a form, a redirect, a base address or an outside style sheet';
+
+describe('what was once missed', () => {
+  it.each<[string, string, string]>([
+    ['', '<a href="&#0000000106;avascript:a()">', SCRIPT],
+    ['', '<a href="&#x000000006A;avascript:a()">', SCRIPT],
+    ['', '<base href="//x.example/">', LEADS],
+    ['', '<meta http-equiv="refresh" content="0;url=https://x.example/">', LEADS],
+    ['', '<form action="https://x.example/p">', LEADS],
+    ['', '<link rel=stylesheet href=//x.example/a.css>', LEADS],
+    ['', '<button formaction="//x.example">', LEADS],
+    ['', '<div x-init="a()">', HANDLER],
+    ['', '<div @click="a()">', HANDLER],
+    ['Hello x onerror=a()', '<img src=y Hello x onerror=a()', HANDLER],
+    ['<a href="javascript:a>0;ok()">', '<a href="javascript:a>0;steal()">', SCRIPT],
+    ['<a href="javascript:go(\'ok\')">', '<a href="javascript:go(\'//x.example\')">', SCRIPT],
+    ['<body onload=a()>', '<body onload=a()\u00A0;steal()>', HANDLER],
+    ['<!-- <img src=x onerror=a()> -->', '<!-- --!><img src=x onerror=a()> -->', HANDLER],
+    ['<!-- <img src=x onerror=a()> -->', '<!--> <img src=x onerror=a()> -->', HANDLER],
+  ])('%j to %j', (before, after, words) => {
+    expect(riskyContent(before, after)).toContain(words);
+  });
+
+  it.each([
+    `<a x=${' '.repeat(99_000)}`,
+    '<iframe '.repeat(12_000),
+    '<!--'.repeat(25_000),
+    '='.repeat(100_000),
+    `<a x${' ='.repeat(50_000)}`,
+    '&#0'.repeat(33_000),
+    `&#${'0'.repeat(99_000)}`,
+    'x onabc '.repeat(12_000),
+    '{{'.repeat(50_000),
+    '<a attributeName="href '.repeat(4_000),
+    'javascript'.repeat(10_000),
+  ])('reads a hostile text in a moment', (text) => {
+    const started = performance.now();
+    riskyContent('', text);
+    expect(performance.now() - started).toBeLessThan(2_000);
   });
 });

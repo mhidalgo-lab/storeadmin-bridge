@@ -36,6 +36,14 @@ async function deviceWorkspace(q: Req, userId: string, workspaceId: string): Pro
     );
   if (!q.isOwner && userId !== q.actor.user.id && workspace.customerData && grant.customerData)
     throw forbidden('Only an owner can make a token for someone else that shows customer data.');
+  // Such a device can approve by itself, so a session that somebody left open must not be enough.
+  if (
+    q.deps.config.writes !== undefined &&
+    workspace.writes === true &&
+    grant.writes === true &&
+    workspace.writeApproval === 'client'
+  )
+    q.requireRecent();
 }
 
 export async function createToken(

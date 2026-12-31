@@ -536,7 +536,9 @@ function writeOperationOf(m: Manifest, name: string): WriteOperation {
       : {
           refusal: (answer: unknown) => {
             const failure = at(answer, error);
-            if (failure === undefined || failure === null || failure === false) return undefined;
+            // An empty list of errors says that there were none.
+            if (!failure || (typeof failure === 'object' && Object.keys(failure).length === 0))
+              return undefined;
             const message = at(answer, 'message') ?? failure;
             return typeof message === 'string' ? message : '';
           },
@@ -627,6 +629,10 @@ function writeToolOf(
         if (call.storeView === undefined || call.storeView === 'all')
           throw new SabError(ErrorCode.InputInvalid, 'Name the store view to change with store_view.', {
             hint: 'See list_stores for their codes.',
+          });
+        if (call.storeView === 'admin')
+          throw new SabError(ErrorCode.InputInvalid, '"admin" is the whole store, not a store view.', {
+            hint: 'See list_stores for the codes of the store views.',
           });
         scope = call.storeView;
       }

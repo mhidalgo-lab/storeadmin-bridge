@@ -81,7 +81,7 @@ const legacyItem = async (call: StoreCall, sku: string): Promise<Row> =>
     await call.run(stockItem, {
       storeView: 'all',
       params: { sku },
-      fields: ['item_id', 'qty', 'is_in_stock', 'manage_stock'],
+      fields: ['item_id', 'qty', 'is_in_stock', 'manage_stock', 'backorders'],
     }),
   );
 
@@ -128,9 +128,12 @@ const updateStock = defineStoreWriteTool({
       if (args.source_code !== undefined) throw invalid('This store has no inventory sources.');
       const item = await legacyItem(call, sku);
       const before = { quantity: num(item['qty']), inStock: yes(item['is_in_stock']) };
-      // The store marks a product out of stock by itself when nothing is left.
-      const inStock = args.quantity === 0 ? false : (args.in_stock ?? before.inStock);
       const quantity = args.quantity ?? before.quantity;
+      // The store marks a product out of stock by itself when nothing is left, unless it may be sold without any.
+      const soldOut = quantity <= 0 && yes(item['manage_stock']) && num(item['backorders'] ?? 0) === 0;
+      if (soldOut && args.in_stock === true)
+        throw invalid('Without quantity and without backorders the store does not keep a product in stock.');
+      const inStock = soldOut ? false : (args.in_stock ?? before.inStock);
       if (quantity === before.quantity && inStock === before.inStock)
         throw invalid('The product already has these values.');
       return {
@@ -320,6 +323,10 @@ const updatePrice = defineStoreWriteTool({
       throw invalid(
         'This type of product has no price of its own: change the price of its variants or parts.',
       );
+    if (special && now.type === 'bundle')
+      throw invalid(
+        'The special price of a bundle is a percentage of its price, which this tool does not change.',
+      );
     const views = rowsIn(
       await call.run(storeViews, { storeView: 'all', fields: ['id', 'code', 'website_id'], limit: 100 }),
     ).rows;
@@ -352,14 +359,19 @@ const updatePrice = defineStoreWriteTool({
       throw invalid('The product already has this price.');
 
     const pct = call.ctx.writes?.priceChangePct ?? DEFAULT_PRICE_CHANGE_PCT;
-    // A first special price is measured against what people pay without it.
-    const reference = before ?? (special ? now.base : undefined);
-    const large =
+    const far = (reference: number | undefined) =>
       reference === undefined || reference === 0 || (Math.abs(after - reference) / reference) * 100 > pct;
+    // A first special price, or one with other days, is measured against what people pay without it: the present one
+    // may be over or not have begun, and a plan does not ask which day it is.
+    const otherDays = from !== now.from || to !== now.to;
+    const large =
+      special && (before === undefined || otherDays)
+        ? far(now.base) || (before !== undefined && far(before))
+        : before !== after && far(before);
     const confirmations: WriteConfirmation[] = [
       ...(after === 0 ? [{ key: 'price_zero', title: 'The price becomes 0' }] : []),
-      ...(after !== 0 && large && before !== after
-        ? [{ key: 'large_change', title: `The price changes by more than ${pct}%` }]
+      ...(after !== 0 && large
+        ? [{ key: 'large_change', title: `What people pay may change by more than ${pct}%` }]
         : []),
     ];
     const siblings = views
@@ -370,7 +382,9 @@ const updatePrice = defineStoreWriteTool({
       .filter((c) => /^[a-zA-Z]\w{0,31}$/.test(c));
     const notes = [
       ...(view !== 'all' && !special && siblings.length > 0
-        ? [`The base price is one per website: it also changes in the store view(s) ${siblings.join(', ')}.`]
+        ? [
+            `The base price can be one for the website: then it also changes in the store view(s) ${siblings.join(', ')}.`,
+          ]
         : []),
       ...(view !== 'all' && special && siblings.length > 0
         ? [`The special price of this store view only: the store view(s) ${siblings.join(', ')} keep theirs.`]

@@ -258,6 +258,8 @@ connections:
     const c = loadConfig({ SAB_CONFIG: file(yaml) });
     expect(c.connections.map((x) => x.writes)).toEqual([{ extensions: ['acme-tickets'] }, undefined]);
     expect(problem({ SAB_CONFIG: file(yaml.replace('writes: true, ', '')) })).toContain('write_extensions');
+    // A pack that would do nothing.
+    expect(problem({ ...URL_, ...OAUTH, SAB_PACKS: 'orders,order-writes' })).toContain('SAB_WRITES');
     expect(problem({ SAB_CONFIG: file(yaml.replace('writes: true', 'writes: "true"')) })).toContain('writes');
   });
 });

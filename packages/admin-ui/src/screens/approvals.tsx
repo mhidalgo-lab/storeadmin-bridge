@@ -113,16 +113,22 @@ const STATE: Readonly<Record<ApprovalState, readonly [string, 'ok' | 'info' | 'e
   ],
 };
 
+/** Refused by the store, or it never got there. Either way the approval is used up. */
+const NOT_MADE = [
+  'not made',
+  'error',
+  'The change was not made, and this approval is used up. Go back to the assistant for the reason.',
+] as const;
+
 const OUTCOME = {
   ok: 'The store accepted the change.',
-  error: 'The store did not make the change.',
+  error: 'Nothing changed in the store.',
   unknown: 'The store gave no clear answer: it may or may not have made the change. Check it in the store.',
 } as const;
 
 /** A value as it will be sent: all of it, with its line breaks. The first line break of a `pre` is not part of it. */
-function Shown(props: { readonly value: Value }) {
+function Shown(props: { readonly value: Exclude<Value, undefined> }) {
   const v = props.value;
-  if (v === undefined) return <span class="muted">-</span>;
   if (v === null) return <span class="muted">(no value)</span>;
   if (v === '') return <span class="muted">(empty text)</span>;
   return <pre class="verbatim">{`\n${String(v)}`}</pre>;
@@ -131,7 +137,7 @@ function Shown(props: { readonly value: Value }) {
 export function approvalPage(props: ApprovalProps): string {
   const csrf = props.user.csrf;
   const action = `${APPROVALS}/${encodeURIComponent(props.id)}`;
-  const [state, tone, next] = STATE[props.state];
+  const [state, tone, next] = props.outcome === 'error' ? NOT_MADE : STATE[props.state];
   const open = props.state === 'pending';
   // Its text is removed once it is over.
   const removed = props.summary === '';
@@ -195,14 +201,15 @@ export function approvalPage(props: ApprovalProps): string {
               <>
                 <dt>{c.label}</dt>
                 <dd>
-                  {c.before === undefined ? null : (
+                  {/* With one value alone nothing goes away: it is what is sent, or what is there and stays. */}
+                  {c.before === undefined || c.after === undefined ? null : (
                     <>
                       <span class="muted">Now</span>
                       <Shown value={c.before} />
                       <span class="muted">After the change</span>
                     </>
                   )}
-                  <Shown value={c.after} />
+                  <Shown value={c.after ?? (c.after === undefined ? c.before : null) ?? null} />
                 </dd>
               </>
             ))}

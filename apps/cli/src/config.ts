@@ -195,6 +195,9 @@ function writesFrom(d: Draft, platform: Connection['platform']): Pick<Connection
       `${d.at('write_extensions')} must be a list of the ids of extensions, such as "acme-tickets".`,
     );
   if (!d.writes) {
+    const pack = d.packs?.find((p) => p.endsWith('-writes'));
+    if (pack !== undefined)
+      throw new ConfigError(`${d.at('packs')} has "${pack}", which does nothing without ${d.at('writes')}.`);
     const useless = [
       ...(d.writesExperimental ? ['writes_experimental'] : []),
       ...(d.writeExtensions === undefined ? [] : ['write_extensions']),

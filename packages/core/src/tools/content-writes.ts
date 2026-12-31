@@ -135,6 +135,14 @@ function replaced(
   return { content: out + content.slice(done), edits };
 }
 
+/** Characters shown on each side of a replacement, so that a person sees where it is. */
+const AROUND = 40;
+/** The text around an edit. A character of two units at its edge is left out whole. */
+const around = (content: string, e: Edit): readonly [string, string] => [
+  content.slice(Math.max(0, e.at - AROUND), e.at).replace(/^[\uDC00-\uDFFF]/, ''),
+  content.slice(e.at + e.find.length, e.at + e.find.length + AROUND).replace(/[\uD800-\uDBFF]$/, ''),
+];
+
 /** A replaced text as an approval can hold it: without the carriage returns, which a note speaks of. */
 const shown = (value: string): string => value.replaceAll('\r\n', '\n');
 
@@ -217,18 +225,16 @@ const updateContent = defineStoreWriteTool({
       made.edits.forEach((e, i) => {
         const nth = `Replacement ${i + 1} of ${made.edits.length}`;
         const line = now.content.slice(0, e.at).split('\n').length;
-        changes.push(
-          { label: `${nth}, from line ${line}: this text`, after: shown(e.find) },
-          { label: `${nth}: is replaced by`, after: shown(e.replace) },
-        );
+        const [left, right] = around(now.content, e);
+        changes.push({
+          label: `${nth}, from line ${line}, with the text around it`,
+          before: shown(left + e.find + right),
+          after: shown(left + e.replace + right),
+        });
       });
-      notes.push('Only the text shown above is replaced; all the rest stays exactly as it is.');
+      notes.push('All the rest of the text stays exactly as it is.');
     } else if (newContent !== undefined) {
-      changes.push(
-        { label: 'Characters of the text now, all of them replaced', after: now.content.length },
-        { label: 'The text now begins', after: shown(now.content.slice(0, 200)) },
-        { label: 'New text, whole', after: shown(newContent) },
-      );
+      changes.push({ label: 'The whole text', before: shown(now.content), after: shown(newContent) });
     }
     if (newContent?.includes('\r\n'))
       notes.push('Line breaks are written as the text has them already (CRLF).');

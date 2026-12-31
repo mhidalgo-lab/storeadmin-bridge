@@ -233,15 +233,18 @@ the [panel](#sign-in-and-the-panel), or a workspace that lets the client ask. Ev
 2. **The workspace,** by an owner: "Allow changes to the store", and the packs that write (`order-writes`, `catalog-writes`,
    `promotion-writes`, `content-writes`).
 3. **The person,** by an owner: "May propose changes" in their access, with the same packs.
-4. **The device:** made after that, by the person or an owner. An app gets it only when the person ticks the box for it.
+4. **The device:** made by the person or an owner, after the server was upgraded to 0.9. An app gets it only when the person ticks the box for it.
 
 With the commands:
 
 ```
-storeadmin-bridge admin workspace update staging --writes --packs catalog,orders,order-writes
-storeadmin-bridge admin grant update <grant id> --writes --packs orders,order-writes
+storeadmin-bridge admin workspace update staging --writes --packs catalog,orders,stock,diagnostics,order-writes
+storeadmin-bridge admin grant update <grant id> --writes --packs catalog,orders,stock,diagnostics,order-writes
 storeadmin-bridge admin token create --user grace@example.com --workspace staging --name laptop-writes
 ```
+
+`--packs` replaces the list: name the packs that are on already too, and add the one that writes. `admin workspace list` and
+`admin grant list` show them.
 
 The assistant proposes, and gets a link to `/account/approvals/<id>`. The person who asked reads the whole change there, ticks
 what needs ticking, and approves after a recent sign-in. Then they tell the assistant, which calls the tool again. Nothing is sent

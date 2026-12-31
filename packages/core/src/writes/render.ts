@@ -24,7 +24,7 @@ export function quoteValue(value: PreviewValue | undefined): string {
   );
 }
 
-/** Whether a quote on one line would not show a new value as it is sent. */
+/** Whether a quote on one line would not show a value as it is. */
 export const needsBlock = (value: PreviewValue | undefined): value is string =>
   typeof value === 'string' &&
   (Array.from(value).length > MAX_QUOTED_CHARS || value.replace(/\s+/g, ' ').trim() !== value);
@@ -36,8 +36,13 @@ const block = (text: string): string =>
     .join('\n');
 
 export function renderChange(c: PreviewChange): string {
-  if (needsBlock(c.after))
-    return `- ${c.label}${c.before === undefined ? '' : ` (before: ${quoteValue(c.before)})`}:\n${block(c.after)}`;
+  // Also what goes away is shown whole.
+  if (needsBlock(c.before) || needsBlock(c.after)) {
+    const shown = (v: PreviewValue | undefined) => (needsBlock(v) ? `\n${block(v)}` : ` ${quoteValue(v)}`);
+    if (c.before === undefined) return `- ${c.label}:${shown(c.after)}`;
+    if (c.after === undefined) return `- ${c.label}:${shown(c.before)}`;
+    return `- ${c.label}, now:${shown(c.before)}\n  ${c.label}, after the change:${shown(c.after)}`;
+  }
   if (c.before === undefined) return `- ${c.label}: ${quoteValue(c.after)}`;
   if (c.after === undefined) return `- ${c.label}: ${quoteValue(c.before)}`;
   return `- ${c.label}: ${quoteValue(c.before)} -> ${quoteValue(c.after)}`;

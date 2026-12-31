@@ -244,12 +244,9 @@ describe('shipments', () => {
   it.each<[string, Row, Array<{ order_item_id: number; qty: number }>, string]>([
     ['a bundle', { order_item_id: 5, qty: 1 }, [{ order_item_id: 5, qty: 1 }], 'ship 2: SKU-6'],
     [
-      'a part, with its bundle for stores that ship by parts',
+      'a part alone, of a bundle that ships by parts',
       { order_item_id: 6, qty: 3 },
-      [
-        { order_item_id: 6, qty: 3 },
-        { order_item_id: 5, qty: 1 },
-      ],
+      [{ order_item_id: 6, qty: 3 }],
       'ship 3: SKU-6',
     ],
   ])('ships some items: %s', async (_what, wanted, items, shown) => {
@@ -260,6 +257,37 @@ describe('shipments', () => {
     );
     expect(s.writes()[0]?.body).toEqual({ items });
     expect(message).toContain(shown);
+  });
+
+  it('takes a bundle or its parts, never both', async () => {
+    const [head, part] = [
+      { order_item_id: 5, qty: 1 },
+      { order_item_id: 6, qty: 3 },
+    ];
+    for (const items of [
+      [head, part],
+      [part, head],
+    ]) {
+      const { s, r } = await one('create_shipment', { order_id: 1, items }, { shop: order({}, BUNDLE) });
+      expect(r.text).toContain('name the bundle or its parts');
+      expect(s.writes()).toEqual([]);
+    }
+  });
+
+  it('does not tell a person with a store limit what the store said', async () => {
+    const run = (connection: Partial<Connection>) =>
+      one(
+        'add_order_comment',
+        { order_id: 1, comment: 'x' },
+        {
+          connection,
+          extra: (q) => (q.method === 'POST' ? [400, { message: 'Not on site-canary.' }] : undefined),
+        },
+      );
+    expect((await run({})).r.text).toContain('site-canary');
+    const limited = await run({ storeLimit: { websites: ['base'], storeViews: [] } });
+    expect(limited.r.text).toMatch(/^SAB_UPSTREAM_REJECTED/);
+    expect(limited.r.text).not.toContain('site-canary');
   });
 
   it.each<[string, Row, Row[], Row, string]>([
@@ -358,6 +386,29 @@ describe('stock', () => {
     expect(s.writes()).toEqual([]);
   });
 
+  it.each<[string, Row, Row, string]>([
+    ['is sold out', {}, { quantity: 0 }, '- In stock: "yes" -> "no"'],
+    ['has backorders', { backorders: 1 }, { quantity: 0 }, '- In stock: "yes" -> "yes"'],
+    ['has no managed stock', { manage_stock: false }, { quantity: 0, in_stock: true }, '"yes" -> "yes"'],
+    ['cannot be kept in stock', {}, { quantity: 0, in_stock: true }, 'does not keep a product in stock'],
+  ])('says what the store makes of a quantity of 0 when a product %s', async (_what, over, args, words) => {
+    const item = { item_id: 9, qty: 4, is_in_stock: true, manage_stock: true, backorders: 0, ...over };
+    const { message, r } = await one(
+      'update_stock',
+      { sku: 'MUG-1', ...args },
+      {
+        answer: NO,
+        extra: (q) =>
+          q.path.includes('source-items')
+            ? [404, { message: 'Request does not match any route.' }]
+            : q.path.includes('stockItems')
+              ? [200, item]
+              : undefined,
+      },
+    );
+    expect(message || r.text).toContain(words);
+  });
+
   it('refuses a product without stock of its own, and one that does not exist', async () => {
     for (const [sku, words] of [
       ['GONE-1', 'no quantity of its own'],
@@ -397,6 +448,49 @@ describe('prices', () => {
     expect(s.writes()[0]?.body).toEqual({
       prices: [{ price: 5, store_id: 0, sku: 'MUG-1', price_from: '2027-01-01 00:00:00' }],
     });
+  });
+
+  const priced = (attributes: Row, over: Row = {}): Setup => ({
+    answer: NO,
+    extra: (q) =>
+      q.path.endsWith('/products/MUG-1')
+        ? [
+            200,
+            {
+              sku: 'MUG-1',
+              type_id: 'simple',
+              price: 100,
+              custom_attributes: Object.entries(attributes).map(([attribute_code, value]) => ({
+                attribute_code,
+                value,
+              })),
+              ...over,
+            },
+          ]
+        : undefined,
+  });
+
+  it('asks for a box when only the days of a deep discount change, or an old one comes back', async () => {
+    const old = { special_price: '1', special_from_date: '2035-01-01 00:00:00' };
+    for (const special_price of [1, 1.1]) {
+      const { boxes, r } = await one(
+        'update_price',
+        { sku: 'MUG-1', special_price, special_from: '2030-01-01' },
+        priced(old),
+      );
+      expect(boxes, r.text).toEqual(['approve', 'large_change']);
+    }
+    const near = await one('update_price', { sku: 'MUG-1', special_price: 1.1 }, priced(old));
+    expect(near.boxes).toEqual(['approve']);
+  });
+
+  it('refuses the special price of a bundle, which is a percentage', async () => {
+    const { r } = await one(
+      'update_price',
+      { sku: 'MUG-1', special_price: 80 },
+      priced({}, { type_id: 'bundle' }),
+    );
+    expect(r.text).toContain('is a percentage');
   });
 
   it('takes a store view only where prices differ by website', async () => {

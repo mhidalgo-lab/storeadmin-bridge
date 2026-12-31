@@ -284,7 +284,20 @@ export function describeUpgradeContract(name: string, empty: () => Promise<SqlDr
       expect(added).toBeDefined();
       expect(kept).toEqual(before.indexes);
       expect(after.tables).toEqual(before.tables);
-      expect(after.triggers).toEqual(['workspaces_insert_no_ims_app', 'workspaces_update_no_ims_app']);
+      expect(after.triggers).toEqual([
+        'workspace_extensions_new_version',
+        'workspaces_insert_no_ims_app',
+        'workspaces_update_no_ims_app',
+      ]);
+      // A server of the version before, still up during a deploy, does not know the column: the switch goes all the same.
+      const writes = async () =>
+        Number((await d.all({ sql: 'SELECT writes FROM workspace_extensions' }))[0]?.['writes']);
+      await d.run({ sql: 'UPDATE workspace_extensions SET writes = 1' });
+      await d.run({ sql: 'UPDATE workspace_extensions SET updated_at = 6' });
+      expect(await writes()).toBe(1);
+      await d.run({ sql: `UPDATE workspace_extensions SET digest = '${digest(1)}'` });
+      expect(await writes()).toBe(0);
+      await d.run({ sql: `UPDATE workspace_extensions SET digest = '${digest(2)}'` });
       expect(await d.all({ sql: 'PRAGMA foreign_key_check' })).toEqual([]);
       expect((await s.access(hex(1), 'one', 10))?.credential?.id).toBe('crd_a');
       expect((await s.access(hex(2), 'own', 10))?.personal?.id).toBe('pcr_a');
