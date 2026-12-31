@@ -153,6 +153,78 @@
     {
       "q": "Is order 000000012 on hold or in payment review?",
       "tool": "diagnose_order"
+    },
+    {
+      "q": "Which B2B companies are waiting for approval?",
+      "tool": "search_companies"
+    },
+    {
+      "q": "Find the company called Sample Workshop",
+      "tool": "search_companies"
+    },
+    {
+      "q": "Which companies are blocked?",
+      "tool": "search_companies"
+    },
+    {
+      "q": "How much credit does company 12 have left?",
+      "tool": "get_company"
+    },
+    {
+      "q": "Which shared catalog and credit limit does this company have?",
+      "tool": "get_company"
+    },
+    {
+      "q": "May the buyers of company 12 ask for quotes?",
+      "tool": "get_company"
+    },
+    {
+      "q": "Which shared catalogs do we have?",
+      "tool": "list_shared_catalogs"
+    },
+    {
+      "q": "Is the wholesale shared catalog public or custom?",
+      "tool": "list_shared_catalogs"
+    },
+    {
+      "q": "Which customer group is each shared catalog for?",
+      "tool": "list_shared_catalogs"
+    },
+    {
+      "q": "Which negotiable quotes are waiting for an answer from us?",
+      "tool": "search_quotes"
+    },
+    {
+      "q": "Show the quotes of company 12 that expired",
+      "tool": "search_quotes"
+    },
+    {
+      "q": "Which B2B quotes changed this week?",
+      "tool": "search_quotes"
+    },
+    {
+      "q": "Which returns are still pending?",
+      "tool": "search_returns"
+    },
+    {
+      "q": "Are there returns for order 000000012?",
+      "tool": "search_returns"
+    },
+    {
+      "q": "How many RMA were requested this month?",
+      "tool": "search_returns"
+    },
+    {
+      "q": "Why did the customer send back return 000000003?",
+      "tool": "get_return"
+    },
+    {
+      "q": "What is the tracking number of return 000000003?",
+      "tool": "get_return"
+    },
+    {
+      "q": "Which products and resolution are in RMA 000000003?",
+      "tool": "get_return"
     }
   ]
 }
