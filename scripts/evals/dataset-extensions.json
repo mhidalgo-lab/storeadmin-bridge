@@ -1,0 +1,84 @@
+{
+  "cases": [
+    {
+      "q": "Did any cron jobs fail last night?",
+      "tool": "cronjob_manager_search_schedules"
+    },
+    {
+      "q": "When did the reindex cron run last?",
+      "tool": "cronjob_manager_search_schedules"
+    },
+    {
+      "q": "Which cron jobs are configured in the store and how often do they run?",
+      "tool": "cronjob_manager_list_jobs"
+    },
+    {
+      "q": "What is the schedule expression of the cron job sales_clean_quotes?",
+      "tool": "cronjob_manager_list_jobs"
+    },
+    {
+      "q": "Find the blog posts about winter jackets",
+      "tool": "magefan_blog_find_posts"
+    },
+    {
+      "q": "Which blog posts are in blog category 3?",
+      "tool": "magefan_blog_find_posts"
+    },
+    {
+      "q": "Show the text of blog post 12",
+      "tool": "magefan_blog_get_post"
+    },
+    {
+      "q": "What meta description does blog post 12 have?",
+      "tool": "magefan_blog_get_post"
+    },
+    {
+      "q": "Which categories does the blog have?",
+      "tool": "magefan_blog_list_categories"
+    },
+    {
+      "q": "I need the id of the blog category News",
+      "tool": "magefan_blog_list_categories"
+    },
+    {
+      "q": "Which returns were requested this week?",
+      "tool": "mage_os_rma_search_returns",
+      "also": ["search_returns"]
+    },
+    {
+      "q": "Is there a return for order id 12?",
+      "tool": "mage_os_rma_search_returns",
+      "also": ["search_returns"]
+    },
+    {
+      "q": "What is the reason and resolution of return 7?",
+      "tool": "mage_os_rma_get_return",
+      "also": ["get_return"]
+    },
+    {
+      "q": "Show me return 7",
+      "tool": "mage_os_rma_get_return",
+      "also": ["get_return"]
+    },
+    {
+      "q": "Which products are being sent back in return 7?",
+      "tool": "mage_os_rma_list_return_items",
+      "also": ["get_return"]
+    },
+    {
+      "q": "How many pieces of each item were approved in return 7?",
+      "tool": "mage_os_rma_list_return_items",
+      "also": ["get_return"]
+    },
+    {
+      "q": "What did the customer write in return 7?",
+      "tool": "mage_os_rma_list_return_comments",
+      "also": ["get_return"]
+    },
+    {
+      "q": "Read the conversation of return 7",
+      "tool": "mage_os_rma_list_return_comments",
+      "also": ["get_return"]
+    }
+  ]
+}

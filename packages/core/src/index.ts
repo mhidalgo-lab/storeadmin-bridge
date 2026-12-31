@@ -39,14 +39,17 @@ export { forTerminal } from './output/hidden.ts';
 export { cleanStructured, RESULT_META_KEY, shapeResult } from './output/result.ts';
 export { cleanText, htmlToText } from './output/text.ts';
 export { bindingHash, decodeCursor, encodeCursor } from './paging.ts';
+export { offeredPrompts, PROMPTS, type PromptDefinition } from './prompts.ts';
 export { redact, redactValue } from './redact.ts';
 export * from './registry.ts';
+export { RESOURCES, type StaticResource } from './resources.ts';
 export { Secret } from './secret.ts';
 export {
   type BuildServerOptions,
   buildChangingServer,
   buildMcpServer,
   type ChangingServer,
+  type PromptEvent,
   SERVER_INSTRUCTIONS,
   type ToolCallEvent,
 } from './server.ts';
