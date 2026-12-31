@@ -7,7 +7,8 @@ are in `packages/http-app/src/panel/`. Web runtime; depends on `hono` and on cor
 ## Rules
 
 1. **Escape everything.** Never `raw()`, the `html` helper or `dangerouslySetInnerHTML`. Every `href` and `action` built
-   from data goes through `localHref` or starts with a fixed path with encoded parts.
+   from data goes through `localHref` or starts with a fixed path with encoded parts. One link leaves the server: the way back to
+   a verified app, through `appReturnHref` (ADR-0020).
 2. **Hidden characters are written out** by `renderPage`, for every page, by the rule of core's `forTerminal`. A
    textarea is left as it is, so the only textarea that holds data is the hidden one that sends a manifest back.
 3. **Nothing inline.** `PANEL_CSP` allows same-origin script and style only: no `<style>`, `style=` or `on*=`.

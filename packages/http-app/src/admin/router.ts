@@ -9,6 +9,7 @@ import { appendAudit } from '../audit.ts';
 import { HttpCode } from '../codes.ts';
 import type { AppDeps } from '../deps.ts';
 import { errorResponse, readBody, retryAfterSeconds } from '../http.ts';
+import { issuedHere } from '../oauth/issued.ts';
 import { type AppServices, WINDOW_MS } from '../services.ts';
 import { ApiError, unauthenticated } from './errors.ts';
 import { type Actor, type Operation, runOperation, toApiError } from './frame.ts';
@@ -108,7 +109,10 @@ export function createRouter(app: Hono, deps: AppDeps, services: AppServices): (
               req.headers.has('authorization') &&
               e instanceof ApiError &&
               e.status === 401 &&
-              (await services.failures.failed(address))
+              // A token of ours that no longer works is not a failed sign-in (ADR-0020).
+              (token !== undefined && (await issuedHere(storage, token))
+                ? await services.failures.once(`ar:a:${await hashToken(token)}`)
+                : await services.failures.failed(address))
             )
               await appendAudit(storage, logger, {
                 at: now,

@@ -26,6 +26,7 @@ export function tokenRow(
     ...(expiresAt === undefined ? {} : { expiresAt }),
     ...(lastUsedAt === undefined ? {} : { lastUsedAt }),
     status: tokenStatus(token, now),
+    ...(token.oauthClientId === undefined ? {} : { app: true }),
   };
 }
 

@@ -4,7 +4,7 @@ What the team server protects, from whom, and what it does not. For the server o
 Report problems as [SECURITY.md](../SECURITY.md) says.
 
 **What is worth protecting:** the master key; the sealed store credentials and people's own store logins, with the access they
-give; personal tokens and browser sessions; who may see what (grants, store limits); the data of the stores, customer data most of all; the audit log.
+give; personal tokens, those of approved apps, and browser sessions; who may see what (grants, store limits); the data of the stores, customer data most of all; the audit log.
 
 **Who is trusted:** the operator of the machine, who can read everything; each enabled identity provider, for who owns an
 address; owners, with every store; admins, with the data
@@ -39,7 +39,11 @@ from a store, and the assistant that acts on it.
 | T24 | Hostile text attacks the panel: a manifest, a name, a value from a store | Everything is escaped, hidden and direction characters are written out, scripts only from the server itself, no inline code, no framing. Installing takes the digest that was reviewed | |
 | T25 | One member uses the store login of another | It is sealed for person, workspace, store, address, kind and user name, and read by the person of the token. A token for it can only be made in the browser session of its person, not with an admin token, which an owner could make in their name. No shared login steps in when one is missing | The operator could change the code, and whoever can write to the database could add a token for that person (T12) |
 | T26 | The server is used to guess store passwords, or to lock accounts | Five tries in 15 minutes for a person, and for a user name of a store over all persons. Password and code are sent once and never kept | A member can lock a store account whose name they know, as at the store itself |
+| T27 | A person is tricked into approving a hostile app | The page shows the verified host beside the name the app chose, where the answer goes and everything it gets. Nothing is remembered or approved by itself. Customer data is a box that is not ticked. An operator can limit the hosts, an owner can disable an app. Apps that register themselves are off by default and shown as not verified | A person can still approve one. It then reads what they can read, until somebody ends it |
+| T28 | A code or token of an app is stolen | PKCE; codes live 5 minutes and work once; access tokens live an hour; refresh tokens change with every use, and one that comes back ends the connection. Bound to one workspace, stored as hashes, dead with the grant or the device | For 30 seconds after a change the old refresh token gives the same new pair again, to the same client: real clients send it twice. A stolen token works until it is used by both sides or ends |
+| T29 | The server is used to send people or requests somewhere | Nobody is redirected to an address that was not verified, and a refusal needs a click. Documents of apps are fetched for signed-in people only, over `https`, without redirects, small, with limits, and never from a private address, whatever is allowed for stores | On Cloudflare the platform decides what an address reaches |
+| T30 | The open addresses of OAuth are flooded, or used to lock others out | Limits for an address, a session, a client and a host; at most 500 registered apps. A token this server once issued is no failed sign-in, because one address of a hosted app stands for many people | Somebody who calls through the same hosted app can use up its shared limits |
 
 Each line that names a rule of the code has tests; those between projects and people are in
 `packages/http-app/test/isolation.test.ts`, those on store limits in `packages/core/test/store-limit.test.ts`, those on
-personal store logins in `packages/http-app/test/personal-login.test.ts`.
+personal store logins in `packages/http-app/test/personal-login.test.ts`, those on apps in its `oauth-*.test.ts`.

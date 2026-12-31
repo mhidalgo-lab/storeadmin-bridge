@@ -30,10 +30,10 @@ export function errorResponse(
 }
 
 /** The one answer of every authentication refusal, whatever the reason. Constant on purpose. */
-export function unauthorized(): Response {
+export function unauthorized(challenge = 'Bearer'): Response {
   return errorResponse(401, HttpCode.Unauthenticated, 'Authentication failed.', {
     hint: 'Send a token made for this address as "Authorization: Bearer <token>".',
-    headers: { 'www-authenticate': 'Bearer' },
+    headers: { 'www-authenticate': challenge },
   });
 }
 

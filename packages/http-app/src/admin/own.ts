@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // What everybody may do about themselves, in the panel only: their workspaces, devices, browsers and store logins. The
 // person is always the one who is signed in; no route takes another one.
-import { type PersonalSecrets, sealPersonal } from '@storeadmin-bridge/auth';
+import { cimdHost, type PersonalSecrets, sealPersonal } from '@storeadmin-bridge/auth';
 import {
   type Connection,
   type Credential,
@@ -67,6 +67,25 @@ async function workspacesById(
   for (const w of await Promise.all(missing.map((id) => workspaces.get(id))))
     if (w !== undefined) found.set(w.id, w);
   return found;
+}
+
+/** Who the apps of these devices are, by the id of their record. */
+async function appsById(q: Req, ids: readonly string[]): Promise<ReadonlyMap<string, object>> {
+  if (ids.length === 0) return new Map();
+  const found = await q.deps.storage.oauth.clients.byIds([...new Set(ids)]);
+  return new Map(
+    found.map((c) => {
+      const host = c.kind === 'cimd' ? cimdHost(c.clientId) : undefined;
+      return [
+        c.id,
+        {
+          kind: c.kind,
+          ...(c.name === undefined ? {} : { name: c.name }),
+          ...(host === undefined ? {} : { verifiedHost: host }),
+        },
+      ];
+    }),
+  );
 }
 
 const loginView = (c: PersonalCredentialRecord): object => ({
@@ -292,10 +311,19 @@ export function ownRoutes(route: Route): void {
       page.items.flatMap((t) => t.workspaceId ?? []),
       8,
     );
+    const apps = await appsById(
+      q,
+      page.items.flatMap((t) => t.oauthClientId ?? []),
+    );
     return {
       body: listBody(page, (t) => {
         const workspaceName = byId.get(t.workspaceId ?? '')?.name;
-        return { ...tokenView(t), ...(workspaceName === undefined ? {} : { workspaceName }) };
+        const app = apps.get(t.oauthClientId ?? '');
+        return {
+          ...tokenView(t),
+          ...(workspaceName === undefined ? {} : { workspaceName }),
+          ...(app === undefined ? {} : { app }),
+        };
       }),
     };
   });

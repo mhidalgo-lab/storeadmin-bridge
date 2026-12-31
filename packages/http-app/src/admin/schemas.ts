@@ -166,6 +166,8 @@ export const PersonalLogin = z.discriminatedUnion('authKind', [
       .optional(),
   }),
 ]);
+export const OAuthSettingsPut = z.strictObject({ selfRegistration: z.boolean() });
+
 export const OwnTokenCreate = z.strictObject({
   workspaceId: RecordId,
   name: text(100),

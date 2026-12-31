@@ -18,6 +18,7 @@ import { bundledExtensionInfos } from '../extension/load.ts';
 import { clientAddress, proxyReportsHttp } from './client-address.ts';
 import { dnsCheckedFetch, type Resolver, resolveAll } from './dns-fetch.ts';
 import type { ServeConfig } from './env.ts';
+import { publicFetch } from './public-fetch.ts';
 
 export interface Runtime {
   readonly deps: AppDeps;
@@ -144,6 +145,7 @@ export async function openRuntime(config: ServeConfig, options: OpenOptions): Pr
         ...(options.resolve === undefined ? {} : { resolve: options.resolve }),
         ...(options.fetch === undefined ? {} : { inner: options.fetch }),
       }),
+      clientMetadataFetch: publicFetch({ isAllowedLoopback: (host) => staysLocal(config, host) }),
       clock: systemClock,
       random: webCryptoRandom,
       logger,

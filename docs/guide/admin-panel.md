@@ -15,7 +15,7 @@ Open the address of the server and sign in with the email address you were invit
   user of the store. For an admin user, enter the password and, if the store asks for one, the code of Google Authenticator. Both
   are sent to the store once and not kept. The store decides how long that lasts, by default one hour. Then your assistant says
   that you must sign in again, and where.
-- **My devices** revokes a token. It stops working with the next request.
+- **My devices** revokes a token or an app you approved ([Apps with OAuth](connect-apps.md)). It stops working with the next request.
 - **My sessions** shows where you are signed in, and ends a session you do not know.
 
 A session ends after 30 minutes without use, and after 12 hours in any case. Changes that matter most ask you to sign in again when
@@ -30,6 +30,7 @@ your sign-in is older than ten minutes.
 | Extensions | Installs and removes | Sees what is installed |
 | Access of a person | All of it, with customer data and store limits | Packs and extensions, within what the owner allows |
 | People | Everybody | Members only |
+| Apps | Disables and enables them, lets apps register themselves | Sees them |
 | Tokens, Audit | All | Those of members; the whole log |
 
 **A new project, from nothing:** Stores, then Credentials, then Workspaces: choose the packs. Then People: add each person with

@@ -48,8 +48,9 @@ Only the authorization code grant with PKCE (`S256`) and the refresh token grant
 
 **Client ID Metadata Documents.** The `client_id` is an `https` address (path required; no user, fragment, dot segments or port;
 at most 256 characters) of a document that names the same address and 1 to 10 redirect addresses. It is fetched through its own
-path in `packages/auth` (hard rule 7 is amended): `https`, no redirects, 5 s, 16 KiB, JSON only, private addresses refused as for
-stores, and **only for somebody who is signed in**. Limits: 20 a minute for a host, 10 new clients in ten minutes for a session. Kept for as long as the document's `max-age` says, between 5 minutes and
+path in `packages/auth` (hard rule 7 is amended): `https`, no redirects, 5 s, 16 KiB, JSON only, and **only for somebody who is signed in**. Private
+addresses are always refused, whatever `SAB_ALLOW_PRIVATE_ADDRESSES` says for stores, and on Node the address that was checked is the
+one connected to: here a stranger names the host. Limits: 20 a minute for a host, 10 new clients in ten minutes for a session. Kept for as long as the document's `max-age` says, between 5 minutes and
 24 hours. Logos and links in it are never fetched or shown.
 
 **Dynamic registration** is off until an owner switches it on. Anybody can then register a client, so it is shown as not verified.

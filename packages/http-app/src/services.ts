@@ -17,6 +17,8 @@ export interface FailedSignIns {
   blocked(address: string | undefined): Promise<Response | undefined>;
   /** Counts a failure. True when the caller should write its audit row: at most one per address and minute. */
   failed(address: string | undefined): Promise<boolean>;
+  /** True at most once a minute for `key`, within what may be written: for the row of a refusal that is not counted. */
+  once(key: string): Promise<boolean>;
 }
 
 export interface AppServices {
@@ -30,18 +32,27 @@ export interface AppServices {
 function failedSignIns(deps: AppDeps): FailedSignIns {
   const { storage, clock, config } = deps;
   const budget = deps.failureWrites;
-  let left = budget?.burst ?? 0;
-  let filledAt = clock.now();
-  /** Whether this failure may be written down. */
-  const mayWrite = (now: number): boolean => {
-    if (budget === undefined) return true;
-    left = Math.min(budget.burst, left + (Math.max(0, now - filledAt) / WINDOW_MS) * budget.perMinute);
-    filledAt = now;
-    if (left < 1) return false;
-    left -= 1;
-    return true;
+  /** Whether this may be written down, from a budget of its own. */
+  const writes = (): ((now: number) => boolean) => {
+    if (budget === undefined) return () => true;
+    let left = budget.burst;
+    let filledAt = clock.now();
+    return (now) => {
+      left = Math.min(budget.burst, left + (Math.max(0, now - filledAt) / WINDOW_MS) * budget.perMinute);
+      filledAt = now;
+      if (left < 1) return false;
+      left -= 1;
+      return true;
+    };
   };
+  const mayWrite = writes();
+  // Apart, so that refusals which count nothing never use up what counting guesses needs.
+  const mayNote = writes();
   return {
+    async once(key) {
+      const now = clock.now();
+      return mayNote(now) && (await storage.limits.hit(key, 1, WINDOW_MS, now)).allowed;
+    },
     async blocked(address) {
       const bucket = failureBucket(address);
       if (bucket === undefined) return undefined;

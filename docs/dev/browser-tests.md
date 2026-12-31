@@ -20,6 +20,7 @@ removes only what it made, also when a test fails or it is interrupted.
 |---|---|
 | `panel.spec.ts` | One story: sign-in, the owner's setup, the member's token, store login and MCP calls, refusals. |
 | `views.spec.ts` | Every page reached by links. A new page must be added to its lists. |
+| `fake-app-server.ts` | The app of the consent story: its document and its return address. |
 | `layout.ts` | `checkPage`: 360 px, labels, headings, nothing inline, contrast, visible focus, confirm boxes. |
 
 The specs of one project share a server and run in order, so `-g` needs the tests that make its data. Every browser is

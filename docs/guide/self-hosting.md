@@ -137,6 +137,8 @@ curl -fsS https://bridge.example.com/w/staging/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_products","arguments":{}}}' | grep -q MUG-1
 ```
 
+With OAuth switched on, claude.ai and other apps connect without a token: [Apps with OAuth](connect-apps.md).
+
 ## 7. Manage from another computer
 
 The same commands work over https, with `SAB_ADMIN_URL` and `SAB_ADMIN_TOKEN` in place of the database and the master key:

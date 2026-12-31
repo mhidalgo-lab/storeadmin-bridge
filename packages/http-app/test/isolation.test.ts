@@ -7,6 +7,8 @@ import { CLAIMS } from '../../core/test/harness/extension.ts';
 import type { FakeRequest, Handler } from '../../core/test/harness/fake-store.ts';
 import { OUTSIDE, type Shop, shopData, shopHandler, twoSites } from '../../core/test/harness/shop.ts';
 import { call, type Person, type TestApp, testApp } from './helpers.ts';
+import { grant as approveApp, connectApp, exchange, scene } from './oauth-harness.ts';
+import { BEN } from './panel-harness.ts';
 
 let t: TestApp;
 afterEach(() => t.close());
@@ -263,4 +265,102 @@ describe('one busy person', () => {
     for (const r of await Promise.all(many)) expect(r.failed, r.text).toBe(false);
     expect(most).toBe(3);
   }, 5_000);
+});
+
+describe('apps of different people', () => {
+  const PERSONAL_LOGIN = '/rest/V1/integration/admin/token';
+  const part = (v: unknown) => btoa(JSON.stringify(v)).replaceAll('=', '');
+
+  /** A sign-in at the store answers a token that names who signed in. */
+  const named: Handler = (r) =>
+    r.path === PERSONAL_LOGIN
+      ? [
+          200,
+          `${part({ alg: 'HS256' })}.${part({
+            exp: Math.floor(Date.now() / 1000) + 3600,
+            who: (r.body as { username: string }).username,
+          })}.c2ln`,
+        ]
+      : undefined;
+
+  it('opens a personal workspace with the login of the person who approved, and no other', async () => {
+    const s = await scene({ handler: named });
+    t = s.p;
+    const workspace = await s.p.addWorkspace('own', { mode: 'personal' });
+    const ben = await s.p.user(BEN.email, 'member', BEN.name);
+    const benBrowser = s.p.client();
+    await benBrowser.signIn('oidc', BEN);
+    for (const [browser, userId, username] of [
+      [s.ada, s.userId, 'ada-store'],
+      [benBrowser, ben.id, 'ben-store'],
+    ] as const) {
+      await s.p.addGrant(workspace.id, userId);
+      await browser.get('/account/workspaces/own/login');
+      const saved = await browser.submit('/account/workspaces/own/login', {
+        authKind: 'login',
+        username,
+        password: 'an invented password',
+      });
+      expect(saved.status).toBe(303);
+    }
+    const resource = 'https://bridge.example.com/w/own/mcp';
+    for (const [browser, username] of [
+      [s.ada, 'ada-store'],
+      [benBrowser, 'ben-store'],
+    ] as const) {
+      const got = await exchange(s.p, await approveApp(browser, { params: { resource } }));
+      s.p.requests.length = 0;
+      const client = await s.p.connect('own', got.json.access_token);
+      expect((await say(client, 'search_orders')).failed).toBe(false);
+      const who = s.p.requests
+        .map((r) => r.headers.get('authorization')?.split('.')[1])
+        .filter((x) => x !== undefined)
+        .map((x) => JSON.parse(atob(x)).who);
+      expect(new Set(who)).toEqual(new Set([username]));
+    }
+  });
+
+  it('keeps the connection of one person from another, and from another workspace', async () => {
+    const s = await scene();
+    t = s.p;
+    const mine = await connectApp(s);
+    const ben = await s.p.user(BEN.email, 'member', BEN.name);
+    await s.p.addGrant(s.workspace.id, ben.id);
+    const benBrowser = s.p.client();
+    await benBrowser.signIn('oidc', BEN);
+    const theirs = await exchange(s.p, await approveApp(benBrowser));
+    const lagoon = await s.p.addWorkspace('lagoon');
+    await s.p.addGrant(lagoon.id, s.userId);
+    expect((await s.p.post('lagoon', mine.access, call('whoami'))).status).toBe(401);
+
+    const devices = (await s.p.storage.tokens.list({ limit: 50 })).items.filter((x) => x.oauthClientId);
+    const bens = devices.find((d) => d.userId === ben.id);
+    expect(devices).toHaveLength(2);
+    // Ada cannot end Ben's connection, and disabling Ada leaves his.
+    await s.ada.get('/account');
+    const forged = await s.ada.submit(`/account/devices/${bens?.id}/revoke`, { confirm: 'yes' });
+    expect(forged.status).toBe(404);
+    expect((await s.p.post(s.workspace.slug, theirs.json.access_token, call('whoami'))).status).toBe(200);
+    await s.p.storage.users.update(s.userId, { disabledAt: 1 });
+    expect((await s.p.post(s.workspace.slug, mine.access, call('whoami'))).status).toBe(401);
+    expect((await s.p.post(s.workspace.slug, theirs.json.access_token, call('whoami'))).status).toBe(200);
+  });
+
+  it('gives no customer data that the person did not tick', async () => {
+    const s = await scene();
+    t = s.p;
+    const workspace = await s.p.addWorkspace('lagoon', { customerData: true });
+    await s.p.addGrant(workspace.id, s.userId, { customerData: true });
+    const resource = 'https://bridge.example.com/w/lagoon/mcp';
+    const ask = async (extra: Record<string, string>) => {
+      const g = await approveApp(s.ada, { params: { resource }, extra });
+      const token = (await exchange(s.p, g)).json.access_token;
+      return (await say(await s.p.connect('lagoon', token), 'get_order', { order_id: 1 })).text;
+    };
+    const ticked = await ask({ customerData: 'true' });
+    const plain = await ask({});
+    expect(plain).not.toContain('@example.');
+    expect(ticked).not.toBe(plain);
+    expect(ticked).toContain('@example.');
+  });
 });

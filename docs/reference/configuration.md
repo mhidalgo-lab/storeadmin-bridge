@@ -143,6 +143,15 @@ Every enabled provider is trusted for every verified email address: enable only 
 
 With `SAB_TEST_MODE=true` the issuer may be an `http` address on this computer.
 
+## Apps with OAuth
+
+Lets claude.ai and other apps connect after a sign-in: [guide](../guide/connect-apps.md). The same names on Cloudflare, as variables.
+
+| Name | Meaning | Default |
+|---|---|---|
+| `SAB_OAUTH` | `true` switches it on. Needs a sign-in provider and, for apps on the internet, an `https` address | `false` |
+| `SAB_OAUTH_CLIENT_HOSTS` | Hosts whose apps may ask, separated by commas; `*.example.com` for a domain and its subdomains | any public host |
+
 ## On Cloudflare
 
 The same server on a Worker with D1: [guide](../guide/cloudflare.md). `pnpm cf:setup` writes what it needs. Variables go in

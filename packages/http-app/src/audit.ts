@@ -100,11 +100,12 @@ const DAY_MS = 86_400_000;
 export const LONGEST_IDLE_MS = DAY_MS;
 
 /**
- * Deletes audit rows older than `retentionDays`, tokens that ended before then, and expired sessions and rows of the
+ * Deletes audit rows older than `retentionDays`, tokens and codes that ended before then, apps that nobody approved for a
+ * day, and expired sessions and rows of the
  * shared limits (they only grow otherwise), `batch` at a time so no statement runs long. Returns how many audit rows went.
  */
 export async function purgeAudit(
-  storage: Pick<Storage, 'audit' | 'limits' | 'sessions' | 'tokens'>,
+  storage: Pick<Storage, 'audit' | 'limits' | 'oauth' | 'sessions' | 'tokens'>,
   retentionDays: number,
   now: number,
   batch = 1000,
@@ -121,6 +122,8 @@ export async function purgeAudit(
     if (deleted < batch) break;
   }
   for (const purge of [
+    // Before the tokens: a device goes after what belongs to it.
+    () => storage.oauth.purge(now, before, now - DAY_MS, batch),
     () => storage.tokens.purge(before, batch),
     () => storage.sessions.purge(now, now - LONGEST_IDLE_MS, batch),
     () => storage.limits.purge(now, batch),

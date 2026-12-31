@@ -268,6 +268,45 @@ describe('admin of people who sign in', () => {
   });
 });
 
+describe('admin of apps', () => {
+  it('lists, disables and enables them, and lets apps register themselves only when told', async () => {
+    const env = local('apps.db');
+    await ok(env, 'init --name Ada --email ada@example.com');
+    const storage = openSqliteStorage(env['SAB_DATABASE'] as string);
+    // What only a consent makes is written to the database.
+    const now = Date.now();
+    const app = await storage.oauth.clients.upsertCimd(
+      {
+        clientId: 'https://app.example.com/client.json',
+        name: 'Example Notes',
+        redirectUris: ['https://app.example.com/callback'],
+        authMethod: 'none',
+        fetchedAt: now,
+        staleAt: now + 60_000,
+      },
+      now,
+    );
+    expect(await json(env, 'app list')).toMatchObject([
+      { id: app.id, name: 'Example Notes', kind: 'cimd', verifiedHost: 'app.example.com', liveDevices: 0 },
+    ]);
+    expect((await run(env, `app disable ${app.id}`, 'n\n')).code).toBe(1);
+    expect((await storage.oauth.clients.get(app.id))?.disabledAt).toBeUndefined();
+    await ok(env, `app disable ${app.id} --yes`);
+    expect((await storage.oauth.clients.get(app.id))?.disabledAt).toBeTypeOf('number');
+    await ok(env, `app enable ${app.id}`);
+    expect((await storage.oauth.clients.get(app.id))?.disabledAt).toBeUndefined();
+    expect((await run(env, 'app disable ocl_unknown --yes')).code).toBe(1);
+
+    expect(await json(env, 'app self-registration on')).toMatchObject({ selfRegistration: true });
+    expect(await json(env, 'app self-registration off')).toMatchObject({ selfRegistration: false });
+    expect((await run(env, 'app self-registration maybe')).code).toBe(2);
+    const log = await ok(env, 'audit list');
+    for (const action of ['oauth.client.disable', 'oauth.client.enable', 'oauth.settings.set'])
+      expect(log).toContain(action);
+    await storage.close();
+  });
+});
+
 describe('what admin refuses', () => {
   it('takes no secret as an argument and repeats none', async () => {
     const secret = 'invented-secret-value-123';

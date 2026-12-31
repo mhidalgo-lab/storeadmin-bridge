@@ -264,3 +264,10 @@ something nobody else can issue.
 
 **L-244 A second table of secrets must be in every place that counts the first.** The server rotated both, and the setup script,
 which decides when the old key may go, looked at one. Search for the first table by name when a second one is added.
+
+**L-245 Check a validator against what the real parties publish.** The rule for client documents refused every grant type it did not
+know, and its tests used invented documents. Those of claude.ai and VS Code name one more, so both would have been refused. Ask
+for what you need, ignore the rest, and read the real documents once before a release.
+
+**L-246 A permission given for one address must not serve another.** `SAB_ALLOW_PRIVATE_ADDRESSES` is for stores an owner chose. Read by
+the fetch for client documents too, it would have let a stranger's address reach the private network.

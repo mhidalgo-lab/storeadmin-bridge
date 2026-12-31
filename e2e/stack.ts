@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET } from '../packages/auth/test/harness/fake-idp.ts';
+import { serveFakeApp } from './fake-app-server.ts';
 import { serveFakeIdp } from './fake-idp-server.ts';
 import { serveFakeStore } from './fake-store-server.ts';
 
@@ -71,6 +72,8 @@ async function startStack(): Promise<Stack> {
     closers.push(store.close);
     const idp = await serveFakeIdp();
     closers.push(idp.close);
+    const app = await serveFakeApp();
+    closers.push(app.close);
     const port = await freePort();
     const publicUrl = `http://127.0.0.1:${port}`;
     // Every place a user's configuration or data could be is this folder, and no SAB_* of the caller gets through.
@@ -100,6 +103,7 @@ async function startStack(): Promise<Stack> {
       SAB_OIDC_CLIENT_ID: FAKE_CLIENT_ID,
       SAB_OIDC_CLIENT_SECRET: FAKE_CLIENT_SECRET,
       SAB_OIDC_LABEL: 'Example sign-in',
+      SAB_OAUTH: 'true',
     };
     // The first owner, who signs in with this address.
     await run(['admin', 'init', '--name', 'Ada Example', '--email', 'ada@example.com', '--token-only'], env);
@@ -129,7 +133,12 @@ async function startStack(): Promise<Stack> {
       server.once('exit', (c) => reject(new Error(`serve exited early (${c}): ${log}`)));
     });
     return {
-      env: { E2E_BASE_URL: publicUrl, E2E_IDP_URL: idp.issuer, E2E_STORE_URL: store.url },
+      env: {
+        E2E_BASE_URL: publicUrl,
+        E2E_IDP_URL: idp.issuer,
+        E2E_STORE_URL: store.url,
+        E2E_APP_URL: app.url,
+      },
       stop,
     };
   } catch (error) {

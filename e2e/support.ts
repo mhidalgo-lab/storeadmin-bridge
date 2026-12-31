@@ -44,9 +44,11 @@ export async function open(browser: Browser, testInfo: TestInfo): Promise<Sessio
   const own = new URL(env('E2E_BASE_URL')).origin;
   // The provider is another site: the browser may only be sent there to sign in.
   const provider = `${env('E2E_IDP_URL')}/authorize?`;
+  // So is the app, and only for the answer to its question.
+  const app = `${env('E2E_APP_URL')}/callback?`;
   context.on('request', (r) => {
     if (new URL(r.url()).origin === own) return;
-    if (r.isNavigationRequest() && r.url().startsWith(provider)) return;
+    if (r.isNavigationRequest() && (r.url().startsWith(provider) || r.url().startsWith(app))) return;
     problems.push(`request to another host: ${r.url()}`);
   });
   context.on('response', (r) => {

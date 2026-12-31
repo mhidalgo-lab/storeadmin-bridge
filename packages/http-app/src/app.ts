@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // The team server as one Hono app: `/healthz`, `/w/<slug>/mcp`, `/admin/api/v1` (ADR-0016) and, with a sign-in, the panel
 // (ADR-0019). Built from `AppDeps` only; the host serves `app.fetch`.
+
+import { PANEL_CSP } from '@storeadmin-bridge/admin-ui';
 import { Hono } from 'hono';
 import { ADMIN_PATH, adminApi } from './admin/index.ts';
 import type { AppDeps } from './deps.ts';
 import { errorResponse, payloadTooLarge, tookTooLong } from './http.ts';
 import { type AppVariables, mcpRoute } from './mcp.ts';
+import { addCorsHeaders, isCorsPath } from './oauth/http.ts';
+import { mountOAuth } from './oauth/index.ts';
+import { oauthServed } from './oauth/settings.ts';
 import { withPanelHeaders } from './panel/frame.ts';
 import { isPanelPath, mountPanel } from './panel/index.ts';
 import { checkHostAndOrigin, parsePublicUrl, plainHttpRefusal, withSecurityHeaders } from './security.ts';
@@ -20,6 +25,9 @@ export function createApp(
   const pub = parsePublicUrl(deps.config.publicUrl);
   const { security } = services;
   const app = new Hono<{ Variables: AppVariables }>();
+  // Apps in a browser call these from their own origin, without cookies (ADR-0020).
+  const served = oauthServed(deps.config);
+  const forAnyOrigin = (path: string): boolean => served && isCorsPath(path);
 
   // Outermost: security headers on every response, errors included.
   app.use('*', async (c, next) => {
@@ -29,7 +37,16 @@ export function createApp(
     c.res = withSecurityHeaders(c.res, pub);
     if (cached && caching !== null) c.res.headers.set('cache-control', caching);
     // The decoded path, as routing sees it.
-    if (panel && isPanelPath(c.req.path) && !c.req.path.startsWith(`${ADMIN_PATH}/`)) withPanelHeaders(c.res);
+    const page = isPanelPath(c.req.path) && (served || c.req.path !== '/oauth/authorize');
+    if (panel && page && !c.req.path.startsWith(`${ADMIN_PATH}/`)) withPanelHeaders(c.res);
+    // The consent page also allows the redirect that answers its form.
+    const formAction = c.get('formAction');
+    if (formAction !== undefined)
+      c.res.headers.set(
+        'content-security-policy',
+        PANEL_CSP.replace("form-action 'self'", `form-action 'self' ${formAction}`),
+      );
+    if (forAnyOrigin(c.req.path)) addCorsHeaders(c.res.headers);
   });
 
   // DNS rebinding, then plain http. /healthz is exempt: it says nothing and load balancers call it by address.
@@ -38,7 +55,7 @@ export function createApp(
       const refusal = checkHostAndOrigin(
         pub,
         c.req.header('host') ?? new URL(c.req.url).host,
-        c.req.header('origin') ?? null,
+        forAnyOrigin(c.req.path) ? null : (c.req.header('origin') ?? null),
       );
       if (refusal !== undefined) {
         // Nothing of the request goes into the line: both headers are the caller's text.
@@ -104,6 +121,7 @@ export function createApp(
   app.all('/w/:slug/mcp', mcpRoute(deps, services));
   app.route(ADMIN_PATH, adminApi(deps, services));
   const panel = mountPanel(app, deps, services);
+  if (panel !== undefined) mountOAuth(app, deps, services, panel);
 
   app.notFound(() => errorResponse(404, 'SAB_NOT_FOUND', 'Not found.'));
   app.onError((error) => {

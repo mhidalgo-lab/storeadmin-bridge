@@ -10,6 +10,7 @@ import { auditRoutes } from './audit.ts';
 import { extensionRoutes } from './extensions.ts';
 import type { Operation, Route } from './frame.ts';
 import { keyRotationRoutes } from './key-rotation.ts';
+import { oauthRoutes } from './oauth.ts';
 import { ownRoutes } from './own.ts';
 import { personalCredentialRoutes } from './personal-credentials.ts';
 import { createRouter } from './router.ts';
@@ -35,6 +36,7 @@ export function operations(): ReadonlyMap<string, Operation> {
   sessionRoutes(route);
   auditRoutes(route);
   keyRotationRoutes(route);
+  oauthRoutes(route);
   ownRoutes(route);
   return all;
 }
