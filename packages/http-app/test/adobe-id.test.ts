@@ -2,7 +2,7 @@
 // Adobe Commerce as a Cloud Service on the team server (ADR-0022): the shared credential, and people who sign in with
 // their own Adobe ID. Against a store and a sign-in that answer as Adobe's documentation says.
 import { openPersonal } from '@storeadmin-bridge/auth';
-import { IMS_AUTHORIZE_URL, IMS_TOKEN_URL } from '@storeadmin-bridge/core';
+import { IMS_AUTHORIZE_URL, IMS_TOKEN_URL, STRUCTURE_TTL_MS } from '@storeadmin-bridge/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { APP, CLIENT, type FakeSaas, fakeSaas, SAAS_URL } from '../../core/test/harness/fake-saas.ts';
 import { shopData, shopHandler } from '../../core/test/harness/shop.ts';
@@ -305,9 +305,10 @@ describe('the credentials of a Cloud Service store', () => {
     const ask = async (tool: string) => (await p.post('team', person.token, call(tool))).text();
     // As many as `list_stores` makes.
     Object.assign(p.deps.config, { limits: { ...p.deps.config.limits, callBudget: 4 } });
-    // The first call looks at the store with a budget of its own; then the token ends.
-    await ask('whoami');
-    p.advance(70_000);
+    // The first call looks at the store with a budget of its own, on Workers only when a tool needs the store. Then the
+    // token ends, and what is known of the store views does too.
+    await ask('list_stores');
+    p.advance(STRUCTURE_TTL_MS + 1);
     const before = [adobe.signIns.length, adobe.requests.length] as const;
     expect(await ask('list_stores')).toContain('"upstreamRequests":5');
     expect([adobe.signIns.length - before[0], adobe.requests.length - before[1]]).toEqual([1, 4]);
