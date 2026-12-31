@@ -46,6 +46,7 @@ export * from './screens/audit.tsx';
 export * from './screens/extensions.tsx';
 export * from './screens/grants.tsx';
 export type { ExtensionDiff, Inspection, ToolView } from './screens/manifest.tsx';
+export * from './screens/oauth.tsx';
 export * from './screens/overview.tsx';
 export * from './screens/people.tsx';
 export * from './screens/resources.tsx';
