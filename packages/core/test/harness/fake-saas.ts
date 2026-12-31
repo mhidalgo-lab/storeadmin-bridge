@@ -14,7 +14,7 @@ import {
 import { type FakeReply, type FakeRequest, type Handler, storeFetch } from './fake-store.ts';
 
 export const SAAS_URL = 'https://na1-sandbox.api.commerce.adobe.com/AbCdEf123456';
-export const CLIENT = {
+export const CLIENT: Readonly<Record<'clientId' | 'secret' | 'orgId', string>> = {
   clientId: 'fake-client-id-0001',
   secret: 'fake-client-secret',
   orgId: 'FAKEORG0001@AdobeOrg',
@@ -26,7 +26,16 @@ export const SERVER: Credential = {
   clientSecret: new Secret(CLIENT.secret),
 };
 
+/** The OAuth Web App with which people sign in. */
+export const APP: Readonly<Record<'clientId' | 'secret' | 'orgId', string>> = {
+  clientId: 'fake-web-app-0001',
+  secret: 'fake-web-app-secret',
+  orgId: CLIENT.orgId,
+};
+
 export interface FakeSaas {
+  /** Codes of people who come back from Adobe: each is good once. */
+  readonly codes: Set<string>;
   readonly session: StoreSession;
   /** Requests to the store only. */
   readonly requests: FakeRequest[];
@@ -58,13 +67,15 @@ export function fakeSaas(inner: Handler, options: SaasOptions = {}): FakeSaas {
   const requests: FakeRequest[] = [];
   const signIns: FakeSaas['signIns'] = [];
   const live = new Set<string>(options.tokens ?? []);
+  const codes = new Set<string>();
   let given = 0;
 
   const store: Handler = (r): FakeReply | undefined => {
     const base = new URL(SAAS_URL).pathname;
     if (!r.path.startsWith(`${base}/V1/`)) return [404, { message: 'no such address' }];
     const path = r.path.slice(base.length);
-    if (r.headers.get('x-api-key') !== CLIENT.clientId) return [403, { message: 'Api Key is invalid' }];
+    if (![CLIENT.clientId, APP.clientId].includes(r.headers.get('x-api-key') ?? ''))
+      return [403, { message: 'Api Key is invalid' }];
     if (r.headers.get('x-gw-ims-org-id') !== CLIENT.orgId) return [403, { message: 'wrong organization' }];
     const token = /^Bearer (.+)$/.exec(r.headers.get('authorization') ?? '')?.[1];
     if (token === undefined || !live.has(token)) return [401, { message: 'Oauth token is not valid' }];
@@ -79,10 +90,16 @@ export function fakeSaas(inner: Handler, options: SaasOptions = {}): FakeSaas {
       signIns.push({ url, form: new URLSearchParams(String(init.body)), headers: new Headers(init.headers) });
       const form = signIns.at(-1)?.form;
       if (options.ims !== undefined) return options.ims();
+      const basic = `Basic ${btoa(`${APP.clientId}:${APP.secret}`)}`;
+      const person =
+        form?.get('grant_type') === 'authorization_code' &&
+        signIns.at(-1)?.headers.get('authorization') === basic &&
+        codes.delete(form.get('code') ?? '');
       const ok =
-        form?.get('client_id') === CLIENT.clientId &&
-        form.get('client_secret') === CLIENT.secret &&
-        form.get('scope') === IMS_SCOPES;
+        person ||
+        (form?.get('client_id') === CLIENT.clientId &&
+          form.get('client_secret') === CLIENT.secret &&
+          form.get('scope') === IMS_SCOPES);
       if (!ok) return Response.json({ error: 'invalid_client' }, { status: 400 });
       const token = `fake-ims-token-${++given}-${'x'.repeat(2_000)}`;
       live.add(token);
@@ -107,5 +124,5 @@ export function fakeSaas(inner: Handler, options: SaasOptions = {}): FakeSaas {
     loginHint: 'Sign in again.',
     ...options.session,
   });
-  return { session, requests, signIns, fetch, end: () => live.clear() };
+  return { session, requests, signIns, codes, fetch, end: () => live.clear() };
 }

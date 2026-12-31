@@ -48,7 +48,7 @@ const diagnoseProduct = defineStoreTool({
   name: 'diagnose_product',
   title: 'Diagnose a product',
   description:
-    'Explain why a shopper cannot see or buy a product in a store view: checks status, visibility, website, categories, price and stock, and compares them with what the storefront really answers to a guest. Use get_product to see plain values, and get_stock for quantities. Not paged. Up to 4 store requests.',
+    'Explain why a shopper cannot see or buy a product in a store view: checks status, visibility, website, categories, price and stock, and compares them with what the storefront really answers to a guest (not on Adobe Commerce as a Cloud Service). Use get_product to see plain values, and get_stock for quantities. Not paged. Up to 4 store requests.',
   pack: 'diagnostics',
   storeScope: 'check',
   cost: 4,

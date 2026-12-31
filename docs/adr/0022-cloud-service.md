@@ -45,7 +45,8 @@ no PKCE. Adobe takes only `https` redirect addresses, so a server on `http` says
 
 **Tokens** of the server-to-server kind are kept in memory only, and only once they are complete, so that no request waits
 for another on Workers. The end comes from `expires_in`, because an Adobe token does not hold it in the usual form. A
-refused client secret is not sent again until it is replaced, as with passwords.
+refused client secret is not sent again until it is replaced, as with passwords. Any other problem of the project is not tried
+again for a minute.
 
 ### A third way out of the server
 
@@ -63,7 +64,8 @@ says about a failure is shown or logged.
 - **An extension names its platforms** with the new optional key `platforms`. Without it: `self-managed` only, because a PHP module
   cannot be installed on SaaS.
 - The version page and the REST schema are not documented for SaaS and are not asked for. The profile has the list of modules.
-- `/V1/oauth2ac/...` and `/V1/system/config` join the paths that no operation may name: they manage access and can hold keys.
+- Paths under `/V1/oauth2ac`, `/V1/system/config`, `/V1/webhooks`, `/V1/eventing` and `/V1/oope_...` join those that no operation may
+  name: they manage access, or can hold keys of other systems.
 
 ### Team server
 

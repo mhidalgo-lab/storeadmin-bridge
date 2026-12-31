@@ -137,6 +137,10 @@ describe('requests', () => {
     await expect(t.get()).rejects.toThrow(code('SAB_UPSTREAM_AUTH'));
     expect(t.signIns).toHaveLength(2);
     expect(t.requests.length).toBeLessThanOrEqual(4);
+    // Nor with the next calls.
+    const sent = t.requests.length;
+    await expect(t.get()).rejects.toThrow(code('SAB_UPSTREAM_AUTH'));
+    expect([t.requests.length, t.signIns.length]).toEqual([sent, 2]);
   });
 
   it('tell a missing permission from a bad token', async () => {
@@ -171,7 +175,6 @@ describe('the sign-in of Adobe', () => {
   });
 
   it.each<[string, () => Response, string]>([
-    ['too many requests', () => new Response('', { status: 429 }), 'SAB_UPSTREAM_RATE_LIMITED'],
     ['a failure', () => new Response('', { status: 503 }), 'SAB_UPSTREAM_UNAVAILABLE'],
     [
       'a redirect',
@@ -185,13 +188,48 @@ describe('the sign-in of Adobe', () => {
       'SAB_UPSTREAM_ERROR',
     ],
     ['a web page', () => new Response('<html>'), 'SAB_UPSTREAM_ERROR'],
-    ['a huge answer', () => Response.json({ access_token: 'a'.repeat(70_000) }), 'SAB_UPSTREAM_ERROR'],
+    [
+      'a huge answer',
+      () => Response.json({ access_token: 'a'.repeat(20), more: 'x'.repeat(70_000) }),
+      'SAB_UPSTREAM_ERROR',
+    ],
   ])('is tried again after %s', async (_what, ims, expected) => {
     const t = setup({ ims });
     await expect(t.get()).rejects.toThrow(expected === '' ? /./ : code(expected));
     await expect(t.get()).rejects.toThrow(expected === '' ? /./ : code(expected));
     expect(t.signIns.map((s) => s.url)).toEqual([IMS_TOKEN_URL, IMS_TOKEN_URL]);
     expect(t.requests).toHaveLength(0);
+  });
+
+  it.each<[string, () => Response, string]>([
+    [
+      'a missing API or profile',
+      () => Response.json({ error: 'invalid_scope', error_description: 'LEAK' }, { status: 400 }),
+      'SAB_UPSTREAM_REJECTED',
+    ],
+    ['a proxy that blocks', () => new Response('<html>LEAK', { status: 403 }), 'SAB_UPSTREAM_FORBIDDEN'],
+    ['too many requests', () => new Response('LEAK', { status: 429 }), 'SAB_UPSTREAM_RATE_LIMITED'],
+  ])('waits a minute after %s, and then tries again', async (_what, ims, expected) => {
+    let works = false;
+    const good = () => Response.json({ access_token: 'token-after-all-is-well', expires_in: 3600 });
+    const t = setup({ ims: () => (works ? good() : ims()), tokens: ['token-after-all-is-well'] });
+    for (let i = 0; i < 3; i++) {
+      const e = await t.get().catch((x) => x);
+      expect(e).toEqual(code(expected));
+      expect(`${e.message} ${e.hint}`).not.toContain('LEAK');
+    }
+    expect(t.signIns).toHaveLength(1);
+    works = true;
+    t.later(60_000);
+    expect((await t.get()).status).toBe(200);
+  });
+
+  it('remembers a 401 as a refused secret', async () => {
+    const t = setup({ ims: () => new Response('', { status: 401 }) });
+    await expect(t.get()).rejects.toThrow(code('SAB_UPSTREAM_AUTH'));
+    t.later(3_600_000);
+    await expect(t.get()).rejects.toThrow(code('SAB_UPSTREAM_AUTH'));
+    expect(t.signIns).toHaveLength(1);
   });
 
   it('does not believe a life longer than a day', async () => {
@@ -385,10 +423,13 @@ cases:
     expect(report).toMatchObject({ errors: [], cases: [{ failures: [] }] });
   });
 
-  it.each(['/V1/oauth2ac/clients', '/V1/system/config', '/V1/system/config/web'])(
-    'may not read %s',
-    (path) => {
-      expect(() => defineOperation('x', { rest: `GET ${path}` })).toThrow(/not allowed/);
-    },
-  );
+  it.each([
+    '/V1/oauth2ac/clients',
+    '/V1/system/config',
+    '/V1/system/config/web',
+    '/V1/webhooks/list',
+    '/V1/oope_payment_method',
+  ])('may not read %s', (path) => {
+    expect(() => defineOperation('x', { rest: `GET ${path}` })).toThrow(/not allowed/);
+  });
 });

@@ -52,6 +52,8 @@ export class SignInState {
   /** Tokens the store refused: a saved login that holds one is not used again. */
   dead: string | undefined;
   blocked: Blocked | undefined;
+  /** What Adobe or the store would only say again: not asked until then, so that no call signs in for nothing. */
+  pause: { readonly until: number; readonly error: SabError } | undefined;
   signingIn: Promise<Secret> | undefined;
 }
 
@@ -94,6 +96,14 @@ type CallContext = Pick<ToolContext, 'budget' | 'clock' | 'random' | 'limits' | 
 type Blocked = Exclude<SignInResult['kind'], 'token'>;
 /** The kinds that get a token by signing in. */
 type Renewed = Extract<Credential, { kind: 'admin' | 'ims' }>;
+
+/** How long a problem of the Adobe project is not tried again: short, because it is corrected elsewhere. */
+const PAUSE_MS = 60_000;
+const PAUSED: ReadonlySet<string> = new Set([
+  ErrorCode.UpstreamRejected,
+  ErrorCode.UpstreamForbidden,
+  ErrorCode.UpstreamRateLimited,
+]);
 
 /** A token is not used in its last moments: it could expire on the way. */
 const MARGIN_S = 30;
@@ -153,7 +163,7 @@ export class StoreSession {
     if (second.status !== 401) return second;
     discard(second);
     // Adobe gives a token to any application; whether the store knows it is another question.
-    if (kind === 'ims' && !(await this.#probe(ctx))) throw unknownToStore();
+    if (kind === 'ims' && !(await this.#probe(ctx))) throw this.#paused(unknownToStore(), ctx);
     throw missingPermission();
   }
 
@@ -270,7 +280,14 @@ export class StoreSession {
     return exp === undefined || exp - MARGIN_S > ctx.clock.now() / 1000;
   }
 
+  #paused(error: SabError, ctx: CallContext): SabError {
+    this.#state.pause = { until: ctx.clock.now() + PAUSE_MS, error };
+    return error;
+  }
+
   async #token(c: Renewed, ctx: CallContext): Promise<Secret> {
+    const { pause } = this.#state;
+    if (pause !== undefined && pause.until > ctx.clock.now()) throw pause.error;
     if (this.#usable(this.#state.token, ctx, this.#state.until)) return this.#state.token;
     const until = c.kind === 'ims' ? c.until : undefined;
     const saved =
@@ -320,7 +337,10 @@ export class StoreSession {
       // Another request may have signed in while this one waited for its turn.
       if (this.#usable(this.#state.token, ctx, this.#state.until)) return this.#state.token;
       ctx.budget.spend(1, 'signing in');
-      const r = await send();
+      const r = await send().catch((e: unknown): never => {
+        const known = this.connection.platform === 'saas' && e instanceof SabError && PAUSED.has(e.code);
+        throw known ? this.#paused(e, ctx) : e;
+      });
       if (r.kind === 'token') {
         this.#state.token = r.token;
         this.#state.until = r.until;

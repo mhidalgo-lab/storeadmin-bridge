@@ -223,7 +223,7 @@ export interface ToolArgument {
 
 /** Paths that hand out or manage access are never an operation, whatever their method. */
 export const DENIED_PATH_RE: RegExp =
-  /^\/V\d\/(?:(?:integration|tfa|passkey|analytics|adminuisdk|applepay|payments-sdk|payments-config|oauth2ac)(?:\/|$)|system\/config(?:\/|$)|customers\/[^/]+\/password(?:\/|$))/i;
+  /^\/V\d\/(?:(?:integration|tfa|passkey|analytics|adminuisdk|applepay|payments-sdk|payments-config|oauth2ac|webhooks|eventing|oope_\w+)(?:\/|$)|system\/config(?:\/|$)|customers\/[^/]+\/password(?:\/|$))/i;
 const PERSONAL_RE =
   /(?:^|[_.])(?:email|name|firstname|lastname|nickname|phone|telephone|street|address|city|postcode|comment|text|message|ip|dob|taxvat)$/i;
 /** What identifies a person whatever the module is: never searched, nor used as a label, without permission. */

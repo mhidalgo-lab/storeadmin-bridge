@@ -131,8 +131,23 @@ async function ask(
     const seconds = Number.isFinite(life) && life > 0 ? Math.min(life, MAX_LIFE_S) : 3_600;
     return { kind: 'token', token: new Secret(token), until: Math.floor(o.now / 1000 + seconds) };
   }
+  if (status === 400 || status === 401) {
+    // Only the code of the error is read. A refusal is remembered, so nothing else may count as one.
+    const { error } = ((await readJsonPrefix(res)) ?? {}) as { error?: unknown };
+    if (status === 401 || error === 'invalid_client' || error === 'invalid_grant') return { kind: 'refused' };
+    throw fail(
+      ErrorCode.UpstreamRejected,
+      'Adobe gives no token for this project.',
+      'Check in the Adobe Developer Console that the project has the Commerce API and a product profile of this tenant.',
+    );
+  }
   discard(res);
-  if (status === 400 || status === 401 || status === 403) return { kind: 'refused' };
+  if (status === 403)
+    throw fail(
+      ErrorCode.UpstreamForbidden,
+      'The sign-in of Adobe was blocked.',
+      'Check that a proxy or firewall of your network lets this server reach ims-na1.adobelogin.com.',
+    );
   if (status === 429)
     throw fail(
       ErrorCode.UpstreamRateLimited,
