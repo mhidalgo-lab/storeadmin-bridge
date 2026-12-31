@@ -457,7 +457,7 @@ export const b2bAccess: readonly Access[] = [
   {
     permission: 'Customers > Companies',
     pack: 'b2b',
-    tools: ['search_companies', 'get_company', 'search_quotes'],
+    tools: ['search_companies', 'get_company'],
     op: companies,
     input: { fields: ['id'], limit: 1 },
     optional: true,
