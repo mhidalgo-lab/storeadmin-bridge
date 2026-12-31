@@ -73,6 +73,28 @@ describe('tokens and sign-in', () => {
     expect((await token(t, owners.body.id))?.writes).toBe(true);
   });
 
+  it.each([
+    ['is recent', true, 1, true],
+    ['is old, and changes are on', true, 15, 'asks'],
+    ['is old, and changes are off for now', false, 15, undefined],
+  ] as const)('gives a device the right to write when the sign-in %s', async (_what, on, age, expected) => {
+    const p = await panelApp({ config: on ? { writes: { experimental: false } } : {} });
+    const user = await p.user('ada@example.com', 'member', 'Ada');
+    const workspace = await p.addWorkspace('harbor');
+    await p.addGrant(workspace.id, user.id);
+    const ada = await p.session(user, { authenticatedAt: p.deps.clock.now() - age * 60_000 });
+    const page = '/account/workspaces/harbor/tokens';
+    const r = await ada.submit(page, { name: 'laptop' }, { csrf: await ada.csrf('/account') });
+    const [made] = (await p.storage.tokens.list({ userId: user.id })).items;
+    if (expected === 'asks') {
+      expect(r.location).toContain('/auth/reauth');
+      expect(made).toBeUndefined();
+    } else {
+      expect(made, r.text.slice(0, 300)).toBeDefined();
+      expect(made?.writes).toBe(expected);
+    }
+  });
+
   it('lets only an owner unlink the sign-in of a person who may propose changes', async () => {
     const { t, member, grant } = await setup();
     await t.storage.identities.bind(

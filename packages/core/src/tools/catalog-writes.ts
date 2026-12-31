@@ -81,7 +81,7 @@ const legacyItem = async (call: StoreCall, sku: string): Promise<Row> =>
     await call.run(stockItem, {
       storeView: 'all',
       params: { sku },
-      fields: ['item_id', 'qty', 'is_in_stock', 'manage_stock', 'backorders'],
+      fields: ['item_id', 'qty', 'is_in_stock', 'manage_stock', 'backorders', 'min_qty'],
     }),
   );
 
@@ -130,9 +130,12 @@ const updateStock = defineStoreWriteTool({
       const before = { quantity: num(item['qty']), inStock: yes(item['is_in_stock']) };
       const quantity = args.quantity ?? before.quantity;
       // The store marks a product out of stock by itself when nothing is left, unless it may be sold without any.
-      const soldOut = quantity <= 0 && yes(item['manage_stock']) && num(item['backorders'] ?? 0) === 0;
+      const least = Math.max(0, num(item['min_qty'] ?? 0));
+      const soldOut = quantity <= least && yes(item['manage_stock']) && num(item['backorders'] ?? 0) === 0;
       if (soldOut && args.in_stock === true)
-        throw invalid('Without quantity and without backorders the store does not keep a product in stock.');
+        throw invalid(
+          `With a quantity of ${least} or less and without backorders the store does not keep this product in stock.`,
+        );
       const inStock = soldOut ? false : (args.in_stock ?? before.inStock);
       if (quantity === before.quantity && inStock === before.inStock)
         throw invalid('The product already has these values.');

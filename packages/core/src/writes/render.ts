@@ -25,9 +25,15 @@ export function quoteValue(value: PreviewValue | undefined): string {
 }
 
 /** Whether a quote on one line would not show a value as it is. */
-export const needsBlock = (value: PreviewValue | undefined): value is string =>
-  typeof value === 'string' &&
-  (Array.from(value).length > MAX_QUOTED_CHARS || value.replace(/\s+/g, ' ').trim() !== value);
+export const needsBlock = (value: PreviewValue | undefined): value is string => {
+  if (typeof value !== 'string') return false;
+  // Measured as it is shown: a hidden character is written out, and takes the place of several.
+  const text = visible(value);
+  return (
+    Array.from(text).length > MAX_QUOTED_CHARS ||
+    [value, text].some((v) => v.replace(/\s+/g, ' ').trim() !== v)
+  );
+};
 
 const block = (text: string): string =>
   visible(text)

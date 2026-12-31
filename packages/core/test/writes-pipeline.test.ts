@@ -248,6 +248,15 @@ describe('what a person is shown', () => {
     expect(message).toContain(`- Label, now:\n    | ${old}\n  Label, after the change: "new"`);
   });
 
+  it('is whole also when hidden characters, written out, make it long', async () => {
+    const hidden = '\u200B'.repeat(30);
+    const s = await setup({ label: `${hidden}old end` });
+    await s.call(ARGS);
+    const { message } = s.asked[0] as { message: string };
+    expect(message).toContain('old end');
+    expect(message).not.toContain('…');
+  });
+
   it('is refused when it is too large or cannot be shown', async () => {
     const s = await setup();
     expect((await s.call({ ...ARGS, label: 'x'.repeat(25_000) })).text).toMatch(

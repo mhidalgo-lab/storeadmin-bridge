@@ -233,7 +233,7 @@ the [panel](#sign-in-and-the-panel), or a workspace that lets the client ask. Ev
 2. **The workspace,** by an owner: "Allow changes to the store", and the packs that write (`order-writes`, `catalog-writes`,
    `promotion-writes`, `content-writes`).
 3. **The person,** by an owner: "May propose changes" in their access, with the same packs.
-4. **The device:** made by the person or an owner, after the server was upgraded to 0.9. An app gets it only when the person ticks the box for it.
+4. **The device:** made by the person or an owner after the server was upgraded to 0.9, in the panel with a recent sign-in. An app gets it only when the person ticks the box for it.
 
 With the commands:
 

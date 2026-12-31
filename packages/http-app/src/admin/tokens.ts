@@ -4,6 +4,7 @@ import {
   DEFAULT_ADMIN_TOKEN_TTL_MS,
   DEFAULT_DEVICE_TOKEN_TTL_MS,
   hashToken,
+  isRecentAuth,
   MAX_LIVE_TOKENS_PER_USER,
   newToken,
 } from '@storeadmin-bridge/auth';
@@ -36,14 +37,9 @@ async function deviceWorkspace(q: Req, userId: string, workspaceId: string): Pro
     );
   if (!q.isOwner && userId !== q.actor.user.id && workspace.customerData && grant.customerData)
     throw forbidden('Only an owner can make a token for someone else that shows customer data.');
-  // Such a device can approve by itself, so a session that somebody left open must not be enough.
-  if (
-    q.deps.config.writes !== undefined &&
-    workspace.writes === true &&
-    grant.writes === true &&
-    workspace.writeApproval === 'client'
-  )
-    q.requireRecent();
+  // It may change the store as soon as every switch allows it, and where the client approves, by itself. So a session that
+  // somebody left open must not be enough, whatever the switches say today.
+  if (q.deps.config.writes !== undefined) q.requireRecent();
 }
 
 export async function createToken(
@@ -73,6 +69,10 @@ export async function createToken(
         ? DEFAULT_ADMIN_TOKEN_TTL_MS
         : DEFAULT_DEVICE_TOKEN_TTL_MS;
   const text = newToken(body.kind, random);
+  // Asked for above where changes are on. Where they are not, a session that somebody left open makes a token that will not
+  // write when they are switched on later either.
+  const { session } = q.actor;
+  const fresh = session === undefined || isRecentAuth(session.authenticatedAt, q.now);
   try {
     const record = await storage.tokens.create(
       {
@@ -84,7 +84,7 @@ export async function createToken(
         issuedBy: q.actor.user.id,
         // An admin could keep a copy, and customer data or changes may be switched on for this person later.
         customerData: body.kind === 'device' && (q.isOwner || user.id === q.actor.user.id),
-        writes: body.kind === 'device' && (q.isOwner || user.id === q.actor.user.id),
+        writes: body.kind === 'device' && (q.isOwner || user.id === q.actor.user.id) && fresh,
         expiresAt: q.now + ttl,
       },
       q.now,

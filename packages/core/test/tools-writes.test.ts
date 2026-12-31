@@ -388,9 +388,10 @@ describe('stock', () => {
 
   it.each<[string, Row, Row, string]>([
     ['is sold out', {}, { quantity: 0 }, '- In stock: "yes" -> "no"'],
+    ['is at its threshold', { min_qty: 5 }, { quantity: 5 }, '- In stock: "yes" -> "no"'],
     ['has backorders', { backorders: 1 }, { quantity: 0 }, '- In stock: "yes" -> "yes"'],
     ['has no managed stock', { manage_stock: false }, { quantity: 0, in_stock: true }, '"yes" -> "yes"'],
-    ['cannot be kept in stock', {}, { quantity: 0, in_stock: true }, 'does not keep a product in stock'],
+    ['cannot be kept in stock', {}, { quantity: 0, in_stock: true }, 'does not keep this product in stock'],
   ])('says what the store makes of a quantity of 0 when a product %s', async (_what, over, args, words) => {
     const item = { item_id: 9, qty: 4, is_in_stock: true, manage_stock: true, backorders: 0, ...over };
     const { message, r } = await one(

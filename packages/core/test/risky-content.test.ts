@@ -116,6 +116,9 @@ describe('what was once missed', () => {
     ['', '<link rel=stylesheet href=//x.example/a.css>', LEADS],
     ['', '<button formaction="//x.example">', LEADS],
     ['', '<div x-init="a()">', HANDLER],
+    ['<div x-data>', '<div x-data><img :src="a()">', HANDLER],
+    ['', "<style>@import 'https://x.example/a.css'</style>", LEADS],
+    ['', '<p>a="b</p><a href="data:text/html,x">', SCRIPT],
     ['', '<div @click="a()">', HANDLER],
     ['Hello x onerror=a()', '<img src=y Hello x onerror=a()', HANDLER],
     ['<a href="javascript:a>0;ok()">', '<a href="javascript:a>0;steal()">', SCRIPT],
@@ -138,6 +141,13 @@ describe('what was once missed', () => {
     'x onabc '.repeat(12_000),
     '{{'.repeat(50_000),
     '<a attributeName="href '.repeat(4_000),
+    `<set attributeName=${' '.repeat(99_000)}`,
+    `<set attributeName="${' '.repeat(99_000)}`,
+    '@import '.repeat(12_000),
+    `<p on${'a'.repeat(99_000)}`,
+    `<p :${'a'.repeat(99_000)}`,
+    `<p onload${' '.repeat(99_000)}`,
+    ' :a'.repeat(33_000),
     'javascript'.repeat(10_000),
   ])('reads a hostile text in a moment', (text) => {
     const started = performance.now();

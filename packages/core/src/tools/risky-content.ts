@@ -45,9 +45,12 @@ const KINDS: ReadonlyArray<readonly [words: string, finds: readonly Find[]]> = [
       // With its body: another body is another script.
       all(/<script\b[\s\S]*?(?:<\/script[\s/]*>|$)/gi),
       codeAddresses,
-      // Such an address outside an attribute, as in a style.
+      // Such an address anywhere else: in a style, or where a quote left open hides that it is in an attribute.
       all(
-        new RegExp(String.raw`(?:${spelled('javascript')}|${spelled('vbscript')})[\t\n\r\0]*:[^"'<>]*`, 'gi'),
+        new RegExp(
+          String.raw`(?:(?:${spelled('javascript')}|${spelled('vbscript')})[\t\n\r\0]*:|${spelled('data:text/html')})[^"'<>]*`,
+          'gi',
+        ),
       ),
       // The store starts scripts of its own from these.
       attribute('data-mage-init|data-bind'),
@@ -62,11 +65,11 @@ const KINDS: ReadonlyArray<readonly [words: string, finds: readonly Find[]]> = [
     [
       attribute('on[a-z]{2,}'),
       // The same in the words of Alpine.js, which some storefront themes run.
-      attribute(String.raw`x-(?:data|init|html|effect|on|bind|if|for)[\w:.-]*|@[a-z][\w:.-]*`),
+      attribute(String.raw`x-(?:data|init|html|effect|on|bind|if|for)[\w:.-]*|[@:][a-z][\w:.-]*`),
       // SVG can set a handler or an address from another element.
       all(
         new RegExp(
-          `${NAME_AT}attributeName${WS}*=${WS}*["']?${WS}*(?:on[a-z]+|(?:xlink:)?href)[\\s\\S]*?(?:>|$)`,
+          `${NAME_AT}attributeName${WS}*=${WS}*(?:["']${WS}*)?(?:on[a-z]+|(?:xlink:)?href)[\\s\\S]*?(?:>|$)`,
           'gi',
         ),
       ),
@@ -74,7 +77,7 @@ const KINDS: ReadonlyArray<readonly [words: string, finds: readonly Find[]]> = [
   ],
   [
     'a form, a redirect, a base address or an outside style sheet',
-    [tag('form|base|meta|link'), attribute('formaction')],
+    [tag('form|base|meta|link'), attribute('formaction'), all(/@import\b[^;<]*/gi)],
   ],
   [
     'a template directive ({{...}})',

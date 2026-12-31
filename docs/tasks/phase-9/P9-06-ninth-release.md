@@ -40,6 +40,17 @@ Nobody got a change sent without an approval, twice, or in another person's name
 | Where the client may approve, an old session was enough to give an app or device that right | low | Needs a recent sign-in |
 | The page said "sent" when nothing was; the guide's commands took packs away | low | Corrected |
 
+The auditor then checked the fixes, and found these in them:
+
+| Finding | Level | Done |
+|---|---|---|
+| Hidden characters, which are written out in an approval, could push the new text past the 200 characters of a quote | high | Measured as it is shown |
+| One of the new patterns took 26 seconds for 100,000 spaces | high | Corrected, and tested with more such texts |
+| Active content still without a box: `@import`, the short form of Alpine.js bindings, an address after a quote left open | low | Added |
+| The record shown before a change of an extension could be read by a parameter that the store ignores | low | It must be in the address |
+| A device made with an old session got the right to write once changes were switched on | low | Only with a recent sign-in |
+| Stock without inventory sources ignored the threshold at which a product is out of stock | low | Read and used |
+
 ## Not done
 
 - Nothing was checked on a tenant of the Cloud Service, nor on real Cloudflare.

@@ -310,6 +310,18 @@ describe('a write of an extension', () => {
     );
   });
 
+  it('must read by it in the address, not beside it', async () => {
+    const claim = {
+      rest: 'GET /V1/acme/claims/{other}',
+      params: {
+        other: { type: 'integer', argument: 'other_id' },
+        id: { type: 'integer', argument: 'claim_id', in: 'query' },
+      },
+    };
+    const body = { ...BODY, other_id: { type: 'integer' } };
+    expect(await errorsOf(manifest({ claim, save: { ...SAVE, body } }))).toMatch(/in its path/);
+  });
+
   it('refuses what is not declared, and values that would change the address', async () => {
     const text = manifest(
       {

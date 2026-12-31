@@ -787,10 +787,15 @@ function checkWrite(
         fail(`write.before: its argument "${name}" must be an argument of the tool, of the same type`);
     }
   // Else the state shown could be of another record than the one that is changed.
-  if (operationProblems(before).length === 0)
+  if (operationProblems(before).length === 0 && 'rest' in before) {
+    // In its address: a parameter beside it could be one that the store ignores.
+    const readBy = Object.entries(before.params ?? {}).flatMap(([param, p]) =>
+      before.rest.includes(`{${param}}`) && !('use' in p) ? [p.argument ?? param] : [],
+    );
     for (const [name, a] of args)
-      if (typeof a.target === 'object' && 'param' in a.target && !argumentPlan(before).has(name))
-        fail(`write.before: it must read by "${name}" too, which says what is changed`);
+      if (typeof a.target === 'object' && 'param' in a.target && !readBy.includes(name))
+        fail(`write.before: it must read by "${name}" too, in its path: that says what is changed`);
+  }
   for (const [path, field] of compare) {
     if (!Object.hasOwn(op.body ?? {}, path)) fail(`write.compare: "${path}" is not a key of the body`);
     if (!t.fields.includes(field)) fail(`write.compare: "${field}" must be one of the fields`);
