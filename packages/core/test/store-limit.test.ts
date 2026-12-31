@@ -11,6 +11,7 @@ import {
   TtlCache,
 } from '../src/index.ts';
 import { type Handler, RawBody } from './harness/fake-store.ts';
+import { PACK_FIXTURES } from './harness/packs/index.ts';
 import { connectShop, OUTSIDE, type Shop, type ShopResult, shopHandler, twoSites } from './harness/shop.ts';
 
 type Row = Record<string, unknown>;
@@ -48,7 +49,13 @@ const CALLS: Readonly<Record<string, readonly Row[]>> = {
   get_stock: [{ sku: 'MUG-1' }, { sku: 'A/B 1' }, { sku: 'QXZ-SKU' }, { sku: 'QXZ/SKU' }],
   diagnose_product: [{ sku: 'MUG-1' }, { sku: 'A/B 1' }, { sku: 'QXZ-SKU' }],
   diagnose_order: [{ order_id: 4 }, { order_number: '000000001' }, { order_id: 9601 }],
+  ...Object.assign({}, ...PACK_FIXTURES.map((p) => p.limited)),
 };
+/** Tools that a person with a limit does not get. */
+const HIDDEN = builtInRegistry()
+  .list()
+  .filter((t) => t.storeScope === 'hidden')
+  .map((t) => t.name);
 const ALL = Object.entries(CALLS).flatMap(([name, list]) => list.map((args) => [name, args] as const));
 const costOf = (name: string) => {
   const tool = builtInRegistry()
@@ -65,12 +72,17 @@ const limited = (handler?: (shop: Shop) => Handler, connection: Partial<Connecti
 
 describe('every built-in tool, for a person limited to one website', () => {
   it('is in this suite', () => {
-    expect(Object.keys(CALLS).sort()).toEqual(
+    expect([...Object.keys(CALLS), ...HIDDEN].sort()).toEqual(
       builtInRegistry()
         .list()
         .map((t) => t.name)
         .sort(),
     );
+  });
+
+  it('is not offered where it cannot be narrowed', async () => {
+    const listed = (await (await limited()).client.listTools()).tools.map((t) => t.name);
+    for (const name of HIDDEN) expect(listed).not.toContain(name);
   });
 
   it('would notice the other website: without a limit it is there', async () => {

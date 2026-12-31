@@ -5,9 +5,17 @@
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import type { Stores, ToolContext } from '../../src/index.ts';
-import { buildMcpServer, builtInRegistry, type Connection, Profiles, Toolset } from '../../src/index.ts';
+import {
+  BUILT_IN_PACKS,
+  buildMcpServer,
+  builtInRegistry,
+  type Connection,
+  Profiles,
+  Toolset,
+} from '../../src/index.ts';
 import { type FakeReply, type FakeRequest, fakeStore, type Handler, search } from './fake-store.ts';
 import { testContext } from './index.ts';
+import { PACK_FIXTURES } from './packs/index.ts';
 
 type Row = Record<string, unknown>;
 type Mark = (text: string) => string;
@@ -30,6 +38,10 @@ export interface Shop {
   sources: Row[];
   stocks: Row[];
   storefront: Row[];
+  /** Of the optional packs, by path (harness/packs). */
+  lists: Record<string, Row[]>;
+  plain: Record<string, unknown>;
+  mark: Mark;
 }
 
 export function shopData(mark: Mark = (t) => t): Shop {
@@ -248,6 +260,9 @@ export function shopData(mark: Mark = (t) => t): Shop {
       { sku: 'MUG-1', stock_status: 'IN_STOCK' },
       { sku: 'A/B 1', stock_status: 'OUT_OF_STOCK' },
     ],
+    lists: Object.assign({}, ...PACK_FIXTURES.map((p) => p.lists(mark))),
+    plain: Object.assign({}, ...PACK_FIXTURES.map((p) => p.plain?.(mark))),
+    mark,
   };
 }
 
@@ -354,6 +369,16 @@ export function twoSites(shop: Shop = shopData()): Shop {
       stock(2, 'Shared Stock', ['base', 'qxz_site']),
     ],
     storefront: [...shop.storefront, { sku: 'QXZ-SKU', stock_status: 'IN_STOCK' }],
+    // Theirs first, so that a store that ignores a filter shows them on the first page.
+    lists: PACK_FIXTURES.reduce(
+      (all, { others }) => {
+        for (const [path, rows] of Object.entries(others?.lists ?? {}))
+          all[path] = [...rows, ...(all[path] ?? [])];
+        return all;
+      },
+      { ...shop.lists },
+    ),
+    plain: Object.assign({ ...shop.plain }, ...PACK_FIXTURES.map((p) => p.others?.plain)),
   };
 }
 
@@ -362,7 +387,12 @@ const missing: FakeReply = [404, { message: 'The product that was requested does
 export function shopHandler(shop: Shop): Handler {
   return (r: FakeRequest): FakeReply | undefined => {
     const path = decodeURIComponent(r.path).replace(/^\/rest(?:\/(?!V1)\w+)?\/V1/, '');
+    for (const pack of PACK_FIXTURES) {
+      const got = pack.handler?.(r, path, shop.mark);
+      if (got !== undefined) return got;
+    }
     const lists: Record<string, readonly Row[]> = {
+      ...shop.lists,
       '/products': shop.products.map((p) => ({ created_at: time, ...p })),
       '/orders': shop.orders,
       '/categories/list': shop.categories,
@@ -375,6 +405,7 @@ export function shopHandler(shop: Shop): Handler {
     const rows = lists[path];
     if (rows !== undefined) return search(rows, r.query);
     const plain: Record<string, unknown> = {
+      ...shop.plain,
       '/store/storeViews': shop.views,
       '/store/websites': shop.websites,
       '/store/storeGroups': shop.groups,
@@ -412,7 +443,7 @@ export interface ConnectedShop {
   call(name: string, args?: Row): Promise<ShopResult>;
 }
 
-/** The built-in tools as a client sees them, over the invented shop. */
+/** The built-in tools as a client sees them, over the invented shop, with every pack on. */
 export async function connectShop(
   options: {
     shop?: Shop;
@@ -423,7 +454,10 @@ export async function connectShop(
   } = {},
 ): Promise<ConnectedShop> {
   const inner = shopHandler(options.shop ?? shopData());
-  const { session, requests } = fakeStore((r) => options.extra?.(r) ?? inner(r), options.connection);
+  const { session, requests } = fakeStore((r) => options.extra?.(r) ?? inner(r), {
+    packs: BUILT_IN_PACKS.map((p) => p.id),
+    ...options.connection,
+  });
   const stores: Stores = {
     connections: [session.connection],
     defaultName: 'fake',

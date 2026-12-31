@@ -62,6 +62,7 @@ function describe(ctx: ToolContext, c: Connection) {
             lastChange: p.changed ?? null,
           },
     unavailableTools: unavailable,
+    packsOff: (ctx.toolset?.packsOff(c) ?? []).map((k) => ({ id: k.id, title: k.title })),
     extensions: (ctx.toolset?.extensions(c) ?? []).map((e) => ({
       id: e.id,
       version: e.version,
@@ -144,6 +145,11 @@ export const whoami: ToolDefinition = defineTool({
                 }`,
                 ...limitNote(c),
                 ...unavailableNotes(c.name, d),
+                ...(d.packsOff.length === 0
+                  ? []
+                  : [
+                      `Off on ${c.name}, and its store could use them: ${d.packsOff.map((k) => `${k.id} (${k.title})`).join(', ')}. The owner of this server can turn these packs on.`,
+                    ]),
                 ...(d.extensions.length === 0
                   ? []
                   : [

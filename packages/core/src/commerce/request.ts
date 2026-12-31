@@ -11,8 +11,11 @@ import {
 import { fieldsParam } from './answer.ts';
 import { percentEncode } from './oauth.ts';
 
-/** `under` is ours only, not of the manifest format: a category path and everything below it. */
-export type Condition = 'eq' | 'in' | 'gteq' | 'lteq' | 'like' | 'under';
+/**
+ * Two are ours only, not of the manifest format. `under`: a category path and everything below it. `null`: the field has no
+ * value, for a field declared with `eq`; the value of the filter is not used.
+ */
+export type Condition = 'eq' | 'in' | 'gteq' | 'lteq' | 'like' | 'under' | 'null';
 
 export interface Filter {
   readonly field: string;
@@ -120,6 +123,7 @@ const literal = (v: string): string => v.replace(/[\\%_]/g, '\\$&');
 
 /** The filters of one group, of which one must match: `[value, condition]`. */
 function alternatives(f: Filter): Array<[string, string]> {
+  if (f.condition === 'null') return [['1', 'null']];
   const value = filterValue(f);
   return f.condition === 'under'
     ? [
@@ -153,7 +157,12 @@ function searchQuery(
   const declared = op.search ?? {};
   const out: Array<[string, string]> = [];
   (input.filters ?? []).forEach((f, i) => {
-    const needed = f.condition === 'under' ? (['eq', 'like'] as const) : [f.condition];
+    const needed =
+      f.condition === 'under'
+        ? (['eq', 'like'] as const)
+        : f.condition === 'null'
+          ? (['eq'] as const)
+          : [f.condition];
     if (!Object.hasOwn(declared, f.field) || !needed.every((c) => declared[f.field]?.includes(c)))
       throw undeclared(op, `search ${f.field} ${f.condition}`);
     alternatives(f).forEach(([value, condition], n) => {

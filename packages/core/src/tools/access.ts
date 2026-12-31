@@ -3,8 +3,15 @@
 // Extensions > Integrations > API). Taken from the platform's own webapi.xml and acl.xml. `doctor` tries each one.
 import type { OperationInput } from '../commerce/request.ts';
 import type { Operation } from '../extensions/manifest.ts';
+import { b2bAccess } from './b2b.ts';
 import { attribute, categories, product } from './catalog.ts';
+import { contentAccess } from './content.ts';
+import { customersAccess } from './customers.ts';
+import { inventoryAccess } from './inventory.ts';
 import { creditMemos, invoices, orders, shipments } from './orders.ts';
+import { promotionsAccess } from './promotions.ts';
+import { reportsAccess } from './reports.ts';
+import { returnsAccess } from './returns.ts';
 import { storeViews } from './shared.ts';
 import { salable, sourceItems, stockItem, stocks } from './stock.ts';
 
@@ -113,4 +120,11 @@ export const ACCESS: readonly Access[] = Object.freeze([
     input: { fields: ['value'], params: { sku: NOBODY, stock_id: 1 } },
     optional: true,
   },
+  ...inventoryAccess,
+  ...promotionsAccess,
+  ...contentAccess,
+  ...customersAccess,
+  ...b2bAccess,
+  ...returnsAccess,
+  ...reportsAccess,
 ]);

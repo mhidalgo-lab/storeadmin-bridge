@@ -53,6 +53,11 @@ export interface PageSpec {
   readonly row: (row: Row) => Row;
   /** Asked of every row the store returns, also of those that are not shown. One that fails ends the call. */
   readonly inside?: { readonly row: (row: Row) => boolean; readonly error: () => SabError };
+  /**
+   * For records that say themselves which websites they belong to, where the store cannot search by it (ADR-0021): rows
+   * outside the limit are left out, so a page may hold fewer rows than asked for.
+   */
+  readonly keep?: (row: Row) => boolean;
   /** Label of the block. Default: the noun. */
   readonly source?: string;
   /** A function is asked once every row has been read. */
@@ -71,7 +76,8 @@ export async function pageResult(call: StoreCall, spec: PageSpec): Promise<ToolO
   const got = rowsIn(await call.run(spec.op, { ...spec.input, page, limit: from.size }));
   const inside = spec.inside;
   if (inside !== undefined && !got.rows.every(inside.row)) throw inside.error();
-  const rows = got.rows.slice(skip).map(spec.row);
+  const kept = spec.keep === undefined ? got.rows : got.rows.filter(spec.keep);
+  const rows = kept.slice(skip).map(spec.row);
   // A total cannot be checked like a row: it would count other stores where the store ignores a filter.
   const total = call.visible === undefined ? got.total : undefined;
   const next = got.hasMore ? { nextCursor: encodeCursor(page + 1, from.size, binding) } : {};

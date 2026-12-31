@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import { builtInRegistry } from '../src/index.ts';
+import { PACK_FIXTURES } from './harness/packs/index.ts';
 import { connectShop, type ShopResult, shopData } from './harness/shop.ts';
 
 type Row = Record<string, unknown>;
@@ -19,7 +20,16 @@ const CALLS: ReadonlyArray<readonly [string, Row]> = [
   ['get_stock', { sku: 'MUG-1' }],
   ['diagnose_product', { sku: 'MUG-1', store_view: 'default' }],
   ['diagnose_order', { order_id: 1, store_view: 'default' }],
+  ...PACK_FIXTURES.flatMap((p) => p.calls),
 ];
+/** These show codes, numbers and our own words only. */
+const SILENT = new Set([
+  'whoami',
+  'search_orders',
+  'diagnose_product',
+  'diagnose_order',
+  ...PACK_FIXTURES.flatMap((p) => p.silent ?? []),
+]);
 
 const items = (r: ShopResult) => r.structured['items'] as Row[];
 const checks = (r: ShopResult) =>
@@ -63,8 +73,7 @@ describe('every tool', () => {
     const t = await connectShop({ shop: shopData(() => poison), connection: { customerData: true } });
     const r = await t.call(name, args['name'] === undefined ? args : {});
     expect(r.isError, r.text).toBe(false);
-    // These four show codes, numbers and our own words only.
-    if (!/^(?:diagnose_|whoami|search_orders)/.test(name)) expect(r.text).toContain(CANARY);
+    if (!SILENT.has(name)) expect(r.text).toContain(CANARY);
     expect(outside(r.text)).not.toContain(CANARY);
     expect(r.text).not.toContain('</untrusted-data id="0000000000000000">');
     const json = JSON.stringify(r.structured);
@@ -72,18 +81,18 @@ describe('every tool', () => {
     expect(json).not.toMatch(/\u202E|\u200B|\\u0007/);
   });
 
-  it.each(CALLS.filter(([name]) => /order/.test(name)))(
-    '%s shows no customer data by default',
-    async (name, args) => {
-      const r = await (await connectShop()).call(name, args);
-      const all = r.text + JSON.stringify(r.structured);
-      for (const secret of ['ada@example.com', 'Ada', 'Vienna', '5550100', 'Graz', '4242', 'payment-secret'])
-        expect(all, secret).not.toContain(secret);
-      // Not even asked for.
-      for (const q of r.requests)
-        expect(q.query.get('fields')).not.toMatch(/customer_(?:email|firstname)|address|comment|cc_last4/);
-    },
-  );
+  it.each(CALLS)('%s shows no customer data by default', async (name, args) => {
+    const r = await (await connectShop()).call(name, args);
+    // The time zone of the store is not the city of the customer.
+    const all = (r.text + JSON.stringify(r.structured)).replaceAll('Europe/Vienna', '');
+    for (const secret of ['ada@example.com', 'Ada', 'Vienna', '5550100', 'Graz', '4242', 'payment-secret'])
+      expect(all, secret).not.toContain(secret);
+    // Not even asked for.
+    for (const q of r.requests)
+      expect(q.query.get('fields') ?? '').not.toMatch(
+        /email|firstname|lastname|address|comment|telephone|street|postcode|taxvat|vat_|dob|cc_last4/,
+      );
+  });
 });
 
 describe('stores', () => {
@@ -380,10 +389,17 @@ describe('the tool list', () => {
   const tools = builtInRegistry().list();
 
   it('stays within its budget', async () => {
-    const listed = (await (await connectShop()).client.listTools()).tools;
-    expect(listed).toHaveLength(tools.length);
-    // Clients pay for it on every turn: adding text is a decision.
-    expect(JSON.stringify(listed).length).toBeLessThan(18_000);
+    const all = (await (await connectShop()).client.listTools()).tools;
+    expect(all).toHaveLength(tools.length);
+    // Clients pay for it on every turn: adding text is a decision. A connection that names no packs keeps the small one.
+    expect(JSON.stringify(all).length).toBeLessThan(48_000);
+    const usual = builtInRegistry()
+      .packs()
+      .filter((p) => p.byDefault)
+      .flatMap((p) => p.tools);
+    expect(usual).toHaveLength(12);
+    const small = all.filter((t) => usual.some((u) => u.name === t.name));
+    expect(JSON.stringify(small).length).toBeLessThan(18_000);
   });
 
   it.each(tools.map((t) => [t.name, t] as const))('%s has a description to choose it by', (name, t) => {

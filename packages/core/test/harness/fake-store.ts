@@ -98,7 +98,10 @@ export function search(rows: readonly Row[], q: URLSearchParams): FakeReply {
       return (more.category_links ?? []).map((c) => c.category_id);
     }
     const name = field === 'entity_id' && !(field in r) ? 'id' : field;
-    return name in r ? [r[name]] : undefined;
+    if (name in r) return [r[name]];
+    // A name of the store's own for a nested field.
+    const nested = name.split('.').reduce<unknown>((v, k) => (v as Row | undefined)?.[k], r);
+    return nested === undefined ? undefined : [nested];
   };
   // All groups must match, and one filter of each group.
   for (let g = 0; q.has(key(g, 0, 'field')); g++) {
@@ -113,6 +116,7 @@ export function search(rows: readonly Row[], q: URLSearchParams): FakeReply {
         ];
       tests.push((r) =>
         (held(r, field) ?? []).some((x) => {
+          if (condition === 'null') return x === null || x === undefined;
           const v = String(x);
           if (condition === 'in') return value.split(',').includes(v);
           if (condition === 'gteq') return v >= value;
