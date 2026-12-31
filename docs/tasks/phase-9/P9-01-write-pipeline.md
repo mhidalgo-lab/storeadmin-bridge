@@ -1,7 +1,7 @@
 ---
 id: P9-01
 title: ADR: which writes exist, and port of the write pipeline
-status: doing
+status: done
 priority: high
 depends: [P6-03]
 adr: [0023]
@@ -14,4 +14,4 @@ adr: [0023]
 - [x] An approval is bound to the caller, the exact request and all that was shown
 - [x] The outcome is `ok`, `error` or `unknown`, and `unknown` is never repeated
 - [x] stdio: approval in the client, with a limit a day
-- [ ] Team server: approval on the panel, switches at every level, audit, limits
+- [x] Team server: approval on the panel, switches at every level, audit, limits

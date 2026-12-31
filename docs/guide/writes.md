@@ -85,7 +85,8 @@ Some things have a box of their own, and every box has to be ticked:
 - a shipment, which cannot be undone;
 - a price that changes a lot, a quantity that becomes 0, a product, page or block that is switched off;
 - new coupon codes made in a batch;
-- new text with scripts, frames, event handlers or `{{...}}` directives that were not there before.
+- new text with scripts, frames, event handlers, forms, redirects, outside style sheets or `{{...}}` directives that were not there
+  before. Images and links of the store itself (`{{media url=...}}`, `{{store url=...}}`) need none.
 
 **In the client** (stdio): a question appears with the change and the boxes. Decline, or leaving a box empty, sends
 nothing.
