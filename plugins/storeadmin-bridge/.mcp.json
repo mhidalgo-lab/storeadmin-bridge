@@ -2,7 +2,7 @@
   "mcpServers": {
     "storeadmin": {
       "command": "npx",
-      "args": ["-y", "storeadmin-bridge@0.7.1"],
+      "args": ["-y", "storeadmin-bridge@0.8.0"],
       "env": {
         "SAB_URL": "${user_config.url}",
         "SAB_CONSUMER_KEY": "${user_config.consumer_key}",

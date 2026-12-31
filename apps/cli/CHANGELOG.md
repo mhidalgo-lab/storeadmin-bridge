@@ -1,5 +1,21 @@
 # storeadmin-bridge
 
+## 0.8.0
+
+### Minor Changes
+
+- af4d83b: The team server connects stores on Adobe Commerce as a Cloud Service too, **experimental** as well: a server-to-server credential for
+  shared workspaces, and for personal ones each member signs in with their Adobe ID. The database gets a migration.
+  
+  On Cloudflare, the logs that Cloudflare writes for each request are now off: they hold whole addresses and headers, and so sign-in codes
+  and tokens. Run `pnpm cf:setup` again. If you set `observability` yourself, change it as the guide says.
+- 1a96a9b: Adobe Commerce as a Cloud Service, **experimental**: built from Adobe's documentation and not checked on a real tenant yet. Set the
+  address of the tenant and an OAuth Server-to-Server credential with `SAB_IMS_CLIENT_ID`, `SAB_IMS_CLIENT_SECRET` and
+  `SAB_IMS_ORG_ID`, or `ims` in the file. All packs work there except `content`, which Adobe does not offer over REST. An extension says
+  with `platforms` where it works; without it, only on self-managed stores. The address now decides the platform: `SAB_PLATFORM=saas`
+  with another address stops the start. Extensions may no longer read
+  `/V1/oauth2ac`, `/V1/system/config`, `/V1/webhooks`, `/V1/eventing` and `/V1/oope_...`, which can hold keys.
+
 ## 0.7.1
 
 ### Patch Changes
