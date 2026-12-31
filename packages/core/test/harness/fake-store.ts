@@ -143,7 +143,14 @@ export function search(rows: readonly Row[], q: URLSearchParams): FakeReply {
   const sort = q.get('searchCriteria[sortOrders][0][field]');
   if (sort !== null) {
     const sign = q.get('searchCriteria[sortOrders][0][direction]') === 'ASC' ? 1 : -1;
-    found.sort((a, b) => sign * String(a[sort]).localeCompare(String(b[sort])));
+    const tie = q.get('searchCriteria[sortOrders][1][field]');
+    // Like a database: without a second field, rows with the same value come in any order, another one on each page.
+    if (tie === null && Number(q.get('searchCriteria[currentPage]') ?? 1) % 2 === 0) found.reverse();
+    // Answers of some lists call their key `id`, which is searched and sorted as `entity_id`.
+    const key = (r: Row) => Number(r[tie ?? ''] ?? r['id']);
+    found.sort(
+      (a, b) => sign * String(a[sort]).localeCompare(String(b[sort])) || (tie === null ? 0 : key(a) - key(b)),
+    );
   }
   const size = Number(q.get('searchCriteria[pageSize]') ?? found.length);
   const start = (Number(q.get('searchCriteria[currentPage]') ?? 1) - 1) * size;

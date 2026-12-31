@@ -38,7 +38,7 @@ export const orders: Operation = defineOperation('sales.orders', {
     created_at: ['gteq', 'lteq'],
     updated_at: ['gteq', 'lteq'],
   },
-  sort: ['created_at', 'updated_at'],
+  sort: ['created_at', 'updated_at', 'entity_id'],
 });
 const ofOrder = (id: string, path: string): Operation =>
   defineOperation(id, { rest: `GET ${path}`, search: { order_id: ['eq'] }, sort: ['created_at'] });
@@ -130,6 +130,7 @@ const searchOrders = defineStoreTool({
           ['updated_from', 'updated_at', 'gteq'],
           ['updated_to', 'updated_at', 'lteq'],
         ]),
+        sort: { field: 'created_at', tieBy: 'entity_id' },
       },
       ...(ids === undefined
         ? {}
