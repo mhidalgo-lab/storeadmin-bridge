@@ -85,10 +85,6 @@ Documented, from Adobe's developer documentation:
   a `Store` header instead of the store code in the path, and fewer endpoints.
   [Source](https://github.com/adobedocs/commerce-webapi/blob/main/src/pages/rest/index.md)
 
-*To-verify* in P0-04 and P0-05:
-
-- How the schema can be read on SaaS.
-
 ### Measured on the local store
 
 `dev/local-store`, 2026-12-29: Mage-OS 4.2.0 in developer mode, almost no data, no CDN.
@@ -260,3 +256,22 @@ Measured on Mage-OS 4.2 and Adobe Commerce 2.4.9 with B2B 1.5.3, the same on bot
   is 0 pending, 1 approved, 2 rejected, 3 blocked. A negative credit balance is what it owes. `/V1/sharedCatalog/{id}/companies` is JSON in a string.
 - **Returns** (Adobe Commerce): `GET /V1/returns/{id}` answers 200 with empty fields for one that does not exist. Reason, condition
   and resolution are option ids; `/V1/returnsAttributeMetadata` has the labels.
+
+## Cloud Service (SaaS), from the documentation (2026-12-31)
+
+Nothing here was seen on a real tenant. Sources: [commerce-webapi](https://github.com/adobedocs/commerce-webapi) at `22c28fc`, with the OpenAPI
+file of SaaS dated December 2026, and [adobe-dev-console](https://github.com/AdobeDocs/adobe-dev-console).
+
+- **Endpoints.** 237 readable paths, against 251 for an administrator of Adobe Commerce 2.4.9. Compared by script with every path of
+  our tools: all exist, **except CMS pages and blocks**. The answers have every field of 2.4.9 and some more; only
+  `extension_attributes.is_pagebuilder_enabled` of an attribute is missing. `/V1/modules` exists. 47 paths exist only there, such as gift
+  card accounts, wishlists, catalog price rules and `/V1/system/config`.
+- **Address**: `https://<region>[-<environment>].api.commerce.adobe.com/<tenant id>/V1/...`, without `/rest` or a store view. The `Store` header
+  takes `all`, `default` or a code; one of Adobe's own examples leaves it out.
+- **Sign-in**: Adobe IMS only; integrations and admin tokens do not work. Scopes for both kinds: `AdobeID`, `openid`, `email`, `profile`,
+  `additional_info.roles`, `additional_info.projectedProductContext`, `commerce.accs`. Requests also carry `x-api-key` and `x-gw-ims-org-id`.
+- **Tokens** last 24 hours by default, told by `expires_in` in seconds. A refresh token (14 days) needs the scope `offline_access`, and "not all APIs and
+  Services support" it. The redirect address must be `https`; one that does not match falls back to the default of the app.
+- **GraphQL**: `products` takes `skus` and answers another type, `ProductView`. It is documented to need headers for website, store, store view and
+  customer group. The core `products` and `categories` queries do not exist.
+- The version page and the REST schema are not mentioned for SaaS.

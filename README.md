@@ -13,8 +13,9 @@ visible, where an order is stuck, or which promotions conflict, and get the answ
 - **Careful with data.** Personal data of customers is hidden unless you allow it, and text from the store is marked as
   untrusted for the assistant.
 
-**Status: 0.x.** Settings and tool names can still change between minor versions. Adobe Commerce as a Cloud Service (SaaS) is
-not supported yet.
+**Status: 0.x.** Settings and tool names can still change between minor versions. Support for
+[Adobe Commerce as a Cloud Service](docs/guide/cloud-service.md) is experimental: it was built from Adobe's documentation and not checked
+on a real tenant.
 
 ## Quick start
 
@@ -71,6 +72,7 @@ or store views, and whether customer data is shown. Every call is in an audit lo
 ## More
 
 - [Configuration](docs/reference/configuration.md): every setting, pack and tool
+- [Adobe Commerce as a Cloud Service](docs/guide/cloud-service.md), experimental
 - [Roadmap](docs/ROADMAP.md) and [releases](https://github.com/mhidalgo-lab/storeadmin-bridge/releases)
 - [Contributing](CONTRIBUTING.md), [security policy](SECURITY.md), [rules for changes](AGENTS.md)
 - [Decisions](docs/adr) and [research](docs/RESEARCH.md): why it is built like this, and how the platform behaves

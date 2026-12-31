@@ -11,6 +11,9 @@ export const BUNDLED_EXTENSIONS: readonly ExtensionInfo[] = [
     "digest": "sha256:17ae1b4f213ea0ff73524bb5724ee93b5dd91f3cedfc76c99e79171dd9d37f7b",
     "modules": [
       "EthanYehuda_CronjobManager"
+    ],
+    "platforms": [
+      "self-managed"
     ]
   },
   {
@@ -20,6 +23,9 @@ export const BUNDLED_EXTENSIONS: readonly ExtensionInfo[] = [
     "digest": "sha256:c7a74dc9a159252f3b9b61ed4b8bdb39dbbd6dbbb2158e115999d121603dbd98",
     "modules": [
       "MageOS_RMA"
+    ],
+    "platforms": [
+      "self-managed"
     ]
   },
   {
@@ -30,6 +36,9 @@ export const BUNDLED_EXTENSIONS: readonly ExtensionInfo[] = [
     "modules": [
       "Magefan_Blog",
       "Magefan_BlogGraphQl"
+    ],
+    "platforms": [
+      "self-managed"
     ]
   }
 ];

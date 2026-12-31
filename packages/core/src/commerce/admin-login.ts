@@ -7,7 +7,8 @@ import type { Connection } from './connection.ts';
 import { type SendOptions, send } from './send.ts';
 
 export type SignInResult =
-  | { readonly kind: 'token'; readonly token: Secret }
+  /** `until`: when it ends, in seconds since 1970, where the answer says so and the token does not. */
+  | { readonly kind: 'token'; readonly token: Secret; readonly until?: number }
   /** Two-factor is on: the providers this user has set up, such as `google`. */
   | { readonly kind: 'code-needed'; readonly providers: readonly string[] }
   /** Wrong password, locked account, or wrong code: the store does not say which of the first two. */

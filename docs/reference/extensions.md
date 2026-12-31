@@ -14,6 +14,7 @@ The reference for `storeadmin-bridge/v1` (ADR-0014). To turn one on: [configurat
 | `version` | Such as `1.0.0` |
 | `title` | Shown to people. Say "for <module> (unofficial)" |
 | `requires.modules` | Modules that make the server suggest this extension |
+| `platforms` | Where it works: `self-managed`, `saas` (Adobe Commerce as a Cloud Service) or both. Default: `self-managed` only. Servers before 0.8 refuse this key |
 | `operations` | 1 to 40 calls to the store |
 | `lookups` | Labels for ids |
 | `tools` | 1 to 20 tools over the operations |

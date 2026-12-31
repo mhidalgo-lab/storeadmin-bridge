@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from 'zod';
+import type { Platform } from './commerce/connection.ts';
 import { STORE_SCOPES, type ToolDefinition } from './tool.ts';
 
 const NAME_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
@@ -25,6 +26,8 @@ export interface ExtensionInfo {
   readonly digest: string;
   /** Modules that suggest it for a store. */
   readonly modules: readonly string[];
+  /** Where it works (ADR-0022). */
+  readonly platforms: readonly Platform[];
 }
 
 /** What a connection switches on. */

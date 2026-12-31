@@ -9,6 +9,7 @@ import {
   ErrorCode,
   type FetchLike,
   isSabError,
+  onPlatform,
   runOperation,
   type StoreProfile,
   signInOf,
@@ -106,10 +107,17 @@ async function examine(host: Host, connection: Connection, say: Say): Promise<bo
   };
 
   const profile = await host.profiles.refresh(connection.name);
-  if (profile !== undefined) about(profile, say);
+  const saas = connection.platform === 'saas';
+  if (saas)
+    say(
+      'note',
+      'Adobe Commerce as a Cloud Service: support is experimental, built from the documentation of Adobe.',
+    );
+  if (profile !== undefined) about(profile, say, saas);
 
   for (const access of ACCESS) {
     if (access.pack !== 'core' && !host.toolset.packOn(access.pack, connection)) continue;
+    if (!onPlatform(access.op, connection.platform)) continue;
     const without = `Affects ${access.tools.join(', ')}.`;
     try {
       await run(access);
@@ -120,7 +128,11 @@ async function examine(host: Host, connection: Connection, say: Say): Promise<bo
       else if (HOPELESS.has(error.code)) {
         say('problem', explain(error));
         return false;
-      } else if (error.code === ErrorCode.UpstreamForbidden && error.details?.['status'] === undefined)
+      } else if (
+        error.code === ErrorCode.UpstreamForbidden &&
+        error.details?.['status'] === undefined &&
+        !saas
+      )
         say(access.optional ? 'note' : 'problem', `${access.permission}: no permission. ${without}`);
       else if (access.optional && error.code === ErrorCode.NotSupported)
         say('note', `${access.permission}: this store does not have it. ${without}`);
@@ -141,12 +153,14 @@ async function examine(host: Host, connection: Connection, say: Say): Promise<bo
   return true;
 }
 
-function about(p: StoreProfile, say: Say): void {
+function about(p: StoreProfile, say: Say, saas: boolean): void {
   if (p.modules !== undefined)
     say(
       'ok',
       `${p.product ?? 'Store'}${p.version === undefined ? '' : ` ${p.version}`}, ${p.modules.length} modules`,
     );
+  // The rest is only asked of stores that document it.
+  if (saas) return;
   if (p.problems.version !== undefined)
     say('note', 'The page with the version does not answer. Nothing needs it: the version is only shown.');
   if (p.reads !== undefined) say('ok', `${p.reads.length} endpoints this credential may read`);

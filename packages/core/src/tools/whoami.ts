@@ -137,12 +137,17 @@ export const whoami: ToolDefinition = defineTool({
               const d = listed[i] as (typeof listed)[number];
               return [
                 `${c.name}${c.name === stores.defaultName ? ' (default)' : ''}: ${c.url}, signs in as ${d.signIn}. ${
-                  c.platform === 'saas'
-                    ? 'Adobe Commerce as a Cloud Service is not supported yet.'
-                    : c.credential === undefined
-                      ? 'It has no credential yet: set the four values of an integration, or an admin user. See docs/guide/getting-started.md.'
-                      : profileLine(toolset?.profiles?.get(connectionKey(c)))
+                  c.credential === undefined
+                    ? c.platform === 'saas'
+                      ? 'It has no credential yet: set the client id, client secret and organization id of an Adobe credential. See docs/guide/cloud-service.md.'
+                      : 'It has no credential yet: set the four values of an integration, or an admin user. See docs/guide/getting-started.md.'
+                    : profileLine(toolset?.profiles?.get(connectionKey(c)))
                 }`,
+                ...(c.platform === 'saas'
+                  ? [
+                      `${c.name} is on Adobe Commerce as a Cloud Service. Support for it is experimental: it was built from the documentation of Adobe.`,
+                    ]
+                  : []),
                 ...limitNote(c),
                 ...unavailableNotes(c.name, d),
                 ...(d.packsOff.length === 0

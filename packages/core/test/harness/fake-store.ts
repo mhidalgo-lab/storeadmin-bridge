@@ -179,13 +179,10 @@ const builtIn: Handler = (r) => {
   return undefined;
 };
 
-/** `extra` handlers go first; the last one of a list of answers can be left to the store with `undefined`. */
-export function fakeStore(
-  extra: Handler = () => undefined,
-  over: Partial<Connection> = {},
-): { readonly session: StoreSession; readonly requests: readonly FakeRequest[] } {
-  const requests: FakeRequest[] = [];
-  const fetch: FetchLike = async (url, init) => {
+/** Answers as a store does: with `fields` cut, and the version page as text. Notes every request. */
+export const storeFetch =
+  (handler: Handler, requests: FakeRequest[]): FetchLike =>
+  async (url, init) => {
     const u = new URL(url);
     const headers = new Headers(init.headers);
     const r: FakeRequest = {
@@ -197,8 +194,7 @@ export function fakeStore(
       body: init.body === undefined ? undefined : JSON.parse(String(init.body)),
     };
     requests.push(r);
-    const [status, body, more] = extra(r) ??
-      builtIn(r) ?? [404, { message: 'Request does not match any route.' }];
+    const [status, body, more] = handler(r) ?? [404, { message: 'Request does not match any route.' }];
     if (body instanceof RawBody) return new Response(body.text, { status, headers: more ?? {} });
     const fields = r.query.get('fields');
     const shown = status === 200 && fields !== null ? cut(body, fields) : body;
@@ -207,6 +203,14 @@ export function fakeStore(
     const text = raw ? shown : JSON.stringify(shown);
     return new Response(text, { status, headers: more ?? {} });
   };
+
+/** `extra` handlers go first; the last one of a list of answers can be left to the store with `undefined`. */
+export function fakeStore(
+  extra: Handler = () => undefined,
+  over: Partial<Connection> = {},
+): { readonly session: StoreSession; readonly requests: readonly FakeRequest[] } {
+  const requests: FakeRequest[] = [];
+  const fetch = storeFetch((r) => extra(r) ?? builtIn(r), requests);
   const session = new StoreSession({
     connection: {
       name: 'fake',

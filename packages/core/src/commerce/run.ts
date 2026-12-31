@@ -9,6 +9,7 @@ import { redact } from '../redact.ts';
 import { statusError } from './admin-login.ts';
 import { at, pickFields, type Row, rowsOf } from './answer.ts';
 import { connectionKey } from './connection.ts';
+import { onPlatform } from './platform.ts';
 import { type OperationInput, type Paging, paramValues, restRequest } from './request.ts';
 import { transportError } from './send.ts';
 import type { StoreSession } from './session.ts';
@@ -237,6 +238,10 @@ export async function runOperation(
   options: RunOptions = {},
 ): Promise<OperationResult> {
   if (input.fields.length === 0) throw new Error(`${op.id}: no fields`);
+  if (!onPlatform(op, session.connection.platform))
+    throw new SabError(ErrorCode.NotSupported, 'This does not exist on the platform of this store.', {
+      hint: 'Adobe Commerce as a Cloud Service and self-managed stores do not have the same endpoints.',
+    });
   const paging: Paging = {
     page: Math.max(1, Math.trunc(input.page ?? 1)),
     limit: Math.min(ctx.limits.maxRows, Math.max(1, Math.trunc(input.limit ?? ctx.limits.defaultRows))),

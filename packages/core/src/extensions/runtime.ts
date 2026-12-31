@@ -27,6 +27,7 @@ import {
   type ManifestTool,
   type Operation,
   type PlannedArgument,
+  platformsOf,
   servedName,
   shownName,
 } from './manifest.ts';
@@ -51,6 +52,7 @@ export function extensionInfo({ manifest: m, digest }: Extension): ExtensionInfo
     title: m.title,
     digest,
     modules: Object.freeze([...(m.requires?.modules ?? [])]),
+    platforms: Object.freeze([...platformsOf(m)]),
   });
 }
 
@@ -214,7 +216,7 @@ const isPlain = (v: unknown): v is string | number | boolean =>
 const operationOf = (m: Manifest, name: string): Operation => {
   const op = m.operations[name];
   if (op === undefined) throw new Error(`${m.id}: no operation ${name}`);
-  return { ...op, id: `${m.id}.${name}` };
+  return { ...op, id: `${m.id}.${name}`, platforms: platformsOf(m) };
 };
 
 const takesView = (op: Operation): boolean =>

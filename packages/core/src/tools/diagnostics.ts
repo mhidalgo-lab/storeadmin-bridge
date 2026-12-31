@@ -27,12 +27,17 @@ import {
 } from './shared.ts';
 import { stockItem } from './stock.ts';
 
-const shown = defineOperation('storefront.product', {
-  graphql:
-    'query ($sku: String!) { products(filter: {sku: {eq: $sku}}) { total_count items { sku stock_status price_range { minimum_price { final_price { value currency } } } } } }',
-  params: { sku: { type: 'string' } },
-  answer: { rows: 'data.products.items', total: 'data.products.total_count' },
-});
+/** On the Cloud Service the query has the same name and another form (ADR-0022). */
+const shown = defineOperation(
+  'storefront.product',
+  {
+    graphql:
+      'query ($sku: String!) { products(filter: {sku: {eq: $sku}}) { total_count items { sku stock_status price_range { minimum_price { final_price { value currency } } } } } }',
+    params: { sku: { type: 'string' } },
+    answer: { rows: 'data.products.items', total: 'data.products.total_count' },
+  },
+  ['self-managed'],
+);
 
 /** Types whose price and stock come from the products inside them. */
 const COMPOSITE = new Set(['configurable', 'bundle', 'grouped']);
@@ -218,7 +223,9 @@ const diagnoseProduct = defineStoreTool({
         check(
           'storefront',
           'unknown',
-          `GraphQL did not answer (${storefront.failed}), so what a shopper sees is not known.`,
+          call.connection.platform === 'saas'
+            ? 'On Adobe Commerce as a Cloud Service this server does not compare with the storefront yet.'
+            : `GraphQL did not answer (${storefront.failed}), so what a shopper sees is not known.`,
         ),
       );
     else {

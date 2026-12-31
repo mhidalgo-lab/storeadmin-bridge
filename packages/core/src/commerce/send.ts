@@ -13,13 +13,29 @@ const REST_PATH_RE =
 /** The address of a REST path on this store, and on no other. */
 export function restUrl(connection: Connection, path: string, storeView?: string): string {
   const view = storeView ?? connection.storeView;
-  const url = `${connection.url}/rest${view === undefined ? '' : `/${view}`}${path}`;
+  const url =
+    connection.platform === 'saas'
+      ? connection.url + path
+      : `${connection.url}/rest${view === undefined ? '' : `/${view}`}${path}`;
   // Parsing must not change it: then no part of the path can lead anywhere else.
   if (!REST_PATH_RE.test(path) || new URL(url).href !== url)
     throw new SabError(ErrorCode.InputInvalid, 'A value cannot be used in the address of a request.', {
       hint: 'Check the ids and codes in the arguments: they may not be empty or contain a slash.',
     });
   return url;
+}
+
+/** What goes with a REST request besides the sign-in: the Cloud Service takes the store view in a header. */
+export function restHeaders(connection: Connection, storeView?: string): Record<string, string> {
+  const { credential, platform } = connection;
+  if (platform !== 'saas') return {};
+  const view = storeView ?? connection.storeView;
+  return {
+    ...(view === undefined ? {} : { store: view }),
+    ...(credential?.kind === 'ims'
+      ? { 'x-api-key': credential.clientId, 'x-gw-ims-org-id': credential.orgId }
+      : {}),
+  };
 }
 
 export const graphqlUrl = (connection: Connection): string => `${connection.url}/graphql`;

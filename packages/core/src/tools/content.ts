@@ -14,18 +14,23 @@ import { facts } from './catalog.ts';
 import { DATE, filtersFrom, num, PAGE, pageResult, rowsIn, yes } from './shared.ts';
 
 const contentOf = (id: string, path: string, key: string): Operation =>
-  defineOperation(id, {
-    rest: `GET ${path}`,
-    search: {
-      [key]: ['eq'],
-      identifier: ['eq', 'like'],
-      title: ['like'],
-      content: ['like'],
-      is_active: ['eq'],
-      update_time: ['gteq', 'lteq'],
+  // Adobe Commerce as a Cloud Service has no REST for CMS (ADR-0022).
+  defineOperation(
+    id,
+    {
+      rest: `GET ${path}`,
+      search: {
+        [key]: ['eq'],
+        identifier: ['eq', 'like'],
+        title: ['like'],
+        content: ['like'],
+        is_active: ['eq'],
+        update_time: ['gteq', 'lteq'],
+      },
+      sort: ['update_time', key],
     },
-    sort: ['update_time', key],
-  });
+    ['self-managed'],
+  );
 export const pages: Operation = contentOf('cms.pages', '/V1/cmsPage/search', 'page_id');
 export const blocks: Operation = contentOf('cms.blocks', '/V1/cmsBlock/search', 'block_id');
 

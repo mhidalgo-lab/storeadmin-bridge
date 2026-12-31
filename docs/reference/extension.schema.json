@@ -39,6 +39,19 @@
       ],
       "additionalProperties": false
     },
+    "platforms": {
+      "description": "Where it works. Default: self-managed only. saas: Adobe Commerce as a Cloud Service, which has no PHP modules",
+      "minItems": 1,
+      "maxItems": 2,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "self-managed",
+          "saas"
+        ]
+      }
+    },
     "operations": {
       "type": "object",
       "propertyNames": {
