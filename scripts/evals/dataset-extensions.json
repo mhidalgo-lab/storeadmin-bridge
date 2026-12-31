@@ -79,6 +79,14 @@
       "q": "Read the conversation of return 7",
       "tool": "mage_os_rma_list_return_comments",
       "also": ["get_return"]
+    },
+    {
+      "q": "Add an internal note to return 7: the parcel arrived",
+      "tool": "mage_os_rma_add_return_comment"
+    },
+    {
+      "q": "Write to the customer on return 7 that we received the items",
+      "tool": "mage_os_rma_add_return_comment"
     }
   ]
 }

@@ -15,11 +15,13 @@ import {
   type FetchLike,
   forTerminal,
   isSabError,
+  isWrite,
   labelName,
   type ManifestOperation,
   runOperation,
   servedDescription,
   servedName,
+  shownName,
 } from '@storeadmin-bridge/core';
 import { ConfigError, type Env, loadConfig, splitPin } from '../config.ts';
 import { explain } from '../doctor.ts';
@@ -75,12 +77,44 @@ const aboutArguments = (op: ManifestOperation): string[] =>
     return parts.length === 0 ? [] : [`${name}: ${parts.join(' ')}`];
   });
 
+/** Every change the extension can make: the request, every key it can send and where its value comes from. */
+function describeWrites(m: Extension['manifest'], io: Io): void {
+  const writes = Object.entries(m.tools).filter(([, t]) => t.write !== undefined);
+  if (writes.length === 0) return;
+  io.out('\n!! THIS EXTENSION CAN CHANGE THE STORE, where its writes are allowed:');
+  for (const [name, t] of writes) {
+    const op = m.operations[t.operation];
+    const w = t.write;
+    if (op === undefined || !('rest' in op) || w === undefined) continue;
+    io.out(`  ${servedName(m.id, name)}: ${op.rest}`);
+    for (const [path, f] of Object.entries(op.body ?? {}))
+      io.out(
+        `    sends ${path}: ${'value' in f ? `always ${JSON.stringify(f.value)}` : `the argument ${f.argument ?? shownName(path)}${f.optional ? ', when given' : ''}`}`,
+      );
+    io.out(
+      `    applies to: ${w.scope === 'all' ? 'the whole store' : 'the store view of the argument store_view'}`,
+    );
+    const compared = Object.entries(w.compare ?? {}).map(([path, field]) => `${path} against ${field}`);
+    io.out(
+      w.before === undefined
+        ? '    shows NO present state before the change'
+        : `    shows before: ${t.fields.join(', ')}, read with ${w.before}${compared.length === 0 ? '' : ` (${compared.join(', ')})`}`,
+    );
+    for (const c of w.confirm ?? [])
+      io.out(`    box of its own${c.when === undefined ? '' : ` when ${c.when} is true`}: ${c.title}`);
+    if (w.irreversible) io.out('    cannot be taken back: box of its own');
+  }
+  io.out('  A person approves each change. A server never sends one by itself.');
+}
+
 export function describe({ manifest: m, digest }: Extension, io: Io): void {
   io.out(`${m.id} ${m.version}: ${m.title}`);
   io.out(`${digest}`);
   if (m.requires !== undefined) io.out(`For ${m.requires.modules.join(', ')}`);
+  describeWrites(m, io);
   io.out('\nReads:');
   for (const [name, op] of Object.entries(m.operations)) {
+    if (isWrite(op)) continue;
     io.out(`  ${name}: ${'rest' in op ? op.rest : op.graphql.replace(/\s+/g, ' ')}`);
     for (const line of details(op)) io.out(`    ${line}`);
   }
@@ -98,7 +132,8 @@ export function describe({ manifest: m, digest }: Extension, io: Io): void {
     io.out(`    ${t.title}. ${servedDescription(m, t.description).replace(/\s+/g, ' ')}`);
     for (const line of op === undefined ? [] : aboutArguments(op)) io.out(`    ${line}`);
     const labels = t.fields.filter((f) => Object.hasOwn(m.lookups ?? {}, f)).map(labelName);
-    io.out(`    shows: ${[...t.fields, ...labels].join(', ')}`);
+    if (t.write !== undefined) io.out('    changes the store: see above');
+    else io.out(`    shows: ${[...t.fields, ...labels].join(', ')}`);
     if (t.personalData?.length) io.out(`    customer data: ${t.personalData.join(', ')}`);
     io.out(`    store scope: ${scope}`);
   }

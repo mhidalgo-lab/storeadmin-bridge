@@ -1,7 +1,8 @@
 # Writing an extension
 
 An extension gives the assistant tools for a module of your store. It is one YAML file that names endpoints and the fields to
-show. It holds no code, and it only reads. Every key is in the [reference](../reference/extensions.md).
+show. It holds no code. It reads, and it can declare changes that a person approves one by one. Every key is in the
+[reference](../reference/extensions.md).
 
 The module must have a REST or GraphQL API. Many have none: then somebody has to add an endpoint to the store first.
 
@@ -35,16 +36,29 @@ do.
 - **`storeScope`.** What a person limited to some stores may see. When in doubt, `hidden`.
 - **`lookups`.** When the answer has ids such as `status_id`, and an endpoint lists what they mean.
 
-## 3. Check it
+## 3. Changes, if it needs any
+
+`init` only drafts reads. A write is written by hand: take a route with `method="POST"` or `"PUT"` from the module's
+`etc/webapi.xml`, list every key of its body, and add a `write` part to the tool ([reference](../reference/extensions.md#writes)).
+Before you do:
+
+- Read what the module does when it receives the request. An e-mail to a customer needs a box in `confirm`, and a flag that
+  triggers one must be an argument or the constant `false`, never left to the store's default.
+- Give it a `before`, so that the person sees which record changes.
+- Keep it to one record for each call.
+
+The [returns extension](../../extensions/mage-os-rma/extension.yaml) adds a comment to a return this way.
+
+## 4. Check it
 
 ```sh
 storeadmin-bridge extension check acme-warranty.yaml             # the format, and what it adds
 storeadmin-bridge extension check acme-warranty.yaml staging     # tries each endpoint on a store
 ```
 
-The store is only read. "No permission" means that the integration needs one more permission of that module.
+The store is only read, and a write is never tried. "No permission" means that the integration needs one more permission of that module.
 
-## 4. Test it without a store
+## 5. Test it without a store
 
 Put a `tests.yaml` next to it, with invented answers:
 
@@ -65,7 +79,9 @@ storeadmin-bridge extension test acme-warranty.yaml
 
 It runs the same code as the server. Never paste a real answer of a store there: write one with the same shape.
 
-## 5. Turn it on
+A write is tested the same way. The case answers for the person, and `expect.request` says exactly what must be sent.
+
+## 6. Turn it on
 
 ```yaml
 extensions: [./acme-warranty.yaml]
@@ -77,6 +93,9 @@ connections:
 
 or `SAB_EXTENSIONS=/full/path/acme-warranty.yaml` for a single store. Restart the client. `whoami` shows the extension and
 what it cannot do on that store.
+
+Writes stay off until you allow them: `writes: true` and `write_extensions: [acme-warranty]` on the connection, or
+`SAB_WRITES=true` and `SAB_WRITE_EXTENSIONS=acme-warranty`.
 
 When others can change the file, pin the version you reviewed with the digest that `extension check` prints:
 `./acme-warranty.yaml#sha256:...`.

@@ -144,6 +144,44 @@ describe('commands', () => {
     expect(rma).toMatch(/shows: .*status_id_label/);
   });
 
+  it('check says first what an extension can change, and every key it sends', async () => {
+    const r = await command('check', 'mage-os-rma');
+    expect(r.text.indexOf('CAN CHANGE THE STORE')).toBeLessThan(r.text.indexOf('Reads:'));
+    for (const part of [
+      /mage_os_rma_add_return_comment: POST \/V1\/rma\/\{rmaId\}\/comments/,
+      /sends comment\.comment: the argument comment/,
+      /sends comment\.author_type: always "admin"/,
+      /box of its own when visible_to_customer is true/,
+      /warning .*CHANGES the store/,
+    ])
+      expect(r.text).toMatch(part);
+  });
+
+  it('check never sends a write to a store', async () => {
+    const sent: string[] = [];
+    const lines: string[] = [];
+    const io = { out: (t: string) => lines.push(t), err: (t: string) => lines.push(t) };
+    const listing = async (url: string, init?: RequestInit): Promise<Response> => {
+      sent.push(init?.method ?? 'GET');
+      const path = new URL(url).pathname;
+      if (path.endsWith('/schema'))
+        return new Response(
+          JSON.stringify({
+            paths: { '/V1/rma/{rmaId}/comments': { get: {}, post: {} }, '/V1/orders': { get: {} } },
+          }),
+        );
+      if (path.endsWith('/V1/modules')) return new Response('["MageOS_RMA"]');
+      return store(url);
+    };
+    await extension(['check', 'mage-os-rma', 'default'], { env: ENV, io, fetch: listing });
+    expect(lines.join('\n')).toMatch(
+      /ok .*POST \/V1\/rma\/\{rmaId\}\/comments: listed by the store\. A write is never tried/,
+    );
+    expect(sent.filter((m) => m !== 'GET' && m !== 'POST')).toEqual([]);
+    // The one POST is the GraphQL look of the profile.
+    expect(sent.filter((m) => m === 'POST').length).toBeLessThanOrEqual(1);
+  });
+
   it('check fails when the store does not answer, even if nothing could be tried', async () => {
     const lines: string[] = [];
     const io = { out: (t: string) => lines.push(t), err: (t: string) => lines.push(t) };

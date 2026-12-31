@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Checks an extension without a store. Each case calls a tool through the real runtime; only the store is replaced, by
 // invented answers from the tests file. A request the case does not cover is refused.
+import { isInputRequiredResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { createStores } from '../commerce/stores.ts';
 import { createBudget, DEFAULT_LIMITS, systemClock, type ToolContext, webCryptoRandom } from '../context.ts';
@@ -13,6 +14,9 @@ import { Secret } from '../secret.ts';
 import { parseInput } from '../server.ts';
 import type { ToolDefinition, ToolOutput } from '../tool.ts';
 import { storeViews } from '../tools/shared.ts';
+import { canonicalJson } from '../writes/fingerprint.ts';
+import { MemoryWriteApprovals } from '../writes/memory.ts';
+import { APPROVAL_INPUT_KEY, runWrite } from '../writes/runner.ts';
 import {
   labelName,
   type ManifestOperation,
@@ -46,6 +50,13 @@ const answer = z.unknown().transform((v, ctx) => {
 });
 
 const texts = z.array(z.string().min(1)).default([]);
+/** The one change that a write must send, as it arrives at the store. */
+const writeRequestSchema = z.strictObject({
+  method: z.enum(['POST', 'PUT']),
+  path: z.string().max(300).describe('From /V1, with the values in it'),
+  scope: z.string().max(40).default('all'),
+  body: z.unknown(),
+});
 const caseSchema = z.strictObject({
   name: z
     .string()
@@ -56,12 +67,15 @@ const caseSchema = z.strictObject({
   args: z.record(z.string(), z.unknown()).default({}),
   customer_data: z.boolean().default(false),
   answers: z.record(z.string(), answer).default({}),
+  /** For a tool that writes: what the person answers. Default: they approve. */
+  approval: z.enum(['approve', 'decline']).optional(),
   expect: z
     .strictObject({
       rows: z.number().int().min(0).optional(),
       error: z.enum(Object.values(ErrorCode) as [ErrorCode, ...ErrorCode[]]).optional(),
       shows: texts,
       hides: texts,
+      request: writeRequestSchema.optional(),
     })
     .prefault({}),
 });
@@ -83,8 +97,11 @@ export interface FixtureReport {
 }
 
 /** Whether a REST path, with or without a store view, is this template. */
-const pathOf = (rest: string): RegExp =>
-  new RegExp(`^(?:/rest(?:/[A-Za-z]\\w*)?|/invented)${rest.slice(4).replace(/\{\w+\}/g, '[^/]+')}$`);
+const pathOf = (rest: string): RegExp => {
+  const path = rest.slice(rest.indexOf(' ') + 1);
+  return new RegExp(`^(?:/rest(?:/[A-Za-z]\\w*)?|/invented)${path.replace(/\{\w+\}/g, '[^/]+')}$`);
+};
+const methodOf = (rest: string): string => rest.slice(0, rest.indexOf(' '));
 
 const literals = (rest: string): number => rest.split('/').filter((s) => !s.startsWith('{')).length;
 
@@ -92,13 +109,14 @@ const literals = (rest: string): number => rest.split('/').filter((s) => !s.star
 function operationOf(
   operations: Readonly<Record<string, ManifestOperation>>,
   url: URL,
+  method: string,
   body: unknown,
   answers: Case['answers'],
 ): string | undefined {
   const fits = Object.entries(operations).flatMap(([name, op]) => {
     const score =
       'rest' in op
-        ? body === undefined && pathOf(op.rest).test(url.pathname)
+        ? methodOf(op.rest) === method && pathOf(op.rest).test(url.pathname)
           ? literals(op.rest)
           : undefined
         : isObject(body) && body['query'] === op.graphql
@@ -124,6 +142,8 @@ function storeOf(extension: Extension, test: Case, called: Set<string>) {
   const failures = new Set<string>();
   /** A retry is the same request again, and the declared cost does not count it. */
   const requests = new Set<string>();
+  /** Every request that would change the store. */
+  const writes: Array<z.infer<typeof writeRequestSchema>> = [];
   let refused = false;
   const respond = (status: number, body: unknown) =>
     new Response(BODYLESS.has(status) ? null : JSON.stringify(body), { status });
@@ -134,14 +154,20 @@ function storeOf(extension: Extension, test: Case, called: Set<string>) {
   const fetch: FetchLike = async (address, init) => {
     const url = new URL(address);
     const body: unknown = init.body === undefined ? undefined : JSON.parse(String(init.body));
-    let name = operationOf(operations, url, body, test.answers);
-    const views = name === undefined && pathOf((storeViews as RestOperation).rest).test(url.pathname);
+    const method = init.method ?? 'GET';
+    let name = operationOf(operations, url, method, body, test.answers);
+    const views =
+      name === undefined && method === 'GET' && pathOf((storeViews as RestOperation).rest).test(url.pathname);
+    if (method !== 'GET' && url.pathname !== '/graphql') {
+      const path = url.pathname.slice(url.pathname.indexOf('/V1/'));
+      const scope = /\/rest\/(\w+)\/V1\//.exec(url.pathname)?.[1] ?? new Headers(init.headers).get('store');
+      writes.push({ method: method as 'POST', path, scope: scope ?? '', body });
+    }
     if (views) name = VIEWS;
     // After a 401 the server asks for the modules, to tell a bad credential from a missing permission.
     if (name === undefined && refused && url.pathname.endsWith('/V1/modules')) return respond(200, []);
     requests.add(`${address} ${init.body ?? ''}`);
-    if (name === undefined)
-      return noRoute(`a request that no operation declares: ${init.method ?? 'GET'} ${url.pathname}`);
+    if (name === undefined) return noRoute(`a request that no operation declares: ${method} ${url.pathname}`);
     called.add(name);
     const given = Object.hasOwn(test.answers, name) ? test.answers[name] : undefined;
     if (given === undefined) {
@@ -159,7 +185,7 @@ function storeOf(extension: Extension, test: Case, called: Set<string>) {
     }
     return respond(given.status, given.body);
   };
-  return { fetch, failures, requests };
+  return { fetch, failures, requests, writes };
 }
 
 /** The rows of an answer; a single record is one. */
@@ -173,7 +199,7 @@ async function runCase(
   tool: ToolDefinition,
   test: Case,
   called: Set<string>,
-): Promise<{ readonly failures: string[]; readonly rows: readonly Row[] }> {
+): Promise<{ readonly failures: string[]; readonly rows: readonly Row[]; readonly checked?: boolean }> {
   const store = storeOf(extension, test, called);
   const stores = createStores(
     [
@@ -197,12 +223,13 @@ async function runCase(
             }),
         customerData: test.customer_data,
         extensions: [extension.manifest.id],
+        writes: { experimental: true, extensions: [extension.manifest.id] },
       },
     ],
     'fixtures',
     { fetch: store.fetch, loginHint: () => '' },
   );
-  const ctx: ToolContext = {
+  const context = (): ToolContext => ({
     requestId: '0000000000000000',
     clock: systemClock,
     random: webCryptoRandom,
@@ -211,19 +238,57 @@ async function runCase(
     limits: DEFAULT_LIMITS,
     stores,
     grantedTools: [tool.name],
-  };
+    ...(approvals === undefined ? {} : { writes: approvals }),
+  });
+  const approvals =
+    tool.write === undefined
+      ? undefined
+      : new MemoryWriteApprovals({ clock: systemClock, random: webCryptoRandom, logger: silentLogger });
   const unknown = Object.keys(test.args).filter((a) => !Object.hasOwn(tool.inputSchema.shape, a));
   let out: ToolOutput | undefined;
   let text: string;
   let code: string | undefined;
+  /** What the person was asked to approve. */
+  let preview = '';
+  const ctx = context();
   try {
-    out = await tool.handler(parseInput(tool, test.args), ctx);
-    text = out.text;
+    if (tool.write === undefined) out = await tool.handler(parseInput(tool, test.args), ctx);
+    else {
+      const args = parseInput(tool, test.args);
+      const client = { canElicitForm: true, canElicitUrl: false };
+      const asked = await runWrite(tool, args, ctx, client);
+      if (!isInputRequiredResult(asked)) out = asked;
+      else {
+        const question = asked.inputRequests?.[APPROVAL_INPUT_KEY]?.params as {
+          message: string;
+          requestedSchema: { properties: Record<string, unknown> };
+        };
+        preview = [
+          question.message,
+          ...Object.values(question.requestedSchema.properties).map((p) => (p as { title: string }).title),
+        ].join('\n');
+        // The fixture plays the person: every box ticked, or a refusal.
+        const content = Object.fromEntries(
+          Object.keys(question.requestedSchema.properties).map((k) => [k, true]),
+        );
+        const answered = await runWrite(tool, args, context(), {
+          ...client,
+          requestState: String(asked.requestState),
+          inputResponses: {
+            [APPROVAL_INPUT_KEY]:
+              test.approval === 'decline' ? { action: 'decline' } : { action: 'accept', content },
+          },
+        });
+        if (isInputRequiredResult(answered)) throw new Error('the change was asked about twice');
+        out = answered;
+      }
+    }
+    text = [preview, out.text].filter((t) => t !== '').join('\n');
   } catch (error) {
     const result = toToolErrorResult(error, ctx.requestId, {
       renderUntrusted: envelopeRenderer(newEnvelopeId(ctx.random)),
     });
-    text = (result.content[0] as { text: string }).text;
+    text = [preview, (result.content[0] as { text: string }).text].filter((t) => t !== '').join('\n');
     code = (result._meta?.[ERROR_META_KEY] as { code: string } | undefined)?.code;
   }
 
@@ -236,11 +301,13 @@ async function runCase(
       failures.push(`answers.${name}: there is no operation of this name`);
   if (store.requests.size > tool.cost)
     failures.push(`${store.requests.size} requests, more than the declared cost of ${tool.cost}`);
+  // The first line of the answer, which follows the preview of a write.
+  const said = text.slice(preview === '' ? 0 : preview.length + 1).split('\n')[0];
   if (code !== expect.error)
     failures.push(
       expect.error === undefined
-        ? `the tool failed: ${text.split('\n')[0]}`
-        : `expected ${expect.error}, but ${code === undefined ? 'the tool answered' : text.split('\n')[0]}`,
+        ? `the tool failed: ${said}`
+        : `expected ${expect.error}, but ${code === undefined ? 'the tool answered' : said}`,
     );
   else if (expect.rows !== undefined && rows.length !== expect.rows)
     failures.push(`expected ${expect.rows} row(s), got ${rows.length}`);
@@ -251,7 +318,22 @@ async function runCase(
   for (const s of expect.hides)
     if (text.includes(s) || structured.includes(JSON.stringify(s).slice(1, -1)))
       failures.push(`the answer shows ${JSON.stringify(s)}, which it must not`);
-  return { failures, rows };
+  if (tool.write === undefined) {
+    if (test.approval !== undefined || expect.request !== undefined)
+      failures.push('approval and expect.request are only for a tool that writes');
+    return { failures, rows };
+  }
+  const sent = store.writes;
+  if (sent.length > 1) failures.push(`${sent.length} changes were sent, and one approval sends one`);
+  if (test.approval === 'decline' && sent.length > 0) failures.push('a declined change was sent');
+  if (expect.request !== undefined) {
+    const [first] = sent;
+    if (first === undefined) failures.push('no change was sent');
+    else if (canonicalJson(first) !== canonicalJson(expect.request))
+      failures.push(`the change sent is ${canonicalJson(first)}`);
+  }
+  // Rows of a write are its changes, not fields of a record.
+  return { failures, rows: [], checked: expect.request !== undefined && sent.length === 1 };
 }
 
 const hasValue = (v: unknown): boolean =>
@@ -279,6 +361,8 @@ export async function runFixtures(extension: Extension, text: string): Promise<F
   const called = new Set<string>();
   /** For each tool with a case, the columns that some answer filled. */
   const filled = new Map<string, Set<string>>();
+  /** Tools that write and have a case which checks the request. */
+  const checked = new Set<string>();
   const cases: FixtureCase[] = [];
   for (const test of parsed.data.cases) {
     const tool = tools.get(servedName(manifest.id, test.tool));
@@ -286,7 +370,9 @@ export async function runFixtures(extension: Extension, text: string): Promise<F
       cases.push({ name: test.name, failures: [`there is no tool "${test.tool}"`] });
       continue;
     }
-    const { failures, rows } = await runCase(extension, tool, test, called);
+    const result = await runCase(extension, tool, test, called);
+    const { failures, rows } = result;
+    if (result.checked) checked.add(test.tool);
     cases.push({ name: test.name, failures });
     const columns = filled.get(test.tool) ?? new Set<string>();
     filled.set(test.tool, columns);
@@ -299,6 +385,11 @@ export async function runFixtures(extension: Extension, text: string): Promise<F
     const columns = filled.get(name);
     if (columns === undefined) {
       warnings.push(`tools.${name}: no case`);
+      continue;
+    }
+    if (tool.write !== undefined) {
+      if (!checked.has(name))
+        warnings.push(`tools.${name}: no case checks the change it sends (expect.request)`);
       continue;
     }
     const empty = tool.fields.filter((f) => !columns.has(shownName(f)));

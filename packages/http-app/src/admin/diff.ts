@@ -4,11 +4,13 @@
 import {
   argumentPlan,
   type Extension,
+  isWrite,
   labelName,
   type Manifest,
   type ManifestOperation,
   servedDescription,
   servedName,
+  shownName,
 } from '@storeadmin-bridge/core';
 
 const request = (op: ManifestOperation): string => ('rest' in op ? op.rest : op.graphql.replace(/\s+/g, ' '));
@@ -31,6 +33,45 @@ export interface ToolView {
   /** Hidden unless the workspace and the grant allow customer data; may name what is only searched by. */
   readonly personalData: readonly string[];
   readonly storeScope: string;
+  /** Present when the tool changes the store. */
+  readonly write?: {
+    readonly request: string;
+    readonly appliesTo: string;
+    /** Every key that can be sent, with where its value comes from. */
+    readonly body: ReadonlyArray<{ readonly path: string; readonly source: string }>;
+    /** What is read and shown before the change. Absent: nothing is. */
+    readonly before?: { readonly request: string; readonly compare: readonly string[] };
+    readonly boxes: readonly string[];
+    readonly irreversible: boolean;
+  };
+}
+
+function writeView(m: Manifest, t: Manifest['tools'][string]): ToolView['write'] {
+  const op = m.operations[t.operation];
+  const w = t.write;
+  if (w === undefined || op === undefined || !('rest' in op)) return undefined;
+  const before = w.before === undefined ? undefined : m.operations[w.before];
+  return {
+    request: op.rest,
+    appliesTo: w.scope === 'all' ? 'the whole store' : 'the store view of the argument store_view',
+    body: Object.entries(op.body ?? {}).map(([path, f]) => ({
+      path,
+      source:
+        'value' in f
+          ? `always ${JSON.stringify(f.value)}`
+          : `argument ${f.argument ?? shownName(path)}${f.optional ? ', when given' : ''}`,
+    })),
+    ...(before === undefined
+      ? {}
+      : {
+          before: {
+            request: request(before),
+            compare: Object.entries(w.compare ?? {}).map(([path, field]) => `${path} against ${field}`),
+          },
+        }),
+    boxes: (w.confirm ?? []).map((c) => (c.when === undefined ? c.title : `${c.title} (when ${c.when})`)),
+    irreversible: w.irreversible === true,
+  };
 }
 
 /** Whether a field is one of those marked as personal, or inside one. */
@@ -42,7 +83,9 @@ export function toolViews(m: Manifest): ToolView[] {
     const op = m.operations[t.operation] as ManifestOperation;
     const scope =
       typeof t.storeScope === 'string' ? t.storeScope : Object.entries(t.storeScope)[0]?.join(' ');
+    const write = writeView(m, t);
     return {
+      ...(write === undefined ? {} : { write }),
       name: servedName(m.id, name),
       title: t.title,
       description: servedDescription(m, t.description),
@@ -55,7 +98,13 @@ export function toolViews(m: Manifest): ToolView[] {
         ...(a.enum === undefined ? {} : { values: a.enum }),
         ...(a.description === undefined ? {} : { description: a.description }),
       })),
-      fields: [...t.fields, ...t.fields.filter((f) => Object.hasOwn(m.lookups ?? {}, f)).map(labelName)],
+      // A write shows no labels.
+      fields: [
+        ...t.fields,
+        ...(t.write === undefined
+          ? t.fields.filter((f) => Object.hasOwn(m.lookups ?? {}, f)).map(labelName)
+          : []),
+      ],
       personalData: t.personalData ?? [],
       storeScope: scope ?? '',
     };
@@ -74,6 +123,8 @@ export function inspection(extension: Extension): object {
     operations: Object.entries(m.operations).map(([name, op]) => ({
       name,
       request: request(op),
+      writes: isWrite(op),
+      ...('rest' in op && op.body !== undefined ? { body: op.body } : {}),
       ...(op.params === undefined ? {} : { params: op.params }),
       ...(op.answer === undefined ? {} : { answer: op.answer }),
       ...('rest' in op && op.search !== undefined ? { search: op.search } : {}),
@@ -85,6 +136,8 @@ export function inspection(extension: Extension): object {
 }
 
 export interface ExtensionDiff {
+  /** Changes to the store that are new, or are not made as before. */
+  readonly writes: ReadonlyArray<{ readonly tool: string; readonly new: boolean; readonly what: string }>;
   readonly tools: {
     readonly added: readonly string[];
     readonly removed: readonly string[];
@@ -139,6 +192,7 @@ export function diffExtensions(from: Extension | undefined, to: Extension): Exte
         ['personal data', o.personalData, t.personalData],
         ['store scope', o.storeScope, t.storeScope],
         ['request', operation(from, o), operation(to, t)],
+        ['what it changes', o.write, t.write],
         ['labels', lookups(from, o), lookups(to, t)],
       ] as const
     ).flatMap(([name, a, b]) => (same(a, b) ? [] : [name]));
@@ -148,7 +202,23 @@ export function diffExtensions(from: Extension | undefined, to: Extension): Exte
     changed.filter((c) => c.what.includes('description') || c.what.includes('arguments')).map((c) => c.name),
   );
 
+  /** One line with all a person approves of a write, so that any difference shows. */
+  const describeWrite = (w: NonNullable<ToolView['write']>): string =>
+    [
+      `${w.request}, in ${w.appliesTo}`,
+      `sends ${w.body.map((b) => `${b.path} (${b.source})`).join(', ')}`,
+      w.before === undefined ? 'shows no present state' : `shows ${w.before.request} first`,
+      ...w.boxes.map((b) => `box: ${b}`),
+      ...(w.irreversible ? ['cannot be taken back'] : []),
+    ].join('; ');
+
   return {
+    writes: after.flatMap((t) => {
+      if (t.write === undefined) return [];
+      const o = old.get(t.name)?.write;
+      if (same(o, t.write)) return [];
+      return [{ tool: t.name, new: o === undefined, what: describeWrite(t.write) }];
+    }),
     tools: {
       added: names.filter((n) => !old.has(n)),
       removed: without([...old.keys()], names),

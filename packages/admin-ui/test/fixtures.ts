@@ -62,10 +62,19 @@ const inspection: ui.Inspection = {
       fields: [H],
       personalData: [H],
       storeScope: H,
+      write: {
+        request: H,
+        appliesTo: H,
+        body: [{ path: H, source: H }],
+        before: { request: H, compare: [H] },
+        boxes: [H],
+        irreversible: true,
+      },
     },
   ],
 };
 const diff: ui.ExtensionDiff = {
+  writes: [{ tool: H, new: true, what: H }],
   tools: { added: [H], removed: [H], changed: [{ name: H, what: [H] }] },
   paths: { added: [H], removed: [H] },
   fields: { added: [H], removed: [H] },

@@ -77,6 +77,7 @@ function describe(ctx: ToolContext, c: Connection) {
       digest: e.digest,
       unavailableTools: e.unavailable,
       reason: e.reason ?? null,
+      writes: e.writes ?? null,
     })),
     suggestedExtensions: (ctx.toolset?.suggested(c) ?? []).map((e) => ({ id: e.id, modules: e.found })),
   };
@@ -94,6 +95,19 @@ function unavailableNotes(name: string, d: ReturnType<typeof describe>): string[
     ...d.extensions
       .filter((e) => e.unavailableTools.length > 0)
       .map((e) => `${name} cannot run: ${e.unavailableTools.join(', ')}. ${e.reason}`),
+  ];
+}
+
+/** Extensions that could change the store and are only reading. */
+function writesOffNote(
+  { name, storeLimit }: Connection,
+  extensions: ReadonlyArray<{ readonly id: string; readonly writes: string | null }>,
+): string[] {
+  const off = extensions.filter((e) => e.writes === 'off').map((e) => e.id);
+  // A person with a limit never writes through an extension, whoever allows it.
+  if (off.length === 0 || storeLimit !== undefined) return [];
+  return [
+    `On ${name} these extensions could also make changes, which is not allowed here, so they only read: ${off.join(', ')}. The person who manages this server decides that.`,
   ];
 }
 
@@ -175,6 +189,7 @@ export const whoami: ToolDefinition = defineTool({
                   : [
                       `${c.name} has extensions: ${d.extensions.map((e) => `${e.id} ${e.version}`).join(', ')}.`,
                     ]),
+                ...writesOffNote(c, d.extensions),
                 ...d.suggestedExtensions.map(
                   (e) =>
                     `The store of ${c.name} has ${e.modules.join(' and ')}, and the extension "${e.id}" can read it. It is off: the owner of this server can add it, see docs/reference/configuration.md.`,

@@ -172,6 +172,38 @@ describe('an extension of a workspace', () => {
     expect((await t.storage.workspaceExtensions.list(s.p.workspace.id))[0]?.digest).toBe(one);
   });
 
+  it('shows the changes of another version apart, and marks them', async () => {
+    const s = await setup();
+    const one = await s.install(CLAIMS);
+    const two = await s.install(
+      CLAIMS.replace('version: 1.0.0', 'version: 1.2.0')
+        .replace(
+          'lookups:',
+          '  close:\n    rest: POST /V1/acme/claims/{id}/close\n    params: { id: { type: integer, argument: claim_id } }\n    body: { reason: { value: done } }\nlookups:',
+        )
+        .concat(
+          '  close_claim:\n    title: Close a claim\n    description: Closes one warranty claim by its id, after a person approved.\n    operation: close\n    storeScope: hidden\n    write: { scope: all, irreversible: true }\n',
+        ),
+    );
+    await s.set(one, null);
+    const diff = (await t.api(t.admin, 'GET', `${s.on}/preview?digest=${two}`)).body;
+    expect(diff.writes).toEqual([
+      {
+        tool: 'acme_warranty_close_claim',
+        new: true,
+        what: 'POST /V1/acme/claims/{id}/close, in the whole store; sends reason (always "done"); shows no present state; cannot be taken back',
+      },
+    ]);
+    const shown = (await t.api(t.admin, 'GET', `/extensions/${two}`)).body;
+    expect(
+      shown.tools.find((x: { name: string }) => x.name === 'acme_warranty_close_claim').write,
+    ).toMatchObject({
+      request: 'POST /V1/acme/claims/{id}/close',
+      body: [{ path: 'reason', source: 'always "done"' }],
+      irreversible: true,
+    });
+  });
+
   it('is refused when the tool list would grow over the limit, by extension or by pack', async () => {
     const s = await setup();
     await t.api(t.admin, 'PATCH', `/workspaces/${s.p.workspace.id}`, { packs: [] });

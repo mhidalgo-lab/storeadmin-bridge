@@ -166,8 +166,8 @@ An owner installs a version, which turns nothing on. It is switched on for a wor
 <!-- check-guide -->
 ```sh
 storeadmin-bridge admin extension install mage-os-rma --remote
-storeadmin-bridge admin extension show mage-os-rma@0.1.0 --remote
-storeadmin-bridge admin workspace extension enable staging mage-os-rma@0.1.0 --yes --remote
+storeadmin-bridge admin extension show mage-os-rma@0.2.0 --remote
+storeadmin-bridge admin workspace extension enable staging mage-os-rma@0.2.0 --yes --remote
 storeadmin-bridge admin grant add --workspace staging --user ada@example.com --extensions mage-os-rma --remote
 ```
 

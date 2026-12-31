@@ -53,6 +53,18 @@ real manifests changed.
 ADR-0013 said that `whoami` would list modules that have endpoints and no extension. The profile has no link between a path
 and its module, so `extension init` lists them instead, from the full schema.
 
+**Writes** (added 2026-12-31, ADR-0014 "Writes")
+
+- A tool that writes is an ordinary write tool of ADR-0023. It is offered only where the connection allows writes and names
+  the extension. The reading tools of the same extension work whether or not it does, and `whoami` says which extensions
+  could write and may not.
+- What customer data hides is not asked for, and the preview says that it is hidden. What the caller sends is always shown.
+  A change to a hidden value between the two looks at the store does not ask the person again, because it is not part of
+  what they were shown.
+- A value of the answer of a write is never shown.
+- `extension check` never sends a write: it looks for the endpoint in the list of the store. `extension test` runs a write
+  through the whole pipeline with invented answers, and the case plays the person.
+
 ## Consequences
 
 - An unpinned file that changes is loaded as it is at the next start. The documentation says to pin what others can change.

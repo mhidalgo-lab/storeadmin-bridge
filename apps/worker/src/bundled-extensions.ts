@@ -18,9 +18,9 @@ export const BUNDLED_EXTENSIONS: readonly ExtensionInfo[] = [
   },
   {
     "id": "mage-os-rma",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "title": "Returns for Mage-OS RMA (unofficial)",
-    "digest": "sha256:c7a74dc9a159252f3b9b61ed4b8bdb39dbbd6dbbb2158e115999d121603dbd98",
+    "digest": "sha256:c12222e9b0bc7ec62265aff4d87de294ce4ceaf620909bb03e5bb8fcc0f0120f",
     "modules": [
       "MageOS_RMA"
     ],
