@@ -1,7 +1,7 @@
 {
   "name": "storeadmin-bridge",
   "displayName": "Store Admin Bridge",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Look up Adobe Commerce and Magento products, orders and stock from Claude Code, and find out why a product is not shown or an order does not move (unofficial, read-only).",
   "author": {
     "name": "Matias Hidalgo",
