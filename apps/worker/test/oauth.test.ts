@@ -16,6 +16,7 @@ import {
   params,
   refresh,
   revoke,
+  wayBack,
 } from '../../../packages/http-app/test/oauth-harness.ts';
 import { ADA, Client, type Panel } from '../../../packages/http-app/test/panel-harness.ts';
 import { D1_COST, SUBREQUESTS } from '../src/plans.ts';
@@ -121,7 +122,7 @@ describe('OAuth on the Worker', () => {
     const answer = await step('approve', (p) =>
       as(p).submit('/oauth/authorize', { request, decision: 'approve' }, { csrf }),
     );
-    const code = params(answer.location).get('code') as string;
+    const code = params(wayBack(answer).location).get('code') as string;
     const pair = await step('code', (p) => exchange(p, { code, verifier: asked.verifier }));
     expect(pair.status).toBe(200);
     const next = await step('refresh', (p) => refresh(p, pair.json.refresh_token));

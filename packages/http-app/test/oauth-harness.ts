@@ -126,6 +126,12 @@ export function authorizePath(challenge: string, o: AuthorizeOptions = {}): stri
 export const field = (html: string, name: string): string =>
   (new RegExp(`name="${name}" value="([^"]*)"`).exec(html)?.[1] ?? '').replace(/&amp;/g, '&');
 
+/** The answer to the form is a page that goes on by itself: `location` is where to. */
+export function wayBack(step: Step): Step {
+  const to = /<meta http-equiv="refresh" content="0;url=([^"]*)"/.exec(step.text)?.[1];
+  return to === undefined ? step : { ...step, location: to.replace(/&amp;/g, '&') };
+}
+
 export interface ConsentPage {
   readonly page: Step;
   readonly verifier: string;
@@ -141,8 +147,8 @@ export async function consent(b: Client, o: AuthorizeOptions = {}): Promise<Cons
   return {
     page,
     verifier,
-    decide: (decision = 'approve', extra = {}) =>
-      b.submit('/oauth/authorize', { request, decision, ...extra }, { csrf }),
+    decide: async (decision = 'approve', extra = {}) =>
+      wayBack(await b.submit('/oauth/authorize', { request, decision, ...extra }, { csrf })),
   };
 }
 
@@ -161,7 +167,7 @@ export async function grant(
   const c = await consent(b, o);
   if (c.page.status !== 200) throw new Error(`consent page answered ${c.page.status}`);
   const post = await c.decide('approve', o.extra);
-  if (post.status !== 303) throw new Error(`consent answered ${post.status}`);
+  if (post.location === null) throw new Error(`consent answered ${post.status}`);
   return { code: params(post.location).get('code') ?? '', verifier: c.verifier };
 }
 

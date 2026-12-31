@@ -143,6 +143,11 @@ export const PROPS = {
     user,
     returnTo: { href: H, label: H },
   } satisfies ui.OAuthErrorPageProps,
+  returnPage: {
+    approved: true,
+    user,
+    returnTo: { href: 'https://app.example/cb?code=a', label: H },
+  },
   appsPage: {
     ...frame,
     items: [

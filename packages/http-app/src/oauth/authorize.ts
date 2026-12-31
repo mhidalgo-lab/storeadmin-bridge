@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // `GET` and `POST /oauth/authorize` (ADR-0020): where a signed-in person decides whether an app may open a workspace.
 // Until the client and its redirect address are verified, a failure is a page. After that it is a page with a link
-// back, so that the server never forwards anybody to an address of a stranger. Only the person's own answer redirects.
+// back, so that the server never forwards anybody to an address of a stranger. Only the person's own answer leads there.
 import {
   type ConsentPageProps,
   CUSTOMER_DATA_FIELD,
@@ -10,6 +10,7 @@ import {
   type OAuthPageError,
   oauthErrorPage,
   REQUEST_FIELD,
+  returnPage,
 } from '@storeadmin-bridge/admin-ui';
 import {
   cimdHost,
@@ -38,7 +39,6 @@ import {
   StorageError,
   type WorkspaceRecord,
 } from '@storeadmin-bridge/storage';
-import { storeUrlProblems } from '../addresses.ts';
 import { appendAudit } from '../audit.ts';
 import { readBody, tookTooLong } from '../http.ts';
 import type { Live } from '../panel/frame.ts';
@@ -85,19 +85,6 @@ function sealedRequest(p: Record<string, unknown> | undefined): SealedRequest | 
   return p as unknown as SealedRequest;
 }
 
-/**
- * The answer to the form redirects to the app, and browsers apply `form-action` to that too. `uri` passed
- * `validateRedirectUri`, so neither its host nor its scheme can add to the policy.
- */
-function formActionSource(uri: string): string {
-  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(uri)?.[1]?.toLowerCase() ?? '';
-  if (scheme !== 'http' && scheme !== 'https') return `${scheme}:`;
-  const url = new URL(uri);
-  if (scheme === 'https') return url.origin;
-  // A policy cannot name an IPv6 address.
-  return url.hostname.startsWith('[') ? 'http:' : `http://${url.hostname}:*`;
-}
-
 export function mountAuthorize(app: OAuthApp, kit: OAuthKit): void {
   const { deps, panel } = kit;
   const { storage, logger } = deps;
@@ -137,6 +124,15 @@ export function mountAuthorize(app: OAuthApp, kit: OAuthKit): void {
       href: errorAt(redirectUri, error, state),
       label: redirectTarget(redirectUri).label,
     });
+
+  const answered = (approved: boolean, href: string, redirectUri: string, live: Live): Response =>
+    html(
+      returnPage({
+        approved,
+        user: who(live),
+        returnTo: { href, label: redirectTarget(redirectUri).label },
+      }),
+    );
 
   const route = (
     method: 'GET' | 'POST',
@@ -184,16 +180,14 @@ export function mountAuthorize(app: OAuthApp, kit: OAuthKit): void {
   }
 
   /**
-   * The operator's list of hosts, asked each time and not only before a fetch: a narrower list also stops a client that
-   * is stored. Self-registered ones have the owner's switch instead.
+   * The operator's list of hosts, asked each time and not only before a fetch: with a narrower list a stored client can
+   * ask no more either. What was approved goes on until it is ended. Self-registered ones have the owner's switch.
    */
   function hostAllowed(clientId: string): boolean {
     if (isDcrClientId(clientId)) return true;
     const host = cimdHost(clientId);
-    if (host === undefined || !clientHostAllowed(host, clientHosts)) return false;
-    // Never this computer or a private address, whatever is allowed for stores.
-    const policy = { testMode: deps.config.testMode, allowedDomains: [], allowPrivateAddresses: false };
-    return storeUrlProblems(clientId, policy).length === 0;
+    // An address or an internal name is no client id at all (`isCimdClientId`), whatever is allowed for stores.
+    return host !== undefined && clientHostAllowed(host, clientHosts);
   }
 
   /** The client of a request: stored, or its document fetched when it is new or stale. */
@@ -207,7 +201,10 @@ export function mountAuthorize(app: OAuthApp, kit: OAuthKit): void {
   ): Promise<OAuthClientRecord | Response> {
     const row = await storage.oauth.clients.byClientId(clientId);
     if (row?.disabledAt !== undefined) return page('client_disabled', live);
-    if (!hostAllowed(clientId)) return page('invalid_client', live);
+    if (!hostAllowed(clientId)) {
+      logger.info('client refused', { requestId, reason: 'host_not_allowed' });
+      return page('invalid_client', live);
+    }
     if (isDcrClientId(clientId)) return row ?? page('invalid_client', live);
     if (row?.staleAt !== undefined && now < row.staleAt) return row;
     const host = cimdHost(clientId) ?? '';
@@ -367,7 +364,7 @@ export function mountAuthorize(app: OAuthApp, kit: OAuthKit): void {
       nonce: newRequestId(deps.random),
     };
     const host = client.kind === 'cimd' ? cimdHost(client.clientId) : undefined;
-    const res = html(
+    return html(
       consentPage({
         ...shown,
         app: {
@@ -384,8 +381,6 @@ export function mountAuthorize(app: OAuthApp, kit: OAuthKit): void {
         },
       }),
     );
-    c.set('formAction', formActionSource(req.redirectUri));
-    return res;
   });
 
   const ended = (): Response =>
@@ -444,7 +439,7 @@ export function mountAuthorize(app: OAuthApp, kit: OAuthKit): void {
         outcome: 'ok',
         ...(access === undefined ? {} : { workspaceId: access.workspace.id }),
       });
-      return redirect(errorAt(redirectUri, 'access_denied', state));
+      return answered(false, errorAt(redirectUri, 'access_denied', state), redirectUri, live);
     }
     if (client.kind === 'dcr' && !(await selfRegistrationOn(storage)))
       return refused('self_registration_off', redirectUri, 'unauthorized_client', state, live);
@@ -491,6 +486,6 @@ export function mountAuthorize(app: OAuthApp, kit: OAuthKit): void {
         ? page('device_cap', live)
         : refused('access_denied', redirectUri, 'access_denied', state, live);
     }
-    return redirect(withQuery(redirectUri, { code, state, iss: kit.origin }));
+    return answered(true, withQuery(redirectUri, { code, state, iss: kit.origin }), redirectUri, live);
   });
 }

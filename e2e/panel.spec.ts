@@ -295,7 +295,7 @@ test('an app asks for access: declined it gets nothing, approved it can call unt
   await expect(grace.getByRole('checkbox')).toHaveCount(0);
   await checkPage(grace);
   await grace.getByRole('button', { name: 'Decline' }).click();
-  await expect(grace).toHaveURL(/\/callback\?/);
+  await expect(grace).toHaveURL(/\/done\?/);
   const declined = new URL(grace.url()).searchParams;
   expect(declined.get('error')).toBe('access_denied');
   expect(declined.get('state')).toBe(first.state);
@@ -304,7 +304,7 @@ test('an app asks for access: declined it gets nothing, approved it can call unt
   const second = askAccess('harbor');
   await grace.goto(second.path);
   await grace.getByRole('button', { name: 'Approve' }).click();
-  await expect(grace).toHaveURL(/\/callback\?/);
+  await expect(grace).toHaveURL(/\/done\?/);
   const approved = new URL(grace.url()).searchParams;
   expect(approved.get('state')).toBe(second.state);
   const exchanged = await fetch(`${env('E2E_BASE_URL')}/oauth/token`, {

@@ -201,39 +201,44 @@ describe('after the client is trusted: a page with a way back', () => {
 });
 
 describe('the consent page and its answer', () => {
-  it('shows what the app gets, allows the redirect in form-action, and redirects the answer with iss', async () => {
+  it('shows what the app gets, and answers with a page that goes on to the app, with iss', async () => {
     const s = await scene();
     const c = await consent(s.ada);
     expect(c.page.status).toBe(200);
     const csp = c.page.res.headers.get('content-security-policy') ?? '';
-    expect(csp).toContain("form-action 'self' https://app.example.test");
+    // Never the address of an app: its further redirects would be held against it too.
+    expect(csp).toContain("form-action 'self';");
     expect(c.page.res.headers.get('cache-control')).toBe('no-store');
     expect(c.page.text).toContain('client.example.test');
     expect(c.page.text).not.toContain('name="customerData"');
     const done = await c.decide();
-    expect(done.status).toBe(303);
+    expect([done.status, done.res.headers.get('cache-control')]).toEqual([200, 'no-store']);
     expect(done.location?.startsWith(`${REDIRECT}?`)).toBe(true);
     const back = params(done.location);
     expect([back.get('state'), back.get('iss')]).toEqual(['st-123', PUBLIC_URL]);
     expect(back.get('code')).toMatch(/^sabc_/);
     expect(await actions(s.p)).toContain('oauth.consent:ok');
     expect(JSON.stringify(await s.p.audit())).not.toContain(back.get('code'));
-    // Other pages keep the policy of the panel.
-    expect((await s.ada.get('/account')).res.headers.get('content-security-policy')).toContain(
-      "form-action 'self';",
-    );
   });
 
-  it.each([
-    ['http://127.0.0.1:8765/cb', 'http://127.0.0.1:*'],
-    ['http://[::1]:8765/cb', 'http:'],
-    ['harbornotes://cb', 'harbornotes:'],
-  ])('names a source for %s', async (redirectUri, source) => {
-    const s = await scene();
-    s.clients.set(CLIENT_ID, { redirect_uris: [redirectUri] });
-    const c = await consent(s.ada, { redirectUri });
-    expect(c.page.status).toBe(200);
-    expect(c.page.res.headers.get('content-security-policy')).toContain(`form-action 'self' ${source}`);
+  it.each(['http://127.0.0.1:8765/cb', 'http://[::1]:8765/cb', 'harbornotes://cb'])(
+    'goes back to %s',
+    async (redirectUri) => {
+      const s = await scene();
+      s.clients.set(CLIENT_ID, { redirect_uris: [redirectUri] });
+      const done = await (await consent(s.ada, { redirectUri })).decide();
+      expect(done.location?.startsWith(`${redirectUri}?code=sabc_`)).toBe(true);
+    },
+  );
+
+  it('says in the log that the list of hosts refused a client, and takes a client id with a query', async () => {
+    const s = await scene({ config: { oauth: { enabled: true, clientHosts: ['other.example.test'] } } });
+    expect((await consent(s.ada)).page.status).toBe(400);
+    expect(s.p.logs.join('\n')).toContain('host_not_allowed');
+    const open = await scene();
+    const clientId = `${CLIENT_ID}?v=2`;
+    open.clients.set(clientId);
+    expect((await consent(open.ada, { clientId })).page.status).toBe(200);
   });
 
   it('a denial goes back with access_denied and makes no device', async () => {
@@ -248,7 +253,7 @@ describe('the consent page and its answer', () => {
     const s = await scene();
     const c = await consent(s.ada);
     expect((await c.decide('maybe')).status).toBe(400);
-    expect((await c.decide()).status).toBe(303);
+    expect((await c.decide()).location).toContain('code=');
     for (const again of ['approve', 'deny']) {
       const res = await c.decide(again);
       expect([res.status, res.location]).toEqual([400, null]);
@@ -329,7 +334,7 @@ describe('the consent page and its answer', () => {
     const again = await (
       await consent(s.ada, { clientId: 'https://client0.example.test/meta.json' })
     ).decide();
-    expect(again.status).toBe(303);
+    expect(again.location).toContain('code=');
   });
 
   it.each([

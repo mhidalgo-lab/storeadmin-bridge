@@ -271,3 +271,10 @@ for what you need, ignore the rest, and read the real documents once before a re
 
 **L-246 A permission given for one address must not serve another.** `SAB_ALLOW_PRIVATE_ADDRESSES` is for stores an owner chose. Read by
 the fetch for client documents too, it would have let a stranger's address reach the private network.
+
+**L-247 `form-action` follows every redirect.** A form whose answer redirects to an app is checked against the policy at each further
+redirect too, in Chromium. An app that sends its answer on to a second address, as VS Code's does, would have failed after Approve
+although every test passed. Answer with a page that goes on by itself.
+
+**L-248 An open form is a way to act as the visitor.** An address that counts failures and takes a plain form can be used by any web page
+to block its visitors, without CORS and without a cookie. Do not count what carries the `Origin` of another site.

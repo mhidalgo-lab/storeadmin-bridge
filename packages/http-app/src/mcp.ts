@@ -50,11 +50,7 @@ import { type AppServices, WINDOW_MS } from './services.ts';
 
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 
-export type AppVariables = {
-  signal: AbortSignal;
-  /** A further `form-action` source of the consent page. */
-  formAction?: string;
-};
+export type AppVariables = { signal: AbortSignal };
 
 /** An SDK error can quote a header or the body of the request: printable ASCII only, and short. */
 function sdkError(error: Error): { name: string; message: string } {
@@ -142,7 +138,7 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
           errorCode: HttpCode.Unauthenticated,
           ...who,
         });
-      if (token !== undefined && (await issuedHere(storage, token))) {
+      if (served && token !== undefined && (await issuedHere(storage, token))) {
         // A token of ours that no longer works is not a failed sign-in (ADR-0020). An access token ends every hour, so
         // only a personal one leaves a row.
         const known =

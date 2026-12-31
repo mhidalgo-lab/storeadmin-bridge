@@ -3,7 +3,8 @@ export const BIDI = '\u202E\u200B\u2066';
 export const HOSTILE = `<script>alert(1)</script>"'><img src=x onerror=alert(2)> javascript:alert(3) ${BIDI}`;
 
 /** What the panel's CSP and our rules forbid, as assertions on a rendered page. */
-export function expectSafe(markup: string): void {
+/** `wayBack`: the one address of an app that the page may lead to. */
+export function expectSafe(markup: string, wayBack?: string): void {
   // Text and attribute values are escaped, so a `<` in the markup always starts a tag.
   for (const tag of markup.replace(/<textarea[^>]*>[\s\S]*?<\/textarea>/g, '').match(/<[a-zA-Z][^>]*>/g) ??
     []) {
@@ -15,7 +16,8 @@ export function expectSafe(markup: string): void {
     if (/\sstyle[\s=>]/i.test(attrs)) throw new Error('style attribute');
     if (/\son[a-z]+[\s=>]/i.test(attrs)) throw new Error('event handler attribute');
     for (const [, url] of tag.matchAll(/\s(?:href|src|action|formaction)="([^"]*)"/g))
-      if (!/^(?:#|\/(?![/\\]))/.test(url ?? '')) throw new Error(`link outside the origin: ${url}`);
+      if (url !== wayBack && !/^(?:#|\/(?![/\\]))/.test(url ?? ''))
+        throw new Error(`link outside the origin: ${url}`);
   }
   if (/<script[^>]*>[^<]/i.test(markup)) throw new Error('script with a body');
   if (/<script>alert|<img /.test(markup.replace(/<textarea[^>]*>[\s\S]*?<\/textarea>/g, '')))

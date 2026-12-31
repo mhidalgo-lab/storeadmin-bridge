@@ -13,7 +13,7 @@ import {
   UnauthorizedError,
 } from '@modelcontextprotocol/client';
 import { describe, expect, it } from 'vitest';
-import { actions, CLIENT_ID, field, RESOURCE, type Scene, scene } from '../oauth-harness.ts';
+import { actions, CLIENT_ID, field, RESOURCE, type Scene, scene, wayBack } from '../oauth-harness.ts';
 
 const LOOPBACK = 'http://127.0.0.1:8765/callback';
 const HOUR = 3_600_000;
@@ -100,8 +100,7 @@ async function approve(s: Scene, url: URL): Promise<URLSearchParams> {
     { request: field(page.text, 'request'), decision: 'approve' },
     { csrf: field(page.text, '_csrf') },
   );
-  expect(done.status).toBe(303);
-  return new URL(done.location ?? '').searchParams;
+  return new URL(wayBack(done).location ?? '').searchParams;
 }
 
 async function connect(s: Scene, provider: MemoryProvider, fetch: Fetch): Promise<Client> {

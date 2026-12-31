@@ -46,6 +46,18 @@ describe('storeUrlProblems', () => {
     expect(storeUrlProblems('https://a.example.com', limited)).toEqual([]);
     expect(storeUrlProblems('https://example.com', limited)).toEqual([]);
     expect(storeUrlProblems('https://badexample.com', limited)).toHaveLength(1);
+    for (const ip of [
+      '64:ff9b:1::a9fe:a9fe',
+      '::ffff:0:127.0.0.1',
+      '2001:0:1::1',
+      '2001:20::1',
+      '3fff::1',
+      '5f00::1',
+      '192.88.99.1',
+    ])
+      expect(isPrivateAddress(ip), ip).toBe(true);
+    for (const ip of ['2001:4860:4860::8888', '2001:200::1', '2606:4700::1111', '64:ff9b::5db8:d822'])
+      expect(isPrivateAddress(ip), ip).toBe(false);
     expect(isPrivateAddress('93.184.216.34')).toBe(false);
     expect(isPrivateAddress('store.example.com')).toBe(false);
   });

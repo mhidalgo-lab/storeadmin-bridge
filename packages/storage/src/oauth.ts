@@ -252,7 +252,7 @@ export function createOAuthStore(driver: SqlDriver, sql: Sql, id: (prefix: strin
 
     async consent(input, now, opts) {
       need(HEX64.test(input.deviceHash) && HEX64.test(input.code.hash), 'oauth.hash');
-      need(input.deviceName.trim().length > 0 && input.deviceName.length <= 100, 'tokens.name');
+      need(input.deviceName.trim().length > 0 && Array.from(input.deviceName).length <= 100, 'tokens.name');
       need(isInt(input.maxLiveDevices) && input.maxLiveDevices > 0, 'tokens.maxLive');
       need(isInt(input.deviceExpiresAt) && isInt(input.code.expiresAt), 'oauth.expiresAt');
       const did = id('tkn');
@@ -413,12 +413,14 @@ export function createOAuthStore(driver: SqlDriver, sql: Sql, id: (prefix: strin
             sql: `UPDATE tokens SET revoked_at = ? WHERE id IN (SELECT t.id ${replayFrom}) AND revoked_at IS NULL`,
             params: [now, ...replayParams],
           },
-          // Sealed pairs of this device whose window is over, or of a device the line above revoked, go now.
+          // Sealed pairs of this device whose window is over, or of a device the line above revoked, go now. So do all
+          // when this rotates: who presents the newest token has it, and an older one must not lead to it any more.
           {
             sql: `UPDATE oauth_tokens SET grace_sealed = NULL WHERE grace_sealed IS NOT NULL
                   AND device_id IN (SELECT device_id FROM oauth_tokens WHERE hash = ? AND client_row_id = ?)
-                  AND (grace_until <= ? OR EXISTS (SELECT 1 FROM tokens t WHERE t.id = oauth_tokens.device_id AND t.revoked_at IS NOT NULL))`,
-            params: [refreshHash, clientRowId, now],
+                  AND (grace_until <= ? OR EXISTS (SELECT 1 FROM tokens t WHERE t.id = oauth_tokens.device_id AND t.revoked_at IS NOT NULL)
+                    OR EXISTS (SELECT 1 ${from}))`,
+            params: [refreshHash, clientRowId, now, ...fromParams],
           },
           insert(pair.accessHash, 'access', pair.accessExpiresAt),
           insert(pair.refreshHash, 'refresh', pair.refreshExpiresAt),
@@ -496,25 +498,39 @@ export function createOAuthStore(driver: SqlDriver, sql: Sql, id: (prefix: strin
           params: [now, max],
         },
         {
+          // An approval nobody can use any more, with no code to redeem and no refresh token to change, is over: it
+          // must not look alive or take one of the places of its person.
+          sql: `UPDATE tokens SET revoked_at = ? WHERE id IN (SELECT d.id FROM tokens d
+                  WHERE d.oauth_client_id IS NOT NULL AND ${deviceLive('d')}
+                    AND NOT EXISTS (SELECT 1 FROM oauth_codes c WHERE c.device_id = d.id AND c.used_at IS NULL AND c.expires_at > ?)
+                    AND NOT EXISTS (SELECT 1 FROM oauth_tokens o WHERE o.device_id = d.id AND o.kind = 'refresh'
+                                    AND o.rotated_at IS NULL AND o.expires_at > ?)
+                  LIMIT ?)`,
+          params: [now, now, now, now, max],
+        },
+        {
           // A used code stays for the retention, so that a late second use still finds it and ends the device.
           sql: `DELETE FROM oauth_codes WHERE hash IN (SELECT c.hash FROM oauth_codes c
                   WHERE c.expires_at < ? OR c.used_at < ? OR ${deviceGone('c')} LIMIT ?)`,
           params: [before, before, before, before, max],
         },
         {
-          // A rotated token stays until its grace has been over for the retention, so a replay still finds it.
+          // A rotated token stays for the retention, and until it would have ended by itself however short that is: its
+          // copy may come back until then, and has to be found.
           sql: `DELETE FROM oauth_tokens WHERE hash IN (SELECT o.hash FROM oauth_tokens o
-                  WHERE o.expires_at < ? OR (o.rotated_at IS NOT NULL AND COALESCE(o.grace_until, o.rotated_at) < ?)
+                  WHERE o.expires_at < ? OR (o.rotated_at IS NOT NULL AND COALESCE(o.grace_until, o.rotated_at) < ? AND o.expires_at <= ?)
                     OR ${deviceGone('o')} LIMIT ?)`,
-          params: [before, before, before, before, max],
+          params: [before, before, now, before, before, max],
         },
         {
-          // Only registered clients that nobody ever consented to (consent sets `last_used_at`).
+          // Registered clients that nobody consented to within a day (consent sets `last_used_at`), and those that have
+          // rested for the retention without a device: many apps register again each time, and there is a cap.
           sql: `DELETE FROM oauth_clients WHERE id IN (SELECT c.id FROM oauth_clients c
-                  WHERE c.kind = 'dcr' AND c.last_used_at IS NULL AND c.created_at < ?
+                  WHERE c.kind = 'dcr' AND ((c.last_used_at IS NULL AND c.created_at < ?)
+                      OR (c.disabled_at IS NULL AND c.last_used_at < ?))
                     AND NOT EXISTS (SELECT 1 FROM tokens t WHERE t.oauth_client_id = c.id)
                   LIMIT ?)`,
-          params: [unusedDcrBefore, max],
+          params: [unusedDcrBefore, before, max],
         },
         {
           // Document clients are cheap to make again: the idle ones without a device go. One fetched a moment ago is
@@ -527,8 +543,8 @@ export function createOAuthStore(driver: SqlDriver, sql: Sql, id: (prefix: strin
           params: [before, max],
         },
       ]);
-      // The first statement clears sealed pairs: it deletes nothing, so it is not counted.
-      return res.slice(1).reduce((n, r) => n + r.changes, 0);
+      // The first two delete nothing, so they are not counted.
+      return res.slice(2).reduce((n, r) => n + r.changes, 0);
     },
   };
 }

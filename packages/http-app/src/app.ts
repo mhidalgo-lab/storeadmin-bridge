@@ -39,13 +39,6 @@ export function createApp(
     // The decoded path, as routing sees it.
     const page = isPanelPath(c.req.path) && (served || c.req.path !== '/oauth/authorize');
     if (panel && page && !c.req.path.startsWith(`${ADMIN_PATH}/`)) withPanelHeaders(c.res);
-    // The consent page also allows the redirect that answers its form.
-    const formAction = c.get('formAction');
-    if (formAction !== undefined)
-      c.res.headers.set(
-        'content-security-policy',
-        PANEL_CSP.replace("form-action 'self'", `form-action 'self' ${formAction}`),
-      );
     if (forAnyOrigin(c.req.path)) addCorsHeaders(c.res.headers);
   });
 

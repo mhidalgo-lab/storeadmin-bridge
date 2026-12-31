@@ -19,7 +19,7 @@ describe('every page', () => {
   for (const name of NAMES) {
     it(`${name}: hostile data stays text`, () => {
       const html = render(name);
-      expectSafe(html);
+      expectSafe(html, name === 'returnPage' ? PROPS.returnPage.returnTo.href : undefined);
       expect(html.startsWith('<!doctype html><html lang="en">')).toBe(true);
       expect(html).toContain('not affiliated with Adobe');
       expect(html).toMatch(/href="\/assets\/panel\.[0-9a-f]{16}\.css"/);

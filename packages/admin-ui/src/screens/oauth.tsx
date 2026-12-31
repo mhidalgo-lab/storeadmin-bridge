@@ -114,10 +114,14 @@ const appName = (app: AppIdentity): string => clean(app.name ?? '', NAME_MAX) ||
 const checkedHost = (app: AppIdentity): string | undefined =>
   app.kind === 'cimd' && app.verifiedHost !== undefined ? clean(app.verifiedHost, 253) : undefined;
 
-/** `<name> (from <host>)`, or `<name> (not verified)`. Plain text. */
+/**
+ * `<name> (from <host>)`, or `<name> (not verified)`. Plain text. A name loses its brackets here, so that it cannot carry
+ * such an ending of its own.
+ */
 export function appLabel(app: AppIdentity): string {
   const host = checkedHost(app);
-  return host === undefined ? `${appName(app)} (not verified)` : `${appName(app)} (from ${host})`;
+  const name = appName({ ...app, name: (app.name ?? '').replace(/[\p{Ps}\p{Pe}]/gu, ' ') });
+  return host === undefined ? `${name} (not verified)` : `${name} (from ${host})`;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -153,7 +157,7 @@ function AppAsking(props: { readonly app: AppIdentity }): JSX.Element {
 
 function returnsTo(target: ReturnTarget): string {
   const label = clean(target.label, 253);
-  if (target.kind === 'loopback') return `an app on this computer (${label})`;
+  if (target.kind === 'loopback') return 'an app on this computer';
   if (target.kind === 'native') return `an app on this device that opens "${label}" links`;
   return label;
 }
@@ -250,6 +254,36 @@ export function consentPage(props: ConsentPageProps): string {
           </Button>
         </div>
       </Form>
+    </Layout>,
+  );
+}
+
+/**
+ * The answer to the form: a page that goes on to the app by itself, with a link for when it cannot. Not a redirect,
+ * because browsers hold every further redirect of the app against our `form-action`, and we cannot know those.
+ */
+export function returnPage(props: {
+  readonly approved: boolean;
+  readonly user: LayoutUser;
+  readonly returnTo: { readonly href: string; readonly label: string };
+}): string {
+  const href = appReturnHref(props.returnTo.href);
+  if (href === undefined) throw new TypeError('not a way back to an app');
+  const title = props.approved ? 'Approved' : 'Declined';
+  return renderPage(
+    <Layout title={title} user={props.user} forwardTo={href}>
+      <PageHeader title={title} />
+      <p>
+        {props.approved
+          ? 'You are going back to the app.'
+          : 'Nothing was shared. You are going back to the app.'}
+      </p>
+      <p>
+        <a class="button button-secondary" href={href} rel="noreferrer">
+          {`Return to ${clean(props.returnTo.label, 253)}`}
+        </a>
+      </p>
+      <p>If the app is open already, you can close this page.</p>
     </Layout>,
   );
 }

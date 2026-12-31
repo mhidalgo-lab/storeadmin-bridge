@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // What one app keeps for the life of the process, shared by its routes: caches of definitions and completed values,
 // and the helpers of the limits. No request data.
+import { TtlCache } from '@storeadmin-bridge/core';
 import type { AppDeps } from './deps.ts';
 import { rateLimited, retryAfterSeconds } from './http.ts';
 import { createRegistries, type Registries } from './registries.ts';
@@ -48,10 +49,14 @@ function failedSignIns(deps: AppDeps): FailedSignIns {
   const mayWrite = writes();
   // Apart, so that refusals which count nothing never use up what counting guesses needs.
   const mayNote = writes();
+  const noted = new TtlCache<true>({ max: 5_000, ttlMs: WINDOW_MS, clock });
   return {
     async once(key) {
       const now = clock.now();
-      return mayNote(now) && (await storage.limits.hit(key, 1, WINDOW_MS, now)).allowed;
+      // Known here already: a repeat must not use up what the first row of another key needs.
+      if (noted.get(key) !== undefined || !mayNote(now)) return false;
+      noted.set(key, true);
+      return (await storage.limits.hit(key, 1, WINDOW_MS, now)).allowed;
     },
     async blocked(address) {
       const bucket = failureBucket(address);

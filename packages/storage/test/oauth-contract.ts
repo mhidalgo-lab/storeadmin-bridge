@@ -552,6 +552,22 @@ export function describeOAuthContract(name: string, make: () => Promise<StorageH
         expect((await auditRows()).items).toHaveLength(1);
       });
 
+      it('gives no grace once the new token was used: an old one does not lead to the newest', async () => {
+        const w = await world();
+        const c = await connect(w);
+        const second = pairOf(80);
+        await s.oauth.rotate(c.pair.refreshHash, w.client.id, second, grace, nowAt);
+        await s.oauth.rotate(second.refreshHash, w.client.id, pairOf(81), grace, nowAt + 1_000);
+        expect(
+          await s.oauth.rotate(c.pair.refreshHash, w.client.id, pairOf(82), grace, nowAt + 2_000),
+        ).toEqual({ outcome: 'invalid' });
+        // The one just replaced still gets its answer again.
+        expect(
+          (await s.oauth.rotate(second.refreshHash, w.client.id, pairOf(83), grace, nowAt + 2_000)).outcome,
+        ).toBe('grace');
+        expect((await s.tokens.get(c.device.id))?.revokedAt).toBeUndefined();
+      });
+
       it('answers invalid, writing nothing, for unknown, access, expired, other-client and dead-device tokens', async () => {
         const w = await world();
         const other = await cimd('https://other.example.test/meta.json');
@@ -930,7 +946,7 @@ export function describeOAuthContract(name: string, make: () => Promise<StorageH
         ).toMatchObject({ outcome: 'replay' });
       });
 
-      it('are cleared by a rotation of the same device once expired, and never inside a live window', async () => {
+      it('are cleared by the next rotation of the same device, and only of that one', async () => {
         const w = await world();
         const c = await connect(w);
         const other = await connect({ ...w, client: await cimd('https://c2.example.test/meta.json') });
@@ -944,23 +960,16 @@ export function describeOAuthContract(name: string, make: () => Promise<StorageH
           nowAt,
         );
         await s.oauth.rotate(pairOf(80).refreshHash, w.client.id, pairOf(82), grace2, nowAt + 1);
-        // Inside the first window nothing is cleared, and the grace answer still works.
-        expect(await blob(c.pair.refreshHash)).toBe(grace.sealed);
-        expect(await blob(pairOf(80).refreshHash)).toBe(grace2.sealed);
-        expect(
-          await s.oauth.rotate(c.pair.refreshHash, w.client.id, pairOf(83), grace, nowAt + 2),
-        ).toMatchObject({ outcome: 'grace', graceSealed: grace.sealed });
-        // At the end of the first window the next rotation clears it, only for its own device.
-        await s.oauth.rotate(pairOf(82).refreshHash, w.client.id, pairOf(84), grace2, grace.until);
+        // The first window is open, but whoever had the second token has its answer: only the last pair stays.
         expect(await blob(c.pair.refreshHash)).toBeUndefined();
-        expect(await blob(pairOf(80).refreshHash)).toBe(grace2.sealed); // until = grace.until + 1
+        expect(await blob(pairOf(80).refreshHash)).toBe(grace2.sealed);
+        expect(await s.oauth.rotate(c.pair.refreshHash, w.client.id, pairOf(83), grace, nowAt + 2)).toEqual({
+          outcome: 'invalid',
+        });
+        await s.oauth.rotate(pairOf(82).refreshHash, w.client.id, pairOf(84), grace2, grace.until);
+        expect(await blob(pairOf(80).refreshHash)).toBeUndefined();
+        expect(await blob(pairOf(82).refreshHash)).toBe(grace2.sealed);
         expect(await blob(other.pair.refreshHash)).toBe(grace.sealed);
-        // A blob is never absent while its window is open (rotation only clears expired ones).
-        const rows = [c.pair.refreshHash, pairOf(80).refreshHash, pairOf(82).refreshHash];
-        for (const h of rows) {
-          const t = await s.oauth.getToken(h);
-          if (t?.graceUntil !== undefined && t.graceUntil > grace.until) expect(t.graceSealed).toBeDefined();
-        }
       });
 
       it('are cleared when the device is revoked: by token, by replay, by client disable, by code reuse, by consent', async () => {
@@ -1034,10 +1043,10 @@ export function describeOAuthContract(name: string, make: () => Promise<StorageH
         expect(await s.oauth.getCode(live.input.code.hash)).toBeUndefined();
         expect(await s.oauth.getCode(unusedCode.code.hash)).toBeUndefined();
         expect(await s.oauth.getToken(live.pair.refreshHash)).toBeDefined();
-        // The rotated refresh token and the old DCR client go once `before` and `unusedDcrBefore` pass them.
+        // The old DCR client goes once `unusedDcrBefore` passes it; the rotated token stays while it could come back.
         const n2 = await s.oauth.purge(T0 + 11 * MIN, grace.until + 1, T0 + 1, 100);
-        expect(n2).toBe(2);
-        expect(await s.oauth.getToken(live.pair.refreshHash)).toBeUndefined();
+        expect(n2).toBe(1);
+        expect(await s.oauth.getToken(live.pair.refreshHash)).toBeDefined();
         expect(await s.oauth.getToken(pairOf(80).refreshHash)).toBeDefined();
         expect(await s.oauth.clients.get(old.id)).toBeUndefined();
         expect(await s.oauth.clients.byClientId('dcr_new')).toBeDefined();
@@ -1097,11 +1106,50 @@ export function describeOAuthContract(name: string, make: () => Promise<StorageH
         await s.oauth.purge(T0 + 2 * DAY, T0, T0 + DAY, 100);
         expect(await s.oauth.clients.get(never.id)).toBeUndefined();
         expect(await s.oauth.clients.get(used.id)).toBeDefined();
+        // Until it has rested for the retention: there is a cap, and nothing else would free its place.
+        await s.oauth.purge(T0 + 3 * DAY, T0 + 2 * DAY, T0 + DAY, 100);
+        expect(await s.oauth.clients.get(used.id)).toBeUndefined();
         // A refused consent does not count as a use.
         const other = await reg('dcr_refused');
         await s.oauth.clients.disable(other.id, T0 + 1);
         await rejectsWith(s.oauth.consent(consentInput({ ...w, client: other }), T0 + MIN), 'conflict');
         expect((await s.oauth.clients.get(other.id))?.lastUsedAt).toBeUndefined();
+      });
+
+      it('ends an approval that nobody can use any more, and frees its place', async () => {
+        const w = await world();
+        const unused = await s.oauth.consent(consentInput(w), T0);
+        await s.oauth.purge(T0 + 4 * MIN, T0 - DAY, T0 - DAY, 100);
+        expect((await s.tokens.get(unused.device.id))?.revokedAt).toBeUndefined();
+        await s.oauth.purge(T0 + 6 * MIN, T0 - DAY, T0 - DAY, 100);
+        expect((await s.tokens.get(unused.device.id))?.revokedAt).toBe(T0 + 6 * MIN);
+
+        const c = await connect(w);
+        const ends = (await s.oauth.getToken(c.pair.refreshHash))?.expiresAt as number;
+        await s.oauth.purge(ends - 1, T0 - DAY, T0 - DAY, 100);
+        expect((await s.tokens.get(c.device.id))?.revokedAt).toBeUndefined();
+        await s.oauth.purge(ends, T0 - DAY, T0 - DAY, 100);
+        expect((await s.tokens.get(c.device.id))?.revokedAt).toBe(ends);
+      });
+
+      it('finds a replay for as long as the token would have lived, however short the retention is', async () => {
+        const w = await world();
+        const c = await connect(w);
+        const ends = (await s.oauth.getToken(c.pair.refreshHash))?.expiresAt as number;
+        const newer = { ...pairOf(970), refreshExpiresAt: ends + DAY };
+        await s.oauth.rotate(c.pair.refreshHash, w.client.id, newer, grace, nowAt);
+        await s.oauth.purge(ends - 1, ends - 1, T0, 100);
+        const late = await s.oauth.rotate(c.pair.refreshHash, w.client.id, pairOf(971), grace, ends - 1);
+        expect(late).toEqual({ outcome: 'replay', deviceId: c.device.id });
+      });
+
+      it('takes a name of 60 characters outside the basic plane', async () => {
+        const w = await world();
+        const { device } = await s.oauth.consent(
+          { ...consentInput(w), deviceName: '\u{1f98a}'.repeat(60) },
+          T0,
+        );
+        expect(Array.from(device.name)).toHaveLength(60);
       });
 
       it('purges idle CIMD clients without a device, keeping used, disabled and device-holding ones', async () => {

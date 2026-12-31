@@ -188,6 +188,75 @@ describe('failed sign-ins and limits', () => {
     expect(await failures(s, () => exchange(s.p, g))).toBe(false);
   });
 
+  it('never blocks a visitor for what a web page sends, and still answers an app in a browser', async () => {
+    const s = await scene();
+    const t = await connectApp(s);
+    const origin = { origin: 'https://evil.example.test' };
+    const bad = {
+      grant_type: 'refresh_token',
+      client_id: CLIENT_ID,
+      refresh_token: `sabr_${'x'.repeat(43)}`,
+    };
+    for (const from of [origin, { origin: 'null' }])
+      expect(await failures(s, () => post(s.p, '/oauth/token', bad, from))).toBe(false);
+    // Nor does it use up what the visitor's own app has.
+    for (let i = 0; i < 125; i++) await post(s.p, '/oauth/token', bad, origin);
+    expect((await post(s.p, '/oauth/token', bad, origin)).status).toBe(429);
+    expect((await refresh(s.p, t.refresh)).status).toBe(200);
+    s.p.advance(61_000);
+    expect((await exchange(s.p, await grant(s.ada), {}, { origin: 'https://app.example.test' })).status).toBe(
+      200,
+    );
+  });
+
+  it('judges a body that was held back by when it arrived', async () => {
+    const s = await scene();
+    const t = await connectApp(s);
+    const text = new URLSearchParams({
+      grant_type: 'refresh_token',
+      client_id: CLIENT_ID,
+      refresh_token: t.refresh,
+    }).toString();
+    let finish = () => {};
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(text.slice(0, 10)));
+        finish = () => {
+          controller.enqueue(new TextEncoder().encode(text.slice(10)));
+          controller.close();
+        };
+      },
+    });
+    const held = s.p.app.request(`${PUBLIC_URL}/oauth/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body,
+      duplex: 'half',
+    } as RequestInit);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect((await refresh(s.p, t.refresh)).status).toBe(200);
+    s.p.advance(31_000);
+    finish();
+    expect((await held).status).toBe(400);
+    expect(await actions(s.p)).toContain('oauth.replay:refused:refresh_reuse');
+  });
+
+  it('without an address, does not let one stranger stop everybody who uses an app', async () => {
+    const s = await scene({ deps: { clientAddress: () => undefined } });
+    const t = await connectApp(s);
+    for (let i = 0; i < 61; i++) await revoke(s.p, 'not-ours');
+    expect((await revoke(s.p, 'not-ours')).status).toBe(429);
+    expect((await refresh(s.p, t.refresh)).status).toBe(200);
+  });
+
+  it('a repeated refusal does not use up the rows of another address', async () => {
+    const s = await scene({ deps: { failureWrites: { burst: 3, perMinute: 1 } } });
+    const from = (ip: string) => post(s.p, '/oauth/token', {}, { 'x-test-ip': ip });
+    for (let i = 0; i < 20; i++) await from('203.0.113.50');
+    await from('203.0.113.51');
+    expect((await actions(s.p)).filter((a) => a.startsWith('oauth.refused'))).toHaveLength(2);
+  });
+
   it('does not count a request that carries no credential', async () => {
     const s = await scene();
     expect(await failures(s, () => post(s.p, '/oauth/token', { grant_type: 'refresh_token' }))).toBe(false);

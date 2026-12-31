@@ -26,7 +26,16 @@ export async function serveFakeApp(): Promise<FakeAppServer> {
       );
       return;
     }
-    res.writeHead(pathname === '/callback' ? 200 : 404, { 'content-type': 'text/html' });
+    // Some apps send the answer on to another address: a policy that only knows the first one would stop that.
+    if (pathname === '/callback') {
+      const { port } = server.address() as AddressInfo;
+      res.writeHead(302, {
+        location: `http://localhost:${port}/done${new URL(req.url ?? '/', 'http://x').search}`,
+      });
+      res.end();
+      return;
+    }
+    res.writeHead(pathname === '/done' ? 200 : 404, { 'content-type': 'text/html' });
     // The icon is named so that the browser does not ask for one.
     res.end('<!doctype html><title>app</title><link rel="icon" href="data:,"><p>Back in the app</p>');
   });

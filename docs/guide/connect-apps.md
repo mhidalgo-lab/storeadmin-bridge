@@ -57,7 +57,8 @@ Such an app is shown as *not verified*. Switch it off again when everybody is co
 ## Look after them
 
 Under **Apps**, owners and admins see every app that was used, with its live connections. An owner can disable one: its connections
-end at once and nobody can approve it until it is enabled again.
+end at once and nobody can approve it until it is enabled again. That is for this app only: to keep its publisher out, leave the host
+out of `SAB_OAUTH_CLIENT_HOSTS`. That list decides who may ask. Apps that are connected already go on until you disable them.
 
 ```
 storeadmin-bridge admin app list
@@ -83,7 +84,7 @@ If you try one, please report it with its version.
 | What you see | Why |
 |---|---|
 | The app asks for a client id, or says that registration is not supported | It registers itself, and that is off: see above |
-| *The app could not be checked* | Its document could not be read, is not valid, or its host is not in `SAB_OAUTH_CLIENT_HOSTS`. The log of the server says which |
+| *The app could not be checked* | Its document could not be read, is not valid, or its host is not in `SAB_OAUTH_CLIENT_HOSTS`. The log of the server says which: `client metadata refused` or `client refused` |
 | *You have no access to this workspace* | You signed in as somebody without a grant, or the address has a typing mistake |
 | The app never reaches the sign-in | The server cannot be reached from the internet, or something in front of it asks for a login: see [Switch it on](#switch-it-on) |
 | *You have 10 devices already* | That is the limit for a person, tokens included. Revoke one under **My devices** |

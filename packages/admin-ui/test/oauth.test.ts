@@ -74,6 +74,28 @@ describe('consent page', () => {
     expect(html).not.toContain('<strong>claude.ai');
   });
 
+  it('gives a name no ending of its own', () => {
+    const label = (name: string) => ui.appLabel({ kind: 'cimd', name, verifiedHost: 'evil.example' });
+    expect(label('Claude (from claude.ai)')).toBe('Claude from claude.ai (from evil.example)');
+    expect(label('Claude \uff08from claude.ai\uff09')).toBe('Claude from claude.ai (from evil.example)');
+  });
+
+  it('goes on to the app by itself and by a link, and only to a way back', () => {
+    const page = (href: string) =>
+      ui.returnPage({
+        approved: true,
+        user: { name: 'Ada', role: 'member', csrf: 'csrf-1' },
+        returnTo: { href, label: 'app.example' },
+      });
+    const html = page('https://app.example/cb?code=a&state="><script>'.replace('"><script>', '%22'));
+    expect(html).toContain(
+      '<meta http-equiv="refresh" content="0;url=https://app.example/cb?code=a&amp;state=%22"',
+    );
+    expect(html).toContain('href="https://app.example/cb?code=a&amp;state=%22"');
+    for (const bad of ['javascript:alert(1)', 'http://app.example/', 'https://a.example/ x'])
+      expect(() => page(bad)).toThrow(TypeError);
+  });
+
   it('describes a return to this computer and to a native app', () => {
     expect(consent({ returnTo: { kind: 'loopback', label: '127.0.0.1' } })).toContain(
       'an app on this computer',

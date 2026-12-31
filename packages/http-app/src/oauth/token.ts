@@ -43,6 +43,8 @@ interface Visit extends Client {
   readonly c: OAuthContext;
   readonly requestId: string;
   readonly now: number;
+  /** Sent by a page of another site. */
+  readonly byPage: boolean;
 }
 
 interface Minted {
@@ -106,14 +108,19 @@ export function mountToken(app: OAuthApp, kit: OAuthKit): void {
     app.post(path, async (c) => {
       const requestId = newRequestId(deps.random);
       try {
-        const v: Visit = { c, requestId, now: deps.clock.now(), ...clientOf(deps, c) };
+        const from = clientOf(deps, c);
+        // A web page can make the browser of a visitor send forms here. What it sends says nothing about the visitor, so
+        // it is never a failed sign-in of their address, and has limits of its own. Nothing here can be guessed.
+        const origin = c.req.header('origin');
+        const byPage = origin !== undefined && origin !== kit.origin;
+        const v: Visit = { c, requestId, now: deps.clock.now(), byPage, ...from };
         // As on every route: an address that guesses gets nothing.
         const blocked = await services.failures.blocked(v.address);
         if (blocked !== undefined) return tooMany(Number(blocked.headers.get('retry-after') ?? 60));
         if (v.bucket !== undefined) {
           const wait = await overLimit(
             deps,
-            'oa-tok-addr',
+            byPage ? 'oa-tok-addr-web' : 'oa-tok-addr',
             v.bucket,
             OAUTH_LIMITS.tokenPerAddressPerMinute,
             WINDOWS.minute,
@@ -136,7 +143,8 @@ export function mountToken(app: OAuthApp, kit: OAuthKit): void {
           return body.problem === 'size'
             ? oauthError('invalid_request', { status: 413, description: 'The body is too large.' })
             : oauthError('invalid_request');
-        return await handle(v, new URLSearchParams(body.text));
+        // The time again: a body that was held back must not be judged by when it began.
+        return await handle({ ...v, now: deps.clock.now() }, new URLSearchParams(body.text));
       } catch (error) {
         logger.error('oauth request failed', {
           requestId,
@@ -147,9 +155,11 @@ export function mountToken(app: OAuthApp, kit: OAuthKit): void {
     });
   };
 
+  const failure = (v: Visit, error: OAuthErrorCode): Promise<void> =>
+    v.byPage ? recordRefusal(kit, error, v, v.requestId) : recordFailure(kit, error, v, v.requestId);
   /** A guess: counted against the address. */
   const guessed = async (v: Visit, error: OAuthErrorCode, basic = false): Promise<Response> => {
-    await recordFailure(kit, error, v, v.requestId);
+    await failure(v, error);
     return oauthError(error, { basic });
   };
   /** Something of ours that no longer works, or a mistake that guesses nothing. */
@@ -179,8 +189,9 @@ export function mountToken(app: OAuthApp, kit: OAuthKit): void {
     const { client } = check;
     const wait = await overLimit(
       deps,
-      'oa-tok-cli',
-      v.bucket === undefined ? client.id : `${client.id}|${v.bucket}`,
+      v.byPage ? 'oa-tok-cli-web' : 'oa-tok-cli',
+      // Without an address, by what was presented: a client id is public, and one count would lock out all its users.
+      `${client.id}|${v.bucket ?? (presented === undefined ? '' : await hashToken(presented))}`,
       OAUTH_LIMITS.tokenPerClientPerMinute,
       WINDOWS.minute,
       v.now,
@@ -294,7 +305,7 @@ export function mountToken(app: OAuthApp, kit: OAuthKit): void {
     const hash = await hashToken(req.token);
     const token = await storage.oauth.getToken(hash);
     // Counted all the same: a public client id with an unknown token.
-    if (token === undefined) await recordFailure(kit, 'invalid_grant', v, v.requestId);
+    if (token === undefined) await failure(v, 'invalid_grant');
     if (token === undefined || token.clientRowId !== client.id) return ok();
     const device = await storage.tokens.get(token.deviceId);
     if (device !== undefined)
