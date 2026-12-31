@@ -2,6 +2,7 @@
 // The extension manifest, version 1 (ADR-0003, ADR-0014). `parseManifest` takes the parsed YAML or JSON of a manifest
 // and refuses anything it does not fully understand. A manifest is data: nothing in it is ever executed.
 import { z } from 'zod';
+import { PLATFORMS, type Platform } from '../commerce/connection.ts';
 import { neutralise } from '../output/envelope.ts';
 import { forTerminal, markHidden } from '../output/hidden.ts';
 import { SECRET_FIELD_RE } from '../registry.ts';
@@ -136,6 +137,15 @@ const manifestSchema = z.strictObject({
     })
     .optional()
     .describe('Used to suggest the extension for a store. Its paths decide whether it works'),
+  platforms: z
+    .array(z.enum(PLATFORMS))
+    .min(1)
+    .max(PLATFORMS.length)
+    .refine((p) => new Set(p).size === p.length, 'names a platform twice')
+    .optional()
+    .describe(
+      'Where it works. Default: self-managed only. saas: Adobe Commerce as a Cloud Service, which has no PHP modules',
+    ),
   operations: z
     .record(NAME, operationSchema)
     .refine((o) => Object.keys(o).length > 0 && Object.keys(o).length <= 40, 'needs 1 to 40 operations'),
@@ -199,6 +209,7 @@ export interface Manifest {
   version: string;
   title: string;
   requires?: Opt<{ modules: string[] }>;
+  platforms?: Opt<Platform[]>;
   operations: Record<string, ManifestOperation>;
   lookups?: Opt<Record<string, { operation: string; key: string; label: string }>>;
   tools: Record<string, ManifestTool>;
@@ -212,7 +223,7 @@ export interface ToolArgument {
 
 /** Paths that hand out or manage access are never an operation, whatever their method. */
 export const DENIED_PATH_RE: RegExp =
-  /^\/V\d\/(?:(?:integration|tfa|passkey|analytics|adminuisdk|applepay|payments-sdk|payments-config)(?:\/|$)|customers\/[^/]+\/password(?:\/|$))/i;
+  /^\/V\d\/(?:(?:integration|tfa|passkey|analytics|adminuisdk|applepay|payments-sdk|payments-config|oauth2ac|webhooks|eventing|oope_\w+)(?:\/|$)|system\/config(?:\/|$)|customers\/[^/]+\/password(?:\/|$))/i;
 const PERSONAL_RE =
   /(?:^|[_.])(?:email|name|firstname|lastname|nickname|phone|telephone|street|address|city|postcode|comment|text|message|ip|dob|taxvat)$/i;
 /** What identifies a person whatever the module is: never searched, nor used as a label, without permission. */
@@ -362,14 +373,25 @@ export type OperationSource = (Omit<RestOperation, 'answer'> | Omit<GraphqlOpera
 };
 
 /** A named operation, ready to run: from an extension, or built in. */
-export type Operation = ManifestOperation & { readonly id: string };
+export type Operation = ManifestOperation & {
+  readonly id: string;
+  /** Where it exists. Absent: on every platform. */
+  readonly platforms?: readonly Platform[];
+};
+
+/** Where an extension works. A PHP module cannot be installed on the Cloud Service, so that one must be named. */
+export const platformsOf = (m: Manifest): readonly Platform[] => m.platforms ?? ['self-managed'];
 
 /** A built-in operation. Throws when the module loads if it breaks a rule that extensions must follow. */
-export function defineOperation(id: string, source: OperationSource): Operation {
+export function defineOperation(
+  id: string,
+  source: OperationSource,
+  platforms?: readonly Platform[],
+): Operation {
   const op = operationSchema.parse(source) as ManifestOperation;
   const problems = operationProblems(op);
   if (problems.length > 0) throw new Error(`${id}: ${problems.join('; ')}`);
-  return Object.freeze({ ...op, id });
+  return Object.freeze({ ...op, id, ...(platforms === undefined ? {} : { platforms }) });
 }
 
 /** What is wrong with an operation. The same rules hold for built-in ones. */

@@ -8,9 +8,17 @@ import { discard, readCapped } from '../http/read.ts';
 import type { FetchLike } from '../outbound.ts';
 import type { Secret } from '../secret.ts';
 import { type SignInResult, signInAdmin, statusError, tokenExpiry } from './admin-login.ts';
-import { type Connection, connectionKey, STORE_VIEW_RE } from './connection.ts';
+import {
+  type Connection,
+  type Credential,
+  connectionKey,
+  fitsPlatform,
+  platformOf,
+  STORE_VIEW_RE,
+} from './connection.ts';
+import { signInIms } from './ims.ts';
 import { encodeQuery, oauthHeader, type Query } from './oauth.ts';
-import { graphqlUrl, restUrl, send } from './send.ts';
+import { graphqlUrl, restHeaders, restUrl, send } from './send.ts';
 
 /** Tokens of admin users who signed in by hand. The host decides where they are kept. */
 export interface SavedLogins {
@@ -39,9 +47,13 @@ export interface GraphqlRequest {
  */
 export class SignInState {
   token: Secret | undefined;
+  /** When it ends, in seconds since 1970, where the token does not hold it. */
+  until: number | undefined;
   /** Tokens the store refused: a saved login that holds one is not used again. */
   dead: string | undefined;
   blocked: Blocked | undefined;
+  /** What Adobe or the store would only say again: not asked until then, so that no call signs in for nothing. */
+  pause: { readonly until: number; readonly error: SabError } | undefined;
   signingIn: Promise<Secret> | undefined;
 }
 
@@ -78,11 +90,20 @@ export interface SessionOptions {
   readonly refusedHint?: string;
 }
 
-const REFUSED_HINT =
-  'Check both in the admin of the store, correct the configuration and restart this server.';
+const REFUSED_HINT = 'Check both where they were made, correct the configuration and restart this server.';
 
 type CallContext = Pick<ToolContext, 'budget' | 'clock' | 'random' | 'limits' | 'signal'>;
 type Blocked = Exclude<SignInResult['kind'], 'token'>;
+/** The kinds that get a token by signing in. */
+type Renewed = Extract<Credential, { kind: 'admin' | 'ims' }>;
+
+/** How long a problem of the Adobe project is not tried again: short, because it is corrected elsewhere. */
+const PAUSE_MS = 60_000;
+const PAUSED: ReadonlySet<string> = new Set([
+  ErrorCode.UpstreamRejected,
+  ErrorCode.UpstreamForbidden,
+  ErrorCode.UpstreamRateLimited,
+]);
 
 /** A token is not used in its last moments: it could expire on the way. */
 const MARGIN_S = 30;
@@ -129,9 +150,10 @@ export class StoreSession {
       const again = NONCE_RE.test(await message(second, ctx));
       return this.#explain(ctx, again);
     }
-    if (this.connection.credential?.kind !== 'admin') return this.#explain(ctx);
+    const kind = this.connection.credential?.kind;
+    if (kind !== 'admin' && kind !== 'ims') return this.#explain(ctx);
 
-    // Admin user: the token may have ended early. A probe tells that from a missing permission. When another call has
+    // The token may have ended early. A probe tells that from a missing permission. When another call has
     // renewed the token meanwhile, the refusal was about the old one.
     if (this.#state.token === used) {
       if (await this.#probe(ctx)) throw missingPermission();
@@ -140,6 +162,8 @@ export class StoreSession {
     const second = await this.#attempt(request, ctx);
     if (second.status !== 401) return second;
     discard(second);
+    // Adobe gives a token to any application; whether the store knows it is another question.
+    if (kind === 'ims' && !(await this.#probe(ctx))) throw this.#paused(unknownToStore(), ctx);
     throw missingPermission();
   }
 
@@ -181,22 +205,36 @@ export class StoreSession {
   ): Promise<Response> {
     let url: string;
     let query: Query;
+    let headers: Record<string, string> = {};
     if (request === 'schema') {
+      if (this.connection.platform === 'saas')
+        throw new SabError(
+          ErrorCode.NotSupported,
+          'Adobe Commerce as a Cloud Service does not publish the endpoints of a store.',
+          { hint: 'See the REST reference of Adobe for them.' },
+        );
       url = `${this.connection.url}/rest/all/schema`;
       query = [['services', 'all']];
     } else {
       if (request.storeView !== undefined && !STORE_VIEW_RE.test(request.storeView)) throw badStoreView();
       url = restUrl(this.connection, request.path, request.storeView);
       query = request.query ?? [];
+      headers = restHeaders(this.connection, request.storeView);
     }
     const authorization = await this.#authorization(url, query, ctx);
     onToken?.(this.#state.token);
     ctx.budget.spend(1);
-    return send(
+    const res = await send(
       query.length === 0 ? url : `${url}?${encodeQuery(query)}`,
-      { method: 'GET', headers: { authorization } },
+      { method: 'GET', headers: { ...headers, authorization } },
       { fetch: this.#o.fetch, timeoutMs: ctx.limits.requestTimeoutMs, signal: ctx.signal },
     );
+    // On the Cloud Service this is about the organization or the role, not about a firewall.
+    if (this.connection.platform === 'saas' && res.status === 403) {
+      discard(res);
+      throw refusedByAdobe();
+    }
+    return res;
   }
 
   async #authorization(url: string, query: Query, ctx: CallContext): Promise<string> {
@@ -204,20 +242,31 @@ export class StoreSession {
     const c = this.connection.credential;
     if (c === undefined)
       throw new SabError(ErrorCode.ConfigMissing, 'This connection has no credential.', {
-        hint: 'Add an integration or an admin user to it.',
+        hint:
+          this.connection.platform === 'saas'
+            ? 'Add the client id, client secret and organization id of an Adobe credential to it.'
+            : 'Add an integration or an admin user to it.',
       });
     if (c.kind === 'oauth')
       return oauthHeader({ method: 'GET', url, query, credential: c, clock: ctx.clock, random: ctx.random });
     if (c.kind === 'bearer') return `Bearer ${c.token.reveal()}`;
-    return `Bearer ${(await this.#adminToken(c.username, c.password, ctx)).reveal()}`;
+    return `Bearer ${(await this.#token(c, ctx)).reveal()}`;
   }
 
   /** Whether anything may be sent for this connection. */
   #checkReady(): void {
-    if (this.connection.platform === 'saas')
-      throw new SabError(ErrorCode.NotSupported, 'Adobe Commerce as a Cloud Service is not supported yet.', {
-        hint: 'Use a store that runs on premises or on Commerce Cloud.',
-      });
+    const { credential, platform, url } = this.connection;
+    if (
+      platformOf(url) !== platform ||
+      (credential !== undefined && !fitsPlatform(credential.kind, platform))
+    )
+      throw new SabError(
+        ErrorCode.ConfigMissing,
+        'This kind of sign-in does not fit the address of the store.',
+        {
+          hint: 'Adobe Commerce as a Cloud Service takes an Adobe credential, and any other store does not.',
+        },
+      );
     // Also for what a guest may see: nothing is sent for a person who has not signed in.
     if (this.connection.personal === true && this.connection.credential === undefined)
       throw new SabError(ErrorCode.SignInRequired, 'You have not signed in to this store yet.', {
@@ -225,32 +274,57 @@ export class StoreSession {
       });
   }
 
-  #usable(token: Secret | undefined, ctx: CallContext): token is Secret {
+  #usable(token: Secret | undefined, ctx: CallContext, until?: number): token is Secret {
     if (token === undefined || token.reveal() === this.#state.dead) return false;
-    const exp = tokenExpiry(token.reveal());
+    const exp = until ?? tokenExpiry(token.reveal());
     return exp === undefined || exp - MARGIN_S > ctx.clock.now() / 1000;
   }
 
-  async #adminToken(username: string, password: Secret | undefined, ctx: CallContext): Promise<Secret> {
-    if (this.#usable(this.#state.token, ctx)) return this.#state.token;
-    const c = this.connection.credential;
+  #paused(error: SabError, ctx: CallContext): SabError {
+    this.#state.pause = { until: ctx.clock.now() + PAUSE_MS, error };
+    return error;
+  }
+
+  async #token(c: Renewed, ctx: CallContext): Promise<Secret> {
+    const { pause } = this.#state;
+    if (pause !== undefined && pause.until > ctx.clock.now()) throw pause.error;
+    if (this.#usable(this.#state.token, ctx, this.#state.until)) return this.#state.token;
+    const until = c.kind === 'ims' ? c.until : undefined;
     const saved =
-      (c?.kind === 'admin' ? c.token : undefined) ?? (await this.#o.savedLogins?.read(this.connection));
-    if (this.#usable(saved, ctx)) {
+      c.token ?? (c.kind === 'admin' ? await this.#o.savedLogins?.read(this.connection) : undefined);
+    if (this.#usable(saved, ctx, until)) {
       this.#state.blocked = undefined;
       this.#state.token = saved;
+      this.#state.until = until;
       return saved;
     }
     if (this.#state.blocked !== undefined) throw this.#blockedError(this.#state.blocked);
-    if (password === undefined) throw this.#blockedError('code-needed');
+    const send = this.#sender(c, ctx);
+    if (send === undefined) throw this.#blockedError('code-needed');
     // One sign-in at a time: calls that arrive meanwhile wait for the same one.
-    this.#progress.signingIn ??= this.#signIn(username, password, ctx).finally(() => {
+    this.#progress.signingIn ??= this.#signIn(send, ctx).finally(() => {
       this.#progress.signingIn = undefined;
     });
     return this.#progress.signingIn;
   }
 
-  async #signIn(username: string, password: Secret, ctx: CallContext): Promise<Secret> {
+  /** What signs in without a person, or undefined when only a person can. */
+  #sender(c: Renewed, ctx: CallContext): (() => Promise<SignInResult>) | undefined {
+    // Not tied to this call's own time limit: other calls may be waiting for it.
+    const o = { fetch: this.#o.fetch, timeoutMs: ctx.limits.requestTimeoutMs };
+    if (c.kind === 'admin') {
+      const { username, password } = c;
+      return password === undefined
+        ? undefined
+        : () => signInAdmin(this.connection, { username, password }, o);
+    }
+    const { clientId, clientSecret } = c;
+    return clientSecret === undefined
+      ? undefined
+      : () => signInIms({ clientId, clientSecret }, { ...o, now: ctx.clock.now() });
+  }
+
+  async #signIn(send: () => Promise<SignInResult>, ctx: CallContext): Promise<Secret> {
     // When there is no answer, the call fails: a password is not sent on a guess.
     const turn = await this.#o.loginTurns?.begin(this.connection);
     if (turn === 'refused') throw this.#blockedError('refused');
@@ -261,16 +335,15 @@ export class StoreSession {
     let refused = false;
     try {
       // Another request may have signed in while this one waited for its turn.
-      if (this.#usable(this.#state.token, ctx)) return this.#state.token;
+      if (this.#usable(this.#state.token, ctx, this.#state.until)) return this.#state.token;
       ctx.budget.spend(1, 'signing in');
-      // Not tied to this call's own time limit: other calls may be waiting for it.
-      const r = await signInAdmin(
-        this.connection,
-        { username, password },
-        { fetch: this.#o.fetch, timeoutMs: ctx.limits.requestTimeoutMs },
-      );
+      const r = await send().catch((e: unknown): never => {
+        const known = this.connection.platform === 'saas' && e instanceof SabError && PAUSED.has(e.code);
+        throw known ? this.#paused(e, ctx) : e;
+      });
       if (r.kind === 'token') {
         this.#state.token = r.token;
+        this.#state.until = r.until;
         return r.token;
       }
       refused = r.kind === 'refused';
@@ -295,7 +368,9 @@ export class StoreSession {
     if (kind === 'refused')
       return new SabError(
         ErrorCode.UpstreamAuth,
-        'The store refused the user name or password. It is not tried again, so the account is not locked.',
+        this.connection.platform === 'saas'
+          ? 'Adobe refused the client id or the client secret. It is not tried again until it is replaced.'
+          : 'The store refused the user name or password. It is not tried again, so the account is not locked.',
         { hint: this.#o.refusedHint ?? REFUSED_HINT },
       );
     return new SabError(ErrorCode.UpstreamAuth, 'The store did not let this admin user sign in.', {
@@ -306,6 +381,7 @@ export class StoreSession {
   #forget(): void {
     this.#state.dead = this.#state.token?.reveal();
     this.#state.token = undefined;
+    this.#state.until = undefined;
   }
 
   /** Whether the store accepts the credential at all: every permission allows the list of modules. */
@@ -351,6 +427,16 @@ const badStoreView = (): SabError =>
 const missingPermission = (): SabError =>
   new SabError(ErrorCode.UpstreamForbidden, 'The credential has no permission for this in the store.', {
     hint: 'Add the permission to the integration, or to the role of the admin user, in the store.',
+  });
+
+const unknownToStore = (): SabError =>
+  new SabError(ErrorCode.UpstreamAuth, 'The store does not accept the token that Adobe gave.', {
+    hint: 'Check that the project in the Adobe Developer Console has the Commerce API and a product profile of this tenant, and that the address names the right tenant.',
+  });
+
+const refusedByAdobe = (): SabError =>
+  new SabError(ErrorCode.UpstreamForbidden, 'Adobe refused this request for the organization or the role.', {
+    hint: 'Check the organization id, and the permissions of the role in the admin of the store.',
   });
 
 /** The message of an error answer, for comparing only: it is never shown. */

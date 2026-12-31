@@ -15,7 +15,9 @@ function fileName(c: Connection): string {
       ? c.credential.username
       : c.credential?.kind === 'oauth'
         ? c.credential.accessToken.reveal()
-        : (c.credential?.token.reveal() ?? '');
+        : c.credential?.kind === 'ims'
+          ? `${c.credential.clientId} ${c.credential.orgId}`
+          : (c.credential?.token.reveal() ?? '');
   const id = createHash('sha256')
     .update(JSON.stringify(['store-profile', c.url, c.credential?.kind ?? '', who]))
     .digest('hex');

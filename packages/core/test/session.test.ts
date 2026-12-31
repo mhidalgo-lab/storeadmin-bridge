@@ -313,12 +313,6 @@ it('reads the expiry of a token, and nothing from one that has none', () => {
     expect(tokenExpiry(t)).toBeUndefined();
 });
 
-it('says that SaaS is not supported yet, without a request', async () => {
-  const t = setup(undefined, () => [200], { platform: 'saas' });
-  await expect(t.get()).rejects.toThrow(code('SAB_NOT_SUPPORTED'));
-  expect(t.sent).toHaveLength(0);
-});
-
 it('finds connections by name, and names the choices when there is no default', () => {
   const one = (name: string): Connection => ({
     name,

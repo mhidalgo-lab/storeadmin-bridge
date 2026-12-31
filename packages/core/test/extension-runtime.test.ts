@@ -169,7 +169,7 @@ describe('switches and requirements', () => {
   it('offer nothing until the connection names the extension, but suggest it when its module is there', async () => {
     const t = await connectExtension({ on: false, profile: { modules: ['Acme_Warranty'] } });
     expect(t.toolset.offered().some((x) => x.pack === 'acme-warranty')).toBe(false);
-    expect(t.toolset.suggested({ ...t.toolset, extensions: [] } as never)).toMatchObject([
+    expect(t.toolset.suggested({ platform: 'self-managed', extensions: [] } as never)).toMatchObject([
       { id: 'acme-warranty', found: ['Acme_Warranty'] },
     ]);
     expect((await t.call('acme_warranty_list_jobs')).text).toContain('add it to the extensions');

@@ -14,7 +14,12 @@ import { type Connection, connectionKey } from './connection.ts';
 import { NO_VIEW_GRAPHQL_RE } from './run.ts';
 import type { StoreSession } from './session.ts';
 
-export const PRODUCTS = ['Adobe Commerce', 'Magento Open Source', 'Mage-OS'] as const;
+export const PRODUCTS = [
+  'Adobe Commerce',
+  'Magento Open Source',
+  'Mage-OS',
+  'Adobe Commerce as a Cloud Service',
+] as const;
 const SOURCES = ['version', 'modules', 'endpoints', 'graphql'] as const;
 export type ProfileSource = (typeof SOURCES)[number];
 
@@ -182,8 +187,11 @@ export async function readProfile(
   /** Takes a slot of the shared limits, for one request at a time. When it refuses, there was no look. */
   slot?: () => Promise<() => Promise<void>>,
   /** False: the list of endpoints is never read, and none is kept. */
-  endpoints = true,
+  wantsEndpoints = true,
 ): Promise<StoreProfile> {
+  // The Cloud Service documents neither a version nor a list of endpoints, and its GraphQL is another one.
+  const saas = session.connection.platform === 'saas';
+  const endpoints = wantsEndpoints && !saas;
   const now = ctx.clock.now();
   const problems: StoreProfile['problems'] = {};
   const ask = async <T>(source: ProfileSource, read: () => Promise<T>): Promise<T | undefined> => {
@@ -198,9 +206,9 @@ export async function readProfile(
     }
   };
   const readers = [
-    () => ask('version', () => readVersion(session, ctx)),
+    async () => (saas ? undefined : ask('version', () => readVersion(session, ctx))),
     () => ask('modules', () => readModules(session, ctx)),
-    () => ask('graphql', () => readGraphql(session, ctx)),
+    async () => (saas ? undefined : ask('graphql', () => readGraphql(session, ctx))),
   ] as const;
   const [version, modules, graphql] =
     slot === undefined
@@ -228,7 +236,9 @@ export async function readProfile(
     v: 1,
     checkedAt: now,
     endpointsAt,
-    product: productOf(version?.name, version?.edition, modules) ?? previous?.product,
+    product: saas
+      ? 'Adobe Commerce as a Cloud Service'
+      : (productOf(version?.name, version?.edition, modules) ?? previous?.product),
     version: version?.version ?? previous?.version,
     modules: modules ?? previous?.modules,
     reads,
@@ -252,8 +262,8 @@ export async function readProfile(
   return next;
 }
 
-/** Whether there is anything to ask: a supported platform, and a credential. */
-export const canConnect = (c: Connection): boolean => c.platform !== 'saas' && c.credential !== undefined;
+/** Whether there is anything to ask with. */
+export const canConnect = (c: Connection): boolean => c.credential !== undefined;
 
 /** Keeps profiles between runs. It holds what the store runs, so only the user of the server may read it. */
 export interface ProfileCache {

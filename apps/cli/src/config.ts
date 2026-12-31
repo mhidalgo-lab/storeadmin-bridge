@@ -13,12 +13,14 @@ import {
   type Credential,
   DEFAULT_CONCURRENCY,
   DEFAULT_LIMITS,
+  fitsPlatform,
+  imsProblem,
   type Limits,
   MAX_CONCURRENCY,
   normaliseStoreUrl,
   PACK_NAME_RE,
   PLATFORMS,
-  type Platform,
+  platformOf,
   Secret,
   STORE_VIEW_RE,
 } from '@storeadmin-bridge/core';
@@ -44,6 +46,9 @@ const CONNECTION_KEYS = [
   'SAB_BEARER_TOKEN',
   'SAB_ADMIN_USERNAME',
   'SAB_ADMIN_PASSWORD',
+  'SAB_IMS_CLIENT_ID',
+  'SAB_IMS_CLIENT_SECRET',
+  'SAB_IMS_ORG_ID',
   'SAB_STORE_VIEW',
   'SAB_PACKS',
   'SAB_CUSTOMER_DATA',
@@ -113,6 +118,8 @@ interface Draft {
   readonly bearer: string | undefined;
   readonly username: string | undefined;
   readonly password: string | undefined;
+  /** Of an Adobe OAuth Server-to-Server credential (ADR-0022). */
+  readonly ims: Readonly<Record<'client_id' | 'client_secret' | 'org_id', string | undefined>>;
   readonly storeView: string | undefined;
   readonly packs: readonly string[] | undefined;
   readonly extensions?: readonly string[] | undefined;
@@ -129,7 +136,12 @@ function connectionFrom(d: Draft): Connection {
   if (!present(d.url)) throw new ConfigError(`${d.at('url')} is missing.`);
   const url = normaliseStoreUrl(d.url);
   if ('problem' in url) throw new ConfigError(`${d.at('url')} ${url.problem}.`);
-  const platform: Platform = oneOf(d.at('platform'), d.platform, PLATFORMS, 'self-managed');
+  // The address decides it. The setting may only say the same.
+  const platform = platformOf(url.url);
+  if (oneOf(d.at('platform'), d.platform, PLATFORMS, platform) !== platform)
+    throw new ConfigError(
+      `${d.at('platform')} does not fit the address, which is ${platform === 'saas' ? 'one' : 'not one'} of Adobe Commerce as a Cloud Service (https://<server>.api.commerce.adobe.com/<tenant id>).`,
+    );
   if (d.storeView !== undefined && !STORE_VIEW_RE.test(d.storeView))
     throw new ConfigError(`${d.at('store_view')} must be the code of a store view, such as "default".`);
   if (d.packs?.some((p) => !PACK_NAME_RE.test(p)))
@@ -141,9 +153,15 @@ function connectionFrom(d: Draft): Connection {
       `${d.at('packs')} has an unknown pack: ${unknown.join(', ')}. Packs: ${packs.join(', ')}.`,
     );
   const credential = credentialFrom(d);
-  if (credential === undefined && platform !== 'saas' && d.mayWait !== true)
+  if (credential === undefined && d.mayWait !== true)
     throw new ConfigError(
-      `The connection "${d.name}" has no credential: set the four values of an integration, or an admin user name.`,
+      `The connection "${d.name}" has no credential: set ${platform === 'saas' ? 'the client id, client secret and organization id of an Adobe credential' : 'the four values of an integration, or an admin user name'}.`,
+    );
+  if (credential !== undefined && !fitsPlatform(credential.kind, platform))
+    throw new ConfigError(
+      platform === 'saas'
+        ? `The connection "${d.name}" is on Adobe Commerce as a Cloud Service, which only takes an Adobe credential: ${d.at('client_id')}, ${d.at('client_secret')} and ${d.at('org_id')}.`
+        : `The connection "${d.name}" has an Adobe credential, which is only for Adobe Commerce as a Cloud Service.`,
     );
   return {
     name: d.name,
@@ -160,9 +178,33 @@ function connectionFrom(d: Draft): Connection {
 function credentialFrom(d: Draft): Credential | undefined {
   const oauth = Object.entries(d.oauth);
   const given = oauth.filter(([, v]) => present(v));
-  const kinds = [given.length > 0, present(d.bearer), present(d.username) || present(d.password)];
+  const ims = Object.entries(d.ims);
+  const imsGiven = ims.filter(([, v]) => present(v));
+  const kinds = [
+    given.length > 0,
+    present(d.bearer),
+    present(d.username) || present(d.password),
+    imsGiven.length > 0,
+  ];
   if (kinds.filter(Boolean).length > 1)
     throw new ConfigError(`The connection "${d.name}" has more than one kind of credential: keep one.`);
+  if (imsGiven.length > 0) {
+    const missing = ims.filter(([, v]) => !present(v)).map(([k]) => d.at(k));
+    if (missing.length > 0)
+      throw new ConfigError(`An Adobe credential needs three values. Missing: ${missing.join(', ')}.`);
+    const value = (k: keyof Draft['ims']) => (d.ims[k] as string).trim();
+    const problem = imsProblem(value('client_id'), value('org_id'));
+    if (problem === 'clientId')
+      throw new ConfigError(`${d.at('client_id')} is not the client id of an Adobe credential.`);
+    if (problem === 'orgId')
+      throw new ConfigError(`${d.at('org_id')} must be an organization id, which ends in @AdobeOrg.`);
+    return {
+      kind: 'ims',
+      clientId: value('client_id'),
+      orgId: value('org_id'),
+      clientSecret: new Secret(value('client_secret')),
+    };
+  }
   if (given.length > 0) {
     const missing = oauth.filter(([, v]) => !present(v)).map(([k]) => d.at(k));
     if (missing.length > 0)
@@ -191,6 +233,9 @@ function credentialFrom(d: Draft): Credential | undefined {
 const ENV_NAME: Readonly<Record<string, string>> = {
   username: 'SAB_ADMIN_USERNAME',
   password: 'SAB_ADMIN_PASSWORD',
+  client_id: 'SAB_IMS_CLIENT_ID',
+  client_secret: 'SAB_IMS_CLIENT_SECRET',
+  org_id: 'SAB_IMS_ORG_ID',
 };
 
 function fromEnv(env: Env): Connection[] {
@@ -211,6 +256,11 @@ function fromEnv(env: Env): Connection[] {
       bearer: env['SAB_BEARER_TOKEN'],
       username: env['SAB_ADMIN_USERNAME'],
       password: env['SAB_ADMIN_PASSWORD'],
+      ims: {
+        client_id: env['SAB_IMS_CLIENT_ID'],
+        client_secret: env['SAB_IMS_CLIENT_SECRET'],
+        org_id: env['SAB_IMS_ORG_ID'],
+      },
       storeView: present(env['SAB_STORE_VIEW']) ? env['SAB_STORE_VIEW'] : undefined,
       packs: present(env['SAB_PACKS']) ? env['SAB_PACKS'].split(',').map((p) => p.trim()) : undefined,
       customerData:
@@ -328,6 +378,7 @@ function fromFile(
       'platform',
       'integration',
       'admin',
+      'ims',
       'store_view',
       'packs',
       'extensions',
@@ -338,15 +389,20 @@ function fromFile(
     const oauthKeys = ['consumer_key', 'consumer_secret', 'access_token', 'access_token_secret'] as const;
     const integration = part('integration', [...oauthKeys, 'bearer_token']);
     const admin = part('admin', ['username', 'password']);
+    const ims = part('ims', ['client_id', 'client_secret', 'org_id']);
     const hidden = (group: string, fields: Fields, key: string) =>
       secret(`${where}.${group}.${key}`, fields[key], env, used);
-    const username = text(`${where}.admin.username`, admin['username']);
+    /** What is no secret may be written in the file. */
+    const plain = (group: string, fields: Fields, key: string) => {
+      const v = text(`${where}.${group}.${key}`, fields[key]);
+      return v !== undefined && REFERENCE_RE.test(v) ? hidden(group, fields, key) : v;
+    };
     if (c['customer_data'] !== undefined && typeof c['customer_data'] !== 'boolean')
       throw new ConfigError(`${where}.customer_data must be true or false.`);
     return connectionFrom({
       name,
       at: (p) =>
-        `${where}.${(oauthKeys as readonly string[]).includes(p) ? 'integration.' : /^(?:username|password)$/.test(p) ? 'admin.' : ''}${p}`,
+        `${where}.${(oauthKeys as readonly string[]).includes(p) ? 'integration.' : /^(?:username|password)$/.test(p) ? 'admin.' : /^(?:client_id|client_secret|org_id)$/.test(p) ? 'ims.' : ''}${p}`,
       url: text(`${where}.url`, c['url']),
       platform: c['platform'],
       oauth: {
@@ -356,9 +412,13 @@ function fromFile(
         access_token_secret: hidden('integration', integration, 'access_token_secret'),
       },
       bearer: hidden('integration', integration, 'bearer_token'),
-      username:
-        username !== undefined && REFERENCE_RE.test(username) ? hidden('admin', admin, 'username') : username,
+      username: plain('admin', admin, 'username'),
       password: hidden('admin', admin, 'password'),
+      ims: {
+        client_id: plain('ims', ims, 'client_id'),
+        client_secret: hidden('ims', ims, 'client_secret'),
+        org_id: plain('ims', ims, 'org_id'),
+      },
       storeView: text(`${where}.store_view`, c['store_view']),
       packs: names(`${where}.packs`, c['packs'], 'pack names, such as [catalog]'),
       extensions: names(`${where}.extensions`, c['extensions'], 'ids of extensions'),

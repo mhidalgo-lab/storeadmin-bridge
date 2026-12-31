@@ -11,11 +11,12 @@ start, so a typing mistake is never ignored.
 | `SAB_CONSUMER_KEY`, `SAB_CONSUMER_SECRET`, `SAB_ACCESS_TOKEN`, `SAB_ACCESS_TOKEN_SECRET` | An integration (recommended). In the store's admin: System > Extensions > Integrations |
 | `SAB_BEARER_TOKEN` | An integration token used alone. Stores refuse this by default |
 | `SAB_ADMIN_USERNAME`, `SAB_ADMIN_PASSWORD` | An admin user. The password may be left out: `login` then asks for it |
+| `SAB_IMS_CLIENT_ID`, `SAB_IMS_CLIENT_SECRET`, `SAB_IMS_ORG_ID` | An Adobe OAuth Server-to-Server credential, for [Adobe Commerce as a Cloud Service](../guide/cloud-service.md) only. Experimental |
 | `SAB_STORE_VIEW` | Code of the store view to use when a question names none |
 | `SAB_PACKS` | Packs to turn on, separated by commas. Default: the [first table below](#packs). A list replaces it, so name those too |
 | `SAB_EXTENSIONS` | Extensions to turn on, separated by commas: ids of those that come with the package, or full paths of files. A path with a comma needs `SAB_CONFIG`. See [Extensions](#extensions) |
 | `SAB_CUSTOMER_DATA` | `true` shows personal data of customers. Default `false` |
-| `SAB_PLATFORM` | `self-managed` (default) or `saas`, which is not supported yet |
+| `SAB_PLATFORM` | Not needed: the address says it. `self-managed` or `saas`; a value that does not fit the address stops the start |
 
 Use one kind of credential. `storeadmin-bridge doctor` checks it, and the [guide](../guide/getting-started.md) lists the
 permissions to give.
@@ -37,7 +38,7 @@ These are off until you name them, because each one makes the tool list longer a
 |---|---|
 | `inventory` | `list_sources`, `list_low_stock` |
 | `promotions` | `search_price_rules`, `get_price_rule`, `search_coupons`. Shows coupon codes, which work like money |
-| `content` | `search_content`, `get_content`: CMS pages and blocks |
+| `content` | `search_content`, `get_content`: CMS pages and blocks. Not on Adobe Commerce as a Cloud Service |
 | `customers` | `search_customers`, `get_customer`, `list_customer_groups`. Names, e-mail and addresses only with `SAB_CUSTOMER_DATA` |
 | `b2b` | `search_companies`, `get_company`, `list_shared_catalogs`, `search_quotes`. Adobe Commerce with B2B |
 | `returns` | `search_returns`, `get_return`. Adobe Commerce; for Mage-OS use the extension `mage-os-rma` |
@@ -100,6 +101,12 @@ connections:
     admin: { username: jane, password: "${LOCAL_ADMIN_PASSWORD}" }
     store_view: default
     customer_data: true
+  cloud:                                   # Adobe Commerce as a Cloud Service, experimental
+    url: https://na1.api.commerce.adobe.com/<tenant id>
+    ims:
+      client_id: <client id>
+      client_secret: ${CLOUD_CLIENT_SECRET}
+      org_id: <organization id>@AdobeOrg
 ```
 
 Other keys: `platform`, and `bearer_token` under `integration`. Without `default`, and with several stores, a call must

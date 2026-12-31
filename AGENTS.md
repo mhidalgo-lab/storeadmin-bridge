@@ -42,9 +42,10 @@ pnpm smoke:docker  # builds the image and tests it (skips without Docker locally
    a secret: wrap it in `Secret`.
 6. **stdout is the protocol.** Logs go to stderr through the redacting logger.
 7. **Outbound requests only through `outbound.ts`**, only to configured stores. No redirects followed; responses capped
-   before parsing. Two more paths exist: sign-in, to the hosts of the enabled identity providers only
-   (`packages/auth/src/identity/http.ts`, ADR-0019), and the documents that describe OAuth clients
-   (`packages/auth/src/oauth/client-fetch.ts`, ADR-0020).
+   before parsing. Three more paths exist: sign-in, to the hosts of the enabled identity providers only
+   (`packages/auth/src/identity/http.ts`, ADR-0019), the documents that describe OAuth clients
+   (`packages/auth/src/oauth/client-fetch.ts`, ADR-0020), and
+   Adobe's token address, which is fixed (`packages/core/src/commerce/ims.ts`, ADR-0022).
 8. **Every upstream string goes inside the envelope** (ADR-0009). Use `shapeResult`.
 9. **Declared cost is a ceiling** (ADR-0010): the most upstream requests one call makes, retries excluded.
 10. **Every tool declares its `storeScope`** (ADR-0003), so a person limited to some stores never sees another one.

@@ -13,7 +13,14 @@ import { Secret } from '../secret.ts';
 import { parseInput } from '../server.ts';
 import type { ToolDefinition, ToolOutput } from '../tool.ts';
 import { storeViews } from '../tools/shared.ts';
-import { labelName, type ManifestOperation, type RestOperation, servedName, shownName } from './manifest.ts';
+import {
+  labelName,
+  type ManifestOperation,
+  platformsOf,
+  type RestOperation,
+  servedName,
+  shownName,
+} from './manifest.ts';
 import { extensionPack } from './runtime.ts';
 import { type Extension, readYaml } from './text.ts';
 
@@ -77,7 +84,7 @@ export interface FixtureReport {
 
 /** Whether a REST path, with or without a store view, is this template. */
 const pathOf = (rest: string): RegExp =>
-  new RegExp(`^/rest(?:/[A-Za-z]\\w*)?${rest.slice(4).replace(/\{\w+\}/g, '[^/]+')}$`);
+  new RegExp(`^(?:/rest(?:/[A-Za-z]\\w*)?|/invented)${rest.slice(4).replace(/\{\w+\}/g, '[^/]+')}$`);
 
 const literals = (rest: string): number => rest.split('/').filter((s) => !s.startsWith('{')).length;
 
@@ -172,9 +179,22 @@ async function runCase(
     [
       {
         name: 'fixtures',
-        url: 'https://store.example.com',
-        platform: 'self-managed',
-        credential: { kind: 'bearer', token: new Secret('invented-token') },
+        ...(platformsOf(extension.manifest).includes('self-managed')
+          ? {
+              url: 'https://store.example.com',
+              platform: 'self-managed',
+              credential: { kind: 'bearer', token: new Secret('invented-token') },
+            }
+          : {
+              url: 'https://fixtures.api.commerce.adobe.com/invented',
+              platform: 'saas',
+              credential: {
+                kind: 'ims',
+                clientId: 'invented-client',
+                orgId: 'INVENTED@AdobeOrg',
+                token: new Secret('invented-adobe-token'),
+              },
+            }),
         customerData: test.customer_data,
         extensions: [extension.manifest.id],
       },

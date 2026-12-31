@@ -101,6 +101,12 @@ export async function init(args: readonly string[], { env, io, fetch }: Extensio
     );
     return 2;
   }
+  if (config.connections.find((c) => c.name === name)?.platform === 'saas') {
+    io.err(
+      'A draft is made from the REST schema of a store, which Adobe Commerce as a Cloud Service does not publish. Start by hand: docs/guide/extensions.md.',
+    );
+    return 2;
+  }
   const host = createHost(config, env, createLogger({ level: 'error' }), { ...(fetch ? { fetch } : {}) });
   const session = host.contextFor().stores.session(name);
   const ctx: Look = {

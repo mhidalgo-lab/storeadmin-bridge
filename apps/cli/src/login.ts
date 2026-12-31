@@ -39,7 +39,12 @@ export async function login(name: string | undefined, deps: LoginDeps): Promise<
     if (connection === undefined) return fail(`There is no such connection. Connections: ${names}.`, 2);
     const credential = connection.credential;
     if (credential?.kind !== 'admin')
-      return fail('This connection uses an integration: it needs no login.', 2);
+      return fail(
+        credential?.kind === 'ims'
+          ? 'This connection uses an Adobe credential: it needs no login.'
+          : 'This connection uses an integration: it needs no login.',
+        2,
+      );
     if (!(deps.interactive ?? process.stdin.isTTY))
       return fail('Run this in a terminal: it asks questions.', 2);
 

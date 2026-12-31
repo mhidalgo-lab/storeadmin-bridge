@@ -13,6 +13,7 @@ import {
   Profiles,
   Toolset,
 } from '../../src/index.ts';
+import { fakeSaas } from './fake-saas.ts';
 import { type FakeReply, type FakeRequest, fakeStore, type Handler, search } from './fake-store.ts';
 import { testContext } from './index.ts';
 import { PACK_FIXTURES } from './packs/index.ts';
@@ -451,13 +452,15 @@ export async function connectShop(
     connection?: Partial<Connection>;
     now?: string;
     context?: Partial<ToolContext>;
+    /** On Adobe Commerce as a Cloud Service. */
+    saas?: boolean;
   } = {},
 ): Promise<ConnectedShop> {
   const inner = shopHandler(options.shop ?? shopData());
-  const { session, requests } = fakeStore((r) => options.extra?.(r) ?? inner(r), {
-    packs: BUILT_IN_PACKS.map((p) => p.id),
-    ...options.connection,
-  });
+  const handler: Handler = (r) => options.extra?.(r) ?? inner(r);
+  const over = { packs: BUILT_IN_PACKS.map((p) => p.id), ...options.connection };
+  const { session, requests } =
+    options.saas === true ? fakeSaas(handler, { over }) : fakeStore(handler, over);
   const stores: Stores = {
     connections: [session.connection],
     defaultName: 'fake',

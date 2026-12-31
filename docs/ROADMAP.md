@@ -21,9 +21,9 @@
 | **5** | Identity + admin panel | Sign-in; install, configure and toggle extensions in the browser | v0.5 |
 | **6** | OAuth 2.1 | claude.ai, mobile and IDE clients connect with OAuth | v0.6 |
 | **7** | Tool breadth | Optional packs (inventory, promotions, content, B2B, returns), composite reports | v0.7 |
-| **8** | Cloud Service (SaaS) | Connect Adobe Commerce as a Cloud Service stores. Built from the documentation, marked experimental until checked on a real tenant | next minor when ready |
-| **9** | Opt-in writes | Order comments, shipments, stock, price and content changes: previewed, approved, audited; also from extensions | v0.8 |
-| **10** | Code extensions, power features | TypeScript extensions for multi-call logic; cache, deep links, doctor, keychain, telemetry | v0.9 |
+| **8** | Cloud Service (SaaS) | Connect Adobe Commerce as a Cloud Service stores. Built from the documentation, marked experimental until checked on a real tenant | v0.8, experimental |
+| **9** | Opt-in writes | Order comments, shipments, stock, price and content changes: previewed, approved, audited; also from extensions | v0.9 |
+| **10** | Code extensions, power features | TypeScript extensions for multi-call logic; cache, deep links, doctor, keychain, telemetry | v0.10 |
 | **11** | Hardening + launch | Threat-model review, external review, docs site, support policy | **v1.0** |
 
 ```mermaid
@@ -54,7 +54,7 @@ Phase 8 blocks nothing: without a SaaS tenant it ships as experimental, or waits
 
 Phases 0 to 7 are released. One item of them is open: trying real clients against a server on the internet (P6-03).
 
-Phases 0 to 7 have task files. Later phases get theirs when they start, so they can use what was learned.
+Phases 0 to 8 have task files. Later phases get theirs when they start, so they can use what was learned.
 
 ### Phase 0: Foundations and spikes
 
@@ -155,12 +155,13 @@ Phases 0 to 7 have task files. Later phases get theirs when they start, so they 
 
 | ID | Task | Priority | Depends on |
 |---|---|---|---|
-| P8-01 | Research from Adobe's published SaaS API reference: which operations of each pack exist there | medium | P1-06 |
-| P8-02 | IMS server-to-server credentials, with completed tokens cached | medium | P8-01 |
-| P8-03 | URL shape, `Store` header, fake SaaS store for tests | medium | P8-02 |
-| P8-04 | Packs and extensions declare the platforms they support; others are not offered | medium | P8-01 |
-| P8-05 | Release marked experimental | medium | P8-03, P8-04 |
-| P8-06 | Verification on a real tenant (blocked until there is access) | medium | P8-05 |
+| P8-01 | [Research from Adobe's published SaaS API reference: which operations of each pack exist there](tasks/phase-8/P8-01-research-saas-api.md) | medium | P1-06 |
+| P8-02 | [IMS server-to-server credentials, with completed tokens cached](tasks/phase-8/P8-02-ims-credentials.md) | medium | P8-01 |
+| P8-03 | [URL shape, `Store` header, fake SaaS store for tests](tasks/phase-8/P8-03-address-header-fake-store.md) | medium | P8-02 |
+| P8-04 | [Packs and extensions declare the platforms they support; others are not offered](tasks/phase-8/P8-04-platforms.md) | medium | P8-01 |
+| P8-05 | [Release marked experimental](tasks/phase-8/P8-05-experimental-release.md) | medium | P8-02, P8-03, P8-04, P8-07 |
+| P8-06 | [Verification on a real tenant (blocked until there is access)](tasks/phase-8/P8-06-real-tenant.md) | medium | P8-05 |
+| P8-07 | [Members sign in with their Adobe ID](tasks/phase-8/P8-07-adobe-id-sign-in.md) | medium | P8-02, P8-03 |
 
 ### Phase 9: Opt-in writes
 

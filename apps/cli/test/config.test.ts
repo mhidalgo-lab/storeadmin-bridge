@@ -67,8 +67,44 @@ describe('environment', () => {
     expect(loadConfig({ ...URL_, ...empty }).connections[0]?.credential).toBeUndefined();
   });
 
-  it('knows SaaS, which needs no credential yet', () => {
-    expect(loadConfig({ ...URL_, SAB_PLATFORM: 'saas' }).connections[0]?.platform).toBe('saas');
+  const SAAS = { SAB_URL: 'https://na1.api.commerce.adobe.com/AbC123/' };
+  const IMS = {
+    SAB_IMS_CLIENT_ID: 'client-id-1',
+    SAB_IMS_CLIENT_SECRET: 'secret-1',
+    SAB_IMS_ORG_ID: 'ORG00001@AdobeOrg',
+  };
+
+  it('knows a Cloud Service store by its address', () => {
+    for (const more of [{}, { SAB_PLATFORM: 'saas' }]) {
+      const c = loadConfig({ ...SAAS, ...IMS, ...more });
+      expect(c.connections[0]).toMatchObject({
+        url: 'https://na1.api.commerce.adobe.com/AbC123',
+        platform: 'saas',
+        credential: { kind: 'ims', clientId: 'client-id-1', orgId: 'ORG00001@AdobeOrg' },
+      });
+      expect(JSON.stringify(c)).not.toContain('secret-1');
+    }
+    expect(loadConfig(SAAS).connections[0]?.credential).toBeUndefined();
+  });
+
+  it.each<[string, Env, RegExp]>([
+    [
+      'a platform the address denies',
+      { ...URL_, ...OAUTH, SAB_PLATFORM: 'saas' },
+      /SAB_PLATFORM does not fit/,
+    ],
+    ['the other way round', { ...SAAS, ...IMS, SAB_PLATFORM: 'self-managed' }, /SAB_PLATFORM does not fit/],
+    ['an integration there', { ...SAAS, ...OAUTH }, /only takes an Adobe credential: SAB_IMS_CLIENT_ID/],
+    ['an Adobe credential elsewhere', { ...URL_, ...IMS }, /only for Adobe Commerce as a Cloud Service/],
+    ['half a credential', { ...SAAS, ...IMS, SAB_IMS_ORG_ID: '' }, /Missing: SAB_IMS_ORG_ID\./],
+    ['a bad organization', { ...SAAS, ...IMS, SAB_IMS_ORG_ID: 'secret-1' }, /SAB_IMS_ORG_ID must be/],
+    ['a bad client id', { ...SAAS, ...IMS, SAB_IMS_CLIENT_ID: 'secret-1\nx: y' }, /SAB_IMS_CLIENT_ID is not/],
+    ['an address without a tenant', { ...IMS, SAB_URL: 'https://na1.api.commerce.adobe.com' }, /tenant id/],
+    ['an address with /V1', { ...IMS, SAB_URL: `${SAAS.SAB_URL}V1` }, /tenant id/],
+  ])('refuses %s', (_what, env, message) => {
+    const text = problem(env);
+    expect(text).toMatch(message);
+    expect(text).not.toMatch(/key-1|secret-1|token-1/);
   });
 
   it.each<[string, Env, RegExp]>([
@@ -85,6 +121,21 @@ describe('environment', () => {
     expect(text).toMatch(message);
     expect(text).not.toMatch(/key-1|secret-1|token-1/);
   });
+});
+
+it('reads an Adobe credential from the file, with the secret only as a reference', () => {
+  const yaml = (secret: string) => `
+connections:
+  cloud:
+    url: https://na1.api.commerce.adobe.com/AbC123
+    ims: { client_id: client-id-1, client_secret: "${secret}", org_id: "\${ORG}" }
+`;
+  const env = { CLOUD_SECRET: 'secret-1', ORG: 'ORG00001@AdobeOrg' };
+  const c = loadConfig({ ...env, SAB_CONFIG: file(yaml('${CLOUD_SECRET}')) }).connections[0];
+  expect(c?.credential).toMatchObject({ kind: 'ims', clientId: 'client-id-1', orgId: 'ORG00001@AdobeOrg' });
+  expect(problem({ ...env, SAB_CONFIG: file(yaml('secret-1')) })).toMatch(
+    /cloud\.ims\.client_secret must be a ref/,
+  );
 });
 
 describe('file', () => {

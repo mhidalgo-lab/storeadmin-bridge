@@ -4,6 +4,7 @@
 // the connection of each call.
 
 import { type Connection, connectionKey } from './commerce/connection.ts';
+import { onPlatform } from './commerce/platform.ts';
 import { canConnect, hasModule, hasOperation, type Profiles } from './commerce/profile.ts';
 import type { Stores } from './commerce/stores.ts';
 import { ErrorCode, SabError } from './errors.ts';
@@ -12,7 +13,7 @@ import { CORE_PACK } from './registry.ts';
 import type { ToolDefinition } from './tool.ts';
 
 /** Why a tool cannot be used on a connection. */
-export type Missing = 'pack-off' | 'not-in-store' | 'not-supported' | 'not-granted';
+export type Missing = 'pack-off' | 'other-platform' | 'not-in-store' | 'not-supported' | 'not-granted';
 
 /** A tool that cannot be narrowed is not for a person with a limit (ADR-0017). */
 const hiddenFrom = (tool: ToolDefinition, connection: Connection): boolean =>
@@ -87,6 +88,7 @@ export class Toolset {
     if (!canConnect(connection) && !(connection.personal === true && connection.credential === undefined))
       return 'not-supported';
     if (!this.#o.registry.packOn(tool.pack, connection)) return 'pack-off';
+    if (!tool.needs.every((op) => onPlatform(op, connection.platform))) return 'other-platform';
     const profile = this.#o.profiles?.get(connectionKey(connection));
     // A store lists its REST paths but not its GraphQL queries: for those the modules decide.
     const modules = this.#o.registry.pack(tool.pack)?.extension?.modules ?? [];
@@ -101,6 +103,12 @@ export class Toolset {
     const why = this.missing(tool, connection);
     if (why === undefined || why === 'not-supported') return;
     if (why === 'not-granted') throw toolNotGranted();
+    if (why === 'other-platform')
+      throw new SabError(
+        ErrorCode.NotSupported,
+        `This tool does not work on the platform of "${connection.name}".`,
+        { hint: this.#because(tool.pack, connection) },
+      );
     throw why === 'pack-off'
       ? new SabError(
           ErrorCode.NotSupported,
@@ -123,7 +131,13 @@ export class Toolset {
 
   /** The likely reason why the store lacks something: its list of modules is complete, whatever the permissions. */
   #because(pack: string, connection: Connection): string {
-    const modules = this.#o.registry.pack(pack)?.extension?.modules ?? [];
+    const of = this.#o.registry.pack(pack);
+    const { platform } = connection;
+    if (of?.tools.some((t) => t.needs?.some((op) => !onPlatform(op, platform))))
+      return platform === 'saas'
+        ? `Adobe Commerce as a Cloud Service does not have what ${of.extension === undefined ? 'the pack' : 'the extension'} "${pack}" reads.`
+        : `${of.extension === undefined ? 'The pack' : 'The extension'} "${pack}" is only for Adobe Commerce as a Cloud Service.`;
+    const modules = of?.extension?.modules ?? [];
     const profile = this.#o.profiles?.get(connectionKey(connection));
     const has = modules.map((m) => hasModule(profile, m));
     if (modules.length > 0 && has.every((h) => h === false))
@@ -139,9 +153,7 @@ export class Toolset {
   ): ReadonlyArray<ExtensionInfo & { readonly unavailable: readonly string[]; readonly reason?: string }> {
     return this.#o.registry.packs().flatMap((p) => {
       if (p.extension === undefined || !this.packOn(p.id, connection)) return [];
-      const unavailable = p.tools
-        .filter((t) => this.missing(t, connection) === 'not-in-store')
-        .map((t) => t.name);
+      const unavailable = p.tools.filter((t) => this.#cannotRun(t, connection)).map((t) => t.name);
       return [
         {
           ...p.extension,
@@ -157,14 +169,17 @@ export class Toolset {
     const profile = this.#o.profiles?.get(connectionKey(connection));
     return (this.#o.available ?? []).flatMap((e) => {
       const found = e.modules.filter((m) => hasModule(profile, m) === true);
-      return found.length === 0 || connection.extensions?.includes(e.id) ? [] : [{ ...e, found }];
+      const fits = e.platforms.includes(connection.platform);
+      return found.length === 0 || !fits || connection.extensions?.includes(e.id) ? [] : [{ ...e, found }];
     });
   }
 
   /** Built-in packs that are off and that this store could use, as far as is known (ADR-0021). */
   packsOff(connection: Connection): Pack[] {
     const profile = this.#o.profiles?.get(connectionKey(connection));
-    if (profile?.reads === undefined) return [];
+    // The Cloud Service lists no endpoints: there the platform decides, once a look has worked.
+    if (connection.platform === 'saas' ? profile?.modules === undefined : profile?.reads === undefined)
+      return [];
     return this.#o.registry
       .packs()
       .filter(
@@ -172,7 +187,9 @@ export class Toolset {
           p.extension === undefined &&
           !this.packOn(p.id, connection) &&
           p.tools.some(
-            (t) => !hiddenFrom(t, connection) && (t.needs ?? []).every((op) => hasOperation(profile, op)),
+            (t) =>
+              !hiddenFrom(t, connection) &&
+              (t.needs ?? []).every((op) => onPlatform(op, connection.platform) && hasOperation(profile, op)),
           ),
       );
   }
@@ -185,10 +202,15 @@ export class Toolset {
       .map((p) => p.id);
   }
 
+  #cannotRun(tool: ToolDefinition, connection: Connection): boolean {
+    const why = this.missing(tool, connection);
+    return why === 'not-in-store' || why === 'other-platform';
+  }
+
   /** The tools of packs that are on, but that this store cannot run. */
   unavailable(connection: Connection): string[] {
     return this.possible()
-      .filter((t) => this.missing(t, connection) === 'not-in-store')
+      .filter((t) => this.#cannotRun(t, connection))
       .map((t) => t.name);
   }
 }
