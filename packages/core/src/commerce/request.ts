@@ -12,10 +12,10 @@ import { fieldsParam } from './answer.ts';
 import { percentEncode } from './oauth.ts';
 
 /**
- * Two are ours only, not of the manifest format. `under`: a category path and everything below it. `null`: the field has no
- * value, for a field declared with `eq`; the value of the filter is not used.
+ * Two are ours only, not of the manifest format. `under`: a category path and everything below it. `blank`: the field has
+ * no value, or the one given, which stands for none (such as `no_selection` for an image). For a field declared with `eq`.
  */
-export type Condition = 'eq' | 'in' | 'gteq' | 'lteq' | 'like' | 'under' | 'null';
+export type Condition = 'eq' | 'in' | 'gteq' | 'lteq' | 'like' | 'under' | 'blank';
 
 export interface Filter {
   readonly field: string;
@@ -123,7 +123,12 @@ const literal = (v: string): string => v.replace(/[\\%_]/g, '\\$&');
 
 /** The filters of one group, of which one must match: `[value, condition]`. */
 function alternatives(f: Filter): Array<[string, string]> {
-  if (f.condition === 'null') return [['1', 'null']];
+  // Alone it may be empty, which `text` refuses elsewhere.
+  if (f.condition === 'blank')
+    return [
+      ['1', 'null'],
+      [f.value === '' ? '' : filterValue(f), 'eq'],
+    ];
   const value = filterValue(f);
   return f.condition === 'under'
     ? [
@@ -160,7 +165,7 @@ function searchQuery(
     const needed =
       f.condition === 'under'
         ? (['eq', 'like'] as const)
-        : f.condition === 'null'
+        : f.condition === 'blank'
           ? (['eq'] as const)
           : [f.condition];
     if (!Object.hasOwn(declared, f.field) || !needed.every((c) => declared[f.field]?.includes(c)))

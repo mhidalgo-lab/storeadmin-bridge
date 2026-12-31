@@ -153,6 +153,46 @@
     {
       "q": "Is order 000000012 on hold or in payment review?",
       "tool": "diagnose_order"
+    },
+    {
+      "q": "Which products have no image or description?",
+      "tool": "report_catalog_quality"
+    },
+    {
+      "q": "How good is the content of our catalogue? Find gaps",
+      "tool": "report_catalog_quality"
+    },
+    {
+      "q": "How many products are missing a weight?",
+      "tool": "report_catalog_quality"
+    },
+    {
+      "q": "Which orders are late or stuck right now?",
+      "tool": "report_orders_at_risk"
+    },
+    {
+      "q": "Give me an overview of orders at risk",
+      "tool": "report_orders_at_risk"
+    },
+    {
+      "q": "Do any of our cart price rules conflict with each other?",
+      "tool": "report_promotion_conflicts"
+    },
+    {
+      "q": "Are there active promotions that are already past their end date?",
+      "tool": "report_promotion_conflicts"
+    },
+    {
+      "q": "Which discounts add up by accident?",
+      "tool": "report_promotion_conflicts"
+    },
+    {
+      "q": "What is different for SKU MUG-1 between the German and the French store view?",
+      "tool": "compare_store_views"
+    },
+    {
+      "q": "Is a translation missing for this product in some store view?",
+      "tool": "compare_store_views"
     }
   ]
 }

@@ -86,6 +86,9 @@ function like(pattern: string, text: string): boolean {
   return reach[chars.length] === true;
 }
 
+/** A store can search products by these, although a product lists only the ones that have a value. */
+const PRODUCT_ATTRIBUTES = new Set(['description', 'short_description', 'image', 'weight', 'price']);
+
 export function search(rows: readonly Row[], q: URLSearchParams): FakeReply {
   let found = [...rows];
   const key = (g: number, f: number, k: string) => `searchCriteria[filterGroups][${g}][filters][${f}][${k}]`;
@@ -100,6 +103,10 @@ export function search(rows: readonly Row[], q: URLSearchParams): FakeReply {
     const name = field === 'entity_id' && !(field in r) ? 'id' : field;
     if (name in r) return [r[name]];
     // A name of the store's own for a nested field.
+    if (PRODUCT_ATTRIBUTES.has(name) && 'custom_attributes' in r) {
+      const custom = r['custom_attributes'] as Array<{ attribute_code: string; value: unknown }>;
+      return [custom.find((a) => a.attribute_code === name)?.value];
+    }
     const nested = name.split('.').reduce<unknown>((v, k) => (v as Row | undefined)?.[k], r);
     return nested === undefined ? undefined : [nested];
   };
