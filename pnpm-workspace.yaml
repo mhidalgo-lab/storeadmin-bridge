@@ -19,3 +19,5 @@ strictPeerDependencies: true
 overrides:
   # Only for the Images binding of a local Worker, which we do not use. Its libraries are LGPL and large.
   miniflare>sharp: '-'
+  # miniflare pins 8.23.1, which has four denial-of-service advisories. Remove when it moves to 8.23.4 or later.
+  miniflare>ws: 8.23.4
