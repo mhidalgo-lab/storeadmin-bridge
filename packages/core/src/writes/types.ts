@@ -64,7 +64,7 @@ export interface WriteSpec {
   readonly prepare: (input: Record<string, unknown>, ctx: ToolContext) => Promise<PreparedWrite>;
   readonly planCost: number;
   readonly readBackCost: number;
-  /** `needs` holds several write operations of which the plan picks one: the store has to offer one of them. */
+  /** The write operations in `needs` are alternatives: a store needs one of them, and the plan picks it. */
   readonly alternatives?: true;
 }
 

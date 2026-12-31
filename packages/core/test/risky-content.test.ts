@@ -37,8 +37,8 @@ describe('riskyContent', () => {
   });
 
   it.each([
-    '<p>Read our JavaScript: the good parts. Turn on the lamp = light.</p>',
-    '<a href="https://example.com/online=1">online</a>',
+    '<p>Read about JavaScript and its good parts. Turn on the lamp = light.</p>',
+    '<a href="https://example.com/?online=1">online</a>',
     '<style>p { color: red }</style><img src="a.png" alt="scripts and frames">',
     'A single { brace } and {one}',
     'online = true, on sale = good',
@@ -70,5 +70,35 @@ describe('riskyContent', () => {
 
   it('sees a second copy', () => {
     expect(riskyContent('<p onclick="a()">', '<p onclick="a()"><b onclick="a()">')).toEqual([HANDLER]);
+  });
+});
+
+describe('what a new text brings that can act', () => {
+  it.each<[string, string[]]>([
+    ['<p>Plain <b>text</b> about a mug, on sale = good.</p>', []],
+    ['<script>alert(1)</script>', [SCRIPT]],
+    ['<SCRIPT src=//x.example/a.js>', [SCRIPT]],
+    ['<a href="javascript:alert(1)">x</a>', [SCRIPT]],
+    ['<a href="jav&#x61;script&colon;alert(1)">x</a>', [SCRIPT]],
+    ['<a href="java\nscript:alert(1)">x</a>', [SCRIPT]],
+    ['<iframe src="https://x.example"></iframe>', [FRAME]],
+    ['<object data=x></object>', [FRAME]],
+    ['<img src=x onerror=alert(1)>', [HANDLER]],
+    ['<svg/onload="go()">', [HANDLER]],
+    ['<p>{{block id="footer"}}</p>', [DIRECTIVE]],
+    ['{{unclosed', [DIRECTIVE]],
+    ['<img onload=a()> {{var x}}', [HANDLER, DIRECTIVE]],
+  ])('%j', (text, expected) => {
+    expect(riskyContent('', text)).toEqual(expected);
+  });
+
+  it('counts only what was not there before', () => {
+    const before = '<p>{{media url="a.png"}}</p><script>one()</script>';
+    expect(riskyContent(before, `${before}<p>more</p>`)).toEqual([]);
+    expect(riskyContent(before, '<p>{{media url="a.png"}}</p>')).toEqual([]);
+    expect(riskyContent(before, '<p>{{media url="b.png"}}</p>')).toEqual([DIRECTIVE]);
+    expect(riskyContent(before, '<script>two()</script>')).toEqual([SCRIPT]);
+    // A second copy is new too.
+    expect(riskyContent(before, `${before}<script>one()</script>`)).toEqual([SCRIPT]);
   });
 });

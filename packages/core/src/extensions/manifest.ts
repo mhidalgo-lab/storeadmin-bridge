@@ -6,6 +6,7 @@ import { PLATFORMS, type Platform } from '../commerce/connection.ts';
 import { neutralise } from '../output/envelope.ts';
 import { forTerminal, markHidden } from '../output/hidden.ts';
 import { SECRET_FIELD_RE } from '../registry.ts';
+import { isShownAsSent } from '../writes/common.ts';
 
 export const MANIFEST_API_VERSION = 'storeadmin-bridge/v1';
 
@@ -52,6 +53,37 @@ const paramSchema = z
   ])
   .describe('A path parameter, a query-string parameter or a GraphQL variable');
 
+const BODY_PATH = /^[A-Za-z_]\w{0,39}(?:\.[A-Za-z_]\w{0,39}){0,3}$/;
+const MAX_BODY_FIELDS = 20;
+/** Of a text that a write sends: the longest it may be, and what it is when the manifest does not say. */
+const MAX_WRITE_TEXT = 5_000;
+export const DEFAULT_WRITE_TEXT = 200;
+const ENUM = z
+  .array(z.string().regex(/^[\w-]{1,40}$/))
+  .min(1)
+  .max(20);
+
+const sent = {
+  argument: NAME.optional().describe('Name of the tool argument. Default: the path with _ for the dots'),
+  description: LINE(200).optional(),
+  optional: z.boolean().optional().describe('The argument may be left out, and then the key is not sent'),
+};
+const bodyFieldSchema = z
+  .union([
+    z.strictObject({
+      value: z
+        .union([z.string().max(500), z.number(), z.boolean()])
+        .describe('A constant: sent as it is written here'),
+    }),
+    z.strictObject({
+      type: z.enum(['string', 'integer', 'number', 'boolean']),
+      maxLength: z.number().int().min(1).max(MAX_WRITE_TEXT).optional().describe('Only for a string'),
+      ...sent,
+    }),
+    z.strictObject({ enum: ENUM, ...sent }),
+  ])
+  .describe('One key of the body of a write: from an argument of the tool, or a constant');
+
 const answerSchema = z
   .strictObject({
     format: z
@@ -81,9 +113,13 @@ const restSchema = z.strictObject({
     .string()
     .max(200)
     .regex(
-      /^GET \/V[1-9]\/[A-Za-z0-9_-]+(?:\/(?:[A-Za-z0-9_-]+|\{[A-Za-z]\w*\}))*$/,
-      'must be "GET /V1/name/...", and the name cannot be a parameter',
+      /^(?:GET|POST|PUT) \/V[1-9]\/[A-Za-z0-9_-]+(?:\/(?:[A-Za-z0-9_-]+|\{[A-Za-z]\w*\}))*$/,
+      'must be "GET /V1/name/...", "POST ..." or "PUT ...", and the name cannot be a parameter',
     ),
+  body: z
+    .record(z.string().regex(BODY_PATH, 'must be a key of the body, nested with dots'), bodyFieldSchema)
+    .optional()
+    .describe('Only for POST and PUT, where it is required: every key that is sent, by its path'),
   search: z
     .record(FIELD, z.array(z.enum(CONDITIONS)).min(1))
     .optional()
@@ -115,9 +151,41 @@ const toolSchema = z.strictObject({
   title: LINE(40),
   description: z.string().min(30).max(600).describe('What it is for, and which neighbouring tool it is not'),
   operation: NAME,
-  fields: z.array(FIELD).min(1).max(60).describe('The only fields that are ever shown'),
+  fields: z
+    .array(FIELD)
+    .max(60)
+    .default([])
+    .describe('The only fields that are ever shown. For a write, those of write.before'),
   personalData: z.array(FIELD).max(60).optional().describe('Hidden unless the project allows customer data'),
   storeScope: scopeSchema,
+  write: z
+    .strictObject({
+      scope: z
+        .enum(['all', 'store_view'])
+        .describe(
+          'Where the change is made: in the whole store, or in the store view of the argument store_view',
+        ),
+      before: NAME.optional().describe(
+        'The reading operation that shows the present state. Without it only a POST that creates something',
+      ),
+      compare: z
+        .record(z.string().regex(BODY_PATH), FIELD)
+        .optional()
+        .describe('Which key of the body changes which field of before'),
+      confirm: z
+        .array(
+          z.strictObject({
+            title: LINE(120).describe('What the person confirms in a box of its own'),
+            when: NAME.optional().describe('Only when this boolean argument is true'),
+          }),
+        )
+        .min(1)
+        .max(5)
+        .optional(),
+      irreversible: z.boolean().optional().describe('It cannot be taken back: a box of its own says so'),
+    })
+    .optional()
+    .describe('Required, and only allowed, when the operation is a POST or PUT'),
 });
 
 const manifestSchema = z.strictObject({
@@ -186,8 +254,26 @@ interface OperationParts {
   params?: Opt<Record<string, ManifestParam>>;
   answer?: Opt<ManifestAnswer>;
 }
+export type BodyField =
+  | { value: string | number | boolean }
+  | {
+      type: 'string' | 'integer' | 'number' | 'boolean';
+      maxLength?: Opt<number>;
+      argument?: Opt<string>;
+      description?: Opt<string>;
+      optional?: Opt<boolean>;
+    }
+  | { enum: string[]; argument?: Opt<string>; description?: Opt<string>; optional?: Opt<boolean> };
+export interface ManifestWrite {
+  scope: 'all' | 'store_view';
+  before?: Opt<string>;
+  compare?: Opt<Record<string, string>>;
+  confirm?: Opt<Array<{ title: string; when?: Opt<string> }>>;
+  irreversible?: Opt<boolean>;
+}
 export interface RestOperation extends OperationParts {
   rest: string;
+  body?: Opt<Record<string, BodyField>>;
   search?: Opt<Record<string, Array<'eq' | 'in' | 'gteq' | 'lteq' | 'like'>>>;
   sort?: Opt<string[]>;
 }
@@ -202,6 +288,7 @@ export interface ManifestTool {
   fields: string[];
   personalData?: Opt<string[]>;
   storeScope: 'global' | 'hidden' | { filter: string } | { check: string } | { param: string };
+  write?: Opt<ManifestWrite>;
 }
 export interface Manifest {
   apiVersion: 'storeadmin-bridge/v1';
@@ -215,8 +302,11 @@ export interface Manifest {
   tools: Record<string, ManifestTool>;
 }
 
+/** Whether an operation changes something: a POST or PUT of an extension. */
+export const isWrite = (op: ManifestOperation): boolean => 'rest' in op && !op.rest.startsWith('GET ');
+
 export interface ToolArgument {
-  readonly type: 'string' | 'integer' | 'string[]';
+  readonly type: 'string' | 'integer' | 'number' | 'boolean' | 'string[]';
   readonly required: boolean;
   readonly enum?: readonly string[];
 }
@@ -270,13 +360,19 @@ export const isList = (op: ManifestOperation): boolean =>
 export type ArgumentTarget =
   | { readonly param: string }
   | { readonly field: string; readonly condition: (typeof CONDITIONS)[number] }
+  | { readonly body: string }
   | 'paging';
 export interface PlannedArgument extends ToolArgument {
   readonly target: ArgumentTarget;
   readonly description?: string;
+  /** Of a text in a body. */
+  readonly maxLength?: number;
 }
 
-/** The arguments a tool gets from its operation: parameters, then search fields. The manifest never lists them. */
+/**
+ * The arguments a tool gets from its operation: parameters, then search fields or keys of the body. The manifest never
+ * lists them.
+ */
 export function argumentPlan(op: ManifestOperation): Map<string, PlannedArgument> {
   const out = new Map<string, PlannedArgument>();
   const add = (name: string, arg: PlannedArgument) => {
@@ -300,6 +396,16 @@ export function argumentPlan(op: ManifestOperation): Map<string, PlannedArgument
     if (conditions.includes('in')) search('string[]', 'in');
     else if (conditions.includes('eq')) search('string', 'eq');
     for (const c of ['gteq', 'lteq', 'like'] as const) if (conditions.includes(c)) search('string', c);
+  }
+  for (const [path, f] of Object.entries(('rest' in op ? op.body : undefined) ?? {})) {
+    if ('value' in f) continue;
+    add(f.argument ?? shownName(path), {
+      ...('enum' in f ? { type: 'string', enum: f.enum } : { type: f.type }),
+      required: f.optional !== true,
+      target: { body: path },
+      ...(f.description === undefined ? {} : { description: f.description }),
+      ...('maxLength' in f && f.maxLength !== undefined ? { maxLength: f.maxLength } : {}),
+    });
   }
   if (isList(op)) {
     add('limit', { type: 'integer', required: false, target: 'paging' });
@@ -400,7 +506,9 @@ export function operationProblems(op: ManifestOperation): string[] {
   const fail = (what: string) => problems.push(what);
   const params = Object.entries(op.params ?? {});
   if ('rest' in op) {
-    const path = op.rest.slice(4);
+    const path = op.rest.slice(op.rest.indexOf(' ') + 1);
+    if (isWrite(op)) writeProblems(op, fail);
+    else if (op.body !== undefined) fail('only a POST or PUT has a body');
     if (DENIED_PATH_RE.test(path)) fail('this path is not allowed in an extension');
     const inPath = [...path.matchAll(/\{(\w+)\}/g)].map((x) => x[1] as string);
     if (new Set(inPath).size !== inPath.length) fail('a path parameter appears twice');
@@ -445,6 +553,35 @@ export function operationProblems(op: ManifestOperation): string[] {
   return problems;
 }
 
+/** What only a write must keep to: a reviewer sees every key that can be sent, and nothing else is sent. */
+function writeProblems(op: RestOperation, fail: (what: string) => void): void {
+  if (op.search !== undefined || op.sort !== undefined) fail('a write has no search or sort');
+  for (const [k, p] of Object.entries(op.params ?? {}))
+    if ('use' in p || p.in !== undefined)
+      fail(`"${k}": every parameter of a write is an argument in its path`);
+  const a = op.answer;
+  if (
+    a !== undefined &&
+    (a.rows !== undefined || a.total !== undefined || a.keyed || a.format === 'json-string')
+  )
+    fail('the answer of a write is not shown: only answer.error applies');
+  const paths = Object.keys(op.body ?? {});
+  if (paths.length === 0 || paths.length > MAX_BODY_FIELDS)
+    fail(`a POST or PUT needs a body with 1 to ${MAX_BODY_FIELDS} keys`);
+  for (const [path, f] of Object.entries(op.body ?? {})) {
+    const keys = path.split('.');
+    if (keys.some((k) => k in Object.prototype || k === 'prototype'))
+      fail(`body: "${path}" is not a safe key`);
+    if (keys.some((k) => SECRET_FIELD_RE.test(k))) fail(`body: "${path}" looks like a secret`);
+    if (paths.some((other) => other.startsWith(`${path}.`)))
+      fail(`body: "${path}" is a value, so no other key can be inside it`);
+    if ('maxLength' in f && f.maxLength !== undefined && f.type !== 'string')
+      fail(`body: "${path}": maxLength is only for a string`);
+    if ('value' in f && typeof f.value === 'string' && !isShownAsSent(f.value))
+      fail(`body: "${path}" has characters that an approval cannot show`);
+  }
+}
+
 function reserves(op: ManifestOperation, name: string): boolean {
   try {
     return argumentPlan(op).has(name);
@@ -468,10 +605,11 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
     const op = Object.hasOwn(m.operations, l.operation) ? m.operations[l.operation] : undefined;
     used.add(l.operation);
     if (op === undefined) errors.push(`lookups.${field}: there is no operation "${l.operation}"`);
+    else if (isWrite(op)) errors.push(`lookups.${field}: its operation must read`);
     // An operation that is wrong in itself is reported above, and its arguments cannot be derived.
     else if (operationProblems(op).length === 0 && [...toolArguments(op).values()].some((a) => a.required))
       errors.push(`lookups.${field}: its operation may not need arguments`);
-    if (!Object.values(m.tools).some((t) => t.fields.includes(field)))
+    if (!Object.values(m.tools).some((t) => t.write === undefined && t.fields.includes(field)))
       errors.push(`lookups.${field}: no tool shows this field`);
     for (const f of [l.key, l.label]) {
       if (SECRET_FIELD_RE.test(f)) errors.push(`lookups.${field}: "${f}" looks like a secret`);
@@ -514,18 +652,32 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
     if (unmarked.length > 0) warnings.push(`tools.${name}: ${unmarked.join(', ')} may be personal data`);
     if (t.fields.some((f) => shownName(f) === '__proto__')) fail('a field would be shown as __proto__');
     const op = Object.hasOwn(m.operations, t.operation) ? m.operations[t.operation] : undefined;
+    if (t.write?.before !== undefined) used.add(t.write.before);
     if (op === undefined) {
       fail(`there is no operation "${t.operation}"`);
       continue;
     }
+    if (t.write === undefined) {
+      if (isWrite(op)) fail('its operation changes the store, so the tool needs a write part');
+      if (t.fields.length === 0) fail('needs fields: the only ones that are ever shown');
+    } else if (!isWrite(op)) fail('has a write part, so its operation must be a POST or PUT');
+    else {
+      const written = op as RestOperation;
+      checkWrite(m, t, written, t.write, fail);
+      warnings.push(`tools.${name}: CHANGES the store: ${written.rest}`);
+      if (t.write.before === undefined)
+        warnings.push(`tools.${name}: shows no present state before the change`);
+    }
     const asked = [
       ...Object.keys(('rest' in op ? op.search : undefined) ?? {}),
       ...Object.keys(op.params ?? {}),
+      ...Object.keys(('rest' in op ? op.body : undefined) ?? {}),
     ];
     const stray = marked.filter((f) => !t.fields.includes(f) && !asked.includes(f));
     if (stray.length > 0)
       fail(`personalData lists ${stray.join(', ')}, which the tool neither shows nor takes`);
-    const searched = asked.filter(
+    // What a write sends is always shown to the person who approves it: nothing is searched by.
+    const searched = (t.write === undefined ? asked : []).filter(
       (f) => looksPersonal(f) && !isIdentity(f) && !isMarked(f) && !unmarked.includes(f),
     );
     if (searched.length > 0)
@@ -553,8 +705,18 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
     if (!used.has(name)) errors.push(`operations.${name}: nothing uses it`);
 
   const texts: Array<[string, string]> = [['title', m.title]];
-  for (const [name, t] of Object.entries(m.tools))
+  for (const [name, t] of Object.entries(m.tools)) {
     texts.push([`tools.${name}.title`, t.title], [`tools.${name}.description`, t.description]);
+    for (const [i, c] of (t.write?.confirm ?? []).entries())
+      texts.push([`tools.${name}.write.confirm.${i}.title`, c.title]);
+  }
+  for (const [name, op] of Object.entries(m.operations))
+    for (const [path, f] of Object.entries(('rest' in op ? op.body : undefined) ?? {})) {
+      if ('value' in f) {
+        if (typeof f.value === 'string') texts.push([`operations.${name}.body.${path}.value`, f.value]);
+      } else if (f.description !== undefined)
+        texts.push([`operations.${name}.body.${path}.description`, f.description]);
+    }
   for (const [name, op] of Object.entries(m.operations))
     for (const [p, v] of Object.entries(op.params ?? {}))
       if (!('use' in v) && v.description !== undefined)
@@ -573,6 +735,63 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
   return { errors, warnings };
 }
 
+/** How a tool that writes must fit together (ADR-0014, "Writes"). */
+function checkWrite(
+  m: Manifest,
+  t: ManifestTool,
+  op: RestOperation,
+  write: ManifestWrite,
+  fail: (what: string) => void,
+): void {
+  if (t.storeScope !== 'hidden') fail('a tool that writes needs storeScope: hidden; write.scope says where');
+  if (operationProblems(op).length > 0) return;
+  const args = argumentPlan(op);
+  if (args.has('approval_id')) fail('the argument "approval_id" belongs to the server: give it another name');
+  for (const c of write.confirm ?? []) {
+    if (c.when === undefined) continue;
+    const a = args.get(c.when);
+    // A flag that may be left out would leave the store to decide, without a box.
+    if (a === undefined || a.type !== 'boolean' || !a.required || !('body' in Object(a.target)))
+      fail(`write.confirm.when: "${c.when}" must be a boolean argument of the body that is not optional`);
+  }
+  const compare = Object.entries(write.compare ?? {});
+  if (write.before === undefined) {
+    if (!op.rest.startsWith('POST '))
+      fail('a PUT changes what is there, so it needs write.before to show it');
+    if (t.fields.length > 0) fail('fields are what write.before reads, and there is none');
+    if (compare.length > 0) fail('write.compare needs write.before');
+    return;
+  }
+  const before = Object.hasOwn(m.operations, write.before) ? m.operations[write.before] : undefined;
+  if (before === undefined || isWrite(before)) {
+    fail(
+      before === undefined
+        ? `write.before: there is no operation "${write.before}"`
+        : 'write.before: it must be an operation that reads',
+    );
+    return;
+  }
+  if (isList(before)) fail('write.before: it must read one record, not a list');
+  if (Object.values(before.params ?? {}).some((p) => 'use' in p))
+    fail('write.before: its parameters are arguments of the tool; write.scope already names the store view');
+  if (t.fields.length === 0) fail('needs fields: what write.before shows');
+  if (operationProblems(before).length === 0)
+    for (const [name, a] of argumentPlan(before)) {
+      const own = args.get(name);
+      const fits =
+        own !== undefined &&
+        own.type === a.type &&
+        (own.required || !a.required) &&
+        (a.enum === undefined || own.enum?.every((v) => a.enum?.includes(v)) === true);
+      if (!fits)
+        fail(`write.before: its argument "${name}" must be an argument of the tool, of the same type`);
+    }
+  for (const [path, field] of compare) {
+    if (!Object.hasOwn(op.body ?? {}, path)) fail(`write.compare: "${path}" is not a key of the body`);
+    if (!t.fields.includes(field)) fail(`write.compare: "${field}" must be one of the fields`);
+  }
+}
+
 type Issue = z.core.$ZodIssue;
 
 /** "Invalid input" says nothing: of the forms a value can have, the messages of the one it is closest to. */
@@ -585,8 +804,27 @@ function closest(issue: Issue): Issue[] {
   return first.flatMap((i) => closest({ ...i, path: [...issue.path, ...i.path] }));
 }
 
+/**
+ * Zod leaves such a key out without a word, so a reviewer would read a key that is never sent. Elsewhere it has no effect
+ * and is left alone, as before.
+ */
+function hasProtoBodyKey(input: unknown): boolean {
+  const entries = (v: unknown): unknown[] => (v !== null && typeof v === 'object' ? Object.values(v) : []);
+  const at = (v: unknown, key: string): unknown =>
+    v !== null && typeof v === 'object' && Object.hasOwn(v, key)
+      ? (v as Record<string, unknown>)[key]
+      : undefined;
+  const records = [
+    ...entries(at(input, 'operations')).map((op) => at(op, 'body')),
+    ...entries(at(input, 'tools')).map((t) => at(at(t, 'write'), 'compare')),
+  ];
+  return records.some((r) => r !== null && typeof r === 'object' && Object.hasOwn(r, '__proto__'));
+}
+
 /** Never throws. The messages name places in the manifest; names of unknown keys are made safe for a terminal. */
 export function parseManifest(input: unknown): ManifestCheck {
+  if (hasProtoBodyKey(input))
+    return { errors: ['manifest: a key of a body cannot be called __proto__'], warnings: [] };
   const parsed = manifestSchema.safeParse(input);
   if (!parsed.success) {
     const errors = parsed.error.issues

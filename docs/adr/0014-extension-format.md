@@ -20,7 +20,7 @@ The format is `storeadmin-bridge/v1`, defined by `packages/core/src/extensions/m
 - **Every operation must be used** by a tool or a lookup, so a reviewer sees everything it can reach.
 - **`storeScope` is required** on every tool.
 - **GraphQL** takes one query with variables. No strings, directives, fragments, introspection or mutations.
-- Only `GET` in REST. Writes need a new decision in phase 9.
+- Only `GET` in REST. Writes were added later ("Writes" below).
 
 - **Query-string parameters** (added 2026-12-29, before any release): a parameter that is not in the path has `in: query`,
   and may be `optional`. Many custom endpoints take their arguments this way.
@@ -38,7 +38,7 @@ something from that reading. "Format" is checked today by `parseManifest`; "serv
 |---|---|---|
 | Sends data or credentials to another host | Only `/V1/...` templates on the project's own store. No host, header or credential key exists | Format |
 | Leaves the API through a path argument (`../`, `?`, `%2F`) | Fixed segments are plain names; argument values are encoded as one segment, and `.` and `..` refused | Format, server |
-| Changes data | `GET` and a single GraphQL `query` only | Format |
+| Changes data | `GET` and a single GraphQL `query`, except declared writes (below) | Format |
 | A `GET` that has a side effect | Cannot be detected. The owner sees every path before installing | Person |
 | Reads tokens or access settings | Token, two-factor, integration and payment-setup paths refused | Format |
 | Shows secrets | Secret-looking field and argument names refused; only declared fields are shown | Format, server |
@@ -63,3 +63,36 @@ something from that reading. "Format" is checked today by `parseManifest`; "serv
 - **OpenAPI with extra keys.** Known, but far larger than needed, and it can describe much that would then have to be
   refused.
 - **Templates or expressions in the manifest.** They would cover odd modules, and turn data into code.
+
+## Writes (added 2026-12-31)
+
+ADR-0023 lets an extension declare a write. All of it is new, optional keys of `storeadmin-bridge/v1`: the digest of a
+manifest without them is the same, and an older server refuses one that uses them.
+
+- An operation may be `POST` or `PUT`, under the same path rules. It has a `body`: 1 to 20 keys by dotted path, each a
+  constant or an argument typed `string`, `integer`, `number`, `boolean` or `enum`. No templates, expressions, free
+  objects, lists or nulls, so a reviewer reads every key that can be sent. A key cannot be inside another, look like a
+  secret, or be a name that every object has. Its parameters are all in the path; it has no search, sort or query.
+- A tool that uses one has `write`:
+  - `scope`, required: `all`, or `store_view`, and then the call must name it. A request never takes the default view of a
+    connection. Its `storeScope` must be `hidden`.
+  - `before`: the operation that reads one record. Its arguments are arguments of the tool, by name. The tool's `fields`
+    and `personalData` are those of this read. They are shown before the change and read again after it.
+  - `compare`: which body key changes which of those fields.
+  - `confirm`: boxes of their own. With `when`, only if that boolean argument is true. It cannot be one that may be left
+    out, because then the store would decide without a box.
+  - `irreversible`: the tool is destructive and has a box that says so.
+- Without `before` the operation must be a `POST`. That is as far as the format can check that it only creates something;
+  the preview and `extension check` say that no present state is shown.
+- Lookups do not apply to a tool that writes.
+
+Refined from ADR-0023: `write.scope` is a key of its own instead of a value of `storeScope`, and the fields read before are
+the tool's `fields`, so that personal data and secret names are checked in one place for both kinds of tool.
+
+| Threat | Control | Where |
+|---|---|---|
+| Sends more than was reviewed | The body is built from the declared keys only and checked against a strict schema | Format, server |
+| Changes data unnoticed | A person approves each attempt; writes are a switch apart from reading, off by default | Server |
+| Writes where the reviewer did not expect | `write.scope` is required and is in the address and the preview | Format, server |
+| A `before` that shows another record than is changed | Cannot be detected: both paths are shown to who installs it | Person |
+| A write the module answers with 200 and refuses | `answer.error` of the write operation | Server |

@@ -21,7 +21,8 @@ Four packs, each off until you name it. One call changes one record.
 | | `generate_coupons` | Up to 100 random codes, for a price rule with auto generation |
 | `content-writes` | `update_content` | The text, title or switch of one CMS page or block |
 
-A module of your store can have changes too, through an [extension](extensions.md).
+A module of your store can have changes too, through an [extension](extensions.md). Each extension is allowed by its id,
+apart from the packs, and moving it to another version turns that off on a team server.
 
 ## Switch it on
 
@@ -64,6 +65,12 @@ Every level has to allow it:
    An app that signs in with OAuth only when the person ticked the extra box.
 
 `SAB_WRITE_LIMIT` is then the daily number for each grant, and `SAB_WRITE_LIMIT_SERVER` (200) for the whole server.
+The commands for these switches are in [self-hosting](self-hosting.md#changes-to-the-store), and for a Worker in
+[Cloudflare](cloudflare.md#changes-to-the-store).
+
+On the Free plan of Workers, a tool that changes something is offered only when one call needs at most 6 requests to the
+store. All the tools above need 6 or fewer (`update_price` and `create_coupon` need 6), so none of them is hidden. A tool
+of an extension that needs more is not offered there.
 
 A person who is limited to some websites or store views is offered `order-writes` only.
 
@@ -147,7 +154,8 @@ so it needs the reading permission of the same records.
 | `update_content`, a block | Content > Elements > Blocks | The same |
 
 A credential that can change the store is worth more to a thief: keep it as safe as an admin password, and use one of its
-own where you can.
+own where you can. `storeadmin-bridge doctor` names the permissions for changes that are missing, when changes are on. A
+tool of an extension needs the permission of its module.
 
 ## What is not offered
 

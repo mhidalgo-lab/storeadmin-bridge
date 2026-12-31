@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // What can be written (ADR-0023). A type of its own, so that nothing which reads a store can send one.
 import type { z } from 'zod';
+import { ErrorCode, SabError } from '../errors.ts';
 import { DENIED_PATH_RE, type ManifestParam } from '../extensions/manifest.ts';
 import type { Platform } from './connection.ts';
 import { percentEncode } from './oauth.ts';
@@ -56,9 +57,16 @@ export function writeRequest(op: WriteOperation, input: WriteInput): StoreWrite 
   const stray = Object.keys(input.params ?? {}).find((k) => !Object.hasOwn(declared, k));
   if (stray !== undefined) throw new Error(`${op.id}: parameter ${stray} is not declared`);
   const [method, template] = op.write.split(' ') as ['POST' | 'PUT', string];
-  const path = template.replace(/\{(\w+)\}/g, (_m, name: string) =>
-    percentEncode(String(paramValue(name, declared[name] as ManifestParam, input, { page: 1, limit: 1 }))),
-  );
+  const path = template.replace(/\{(\w+)\}/g, (_m, name: string) => {
+    const value = String(paramValue(name, declared[name] as ManifestParam, input, { page: 1, limit: 1 }));
+    // Encoding leaves dots, and `.` or `..` alone would be another address.
+    if (value === '.' || value === '..')
+      throw new SabError(
+        ErrorCode.InputInvalid,
+        `The value of ${name} is not valid: it may not be "${value}".`,
+      );
+    return percentEncode(value);
+  });
   if (DENIED_PATH_RE.test(path)) throw new Error(`${op.id}: this path is not allowed`);
   const body = op.body.safeParse(input.body);
   if (!body.success)

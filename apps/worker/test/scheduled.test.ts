@@ -54,6 +54,7 @@ describe('the Cron Trigger', () => {
       sessionsDeleted: 1,
       tokensDeleted: 1,
       oauthDeleted: 0,
+      pendingWritesDeleted: 0,
     });
     expect((await purgeOnce(w.runtime, now)).auditDeleted).toBe(1);
     expect((await storage.audit.list()).items.map((r) => r.action)).toEqual(['kept']);

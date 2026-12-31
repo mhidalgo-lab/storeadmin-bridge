@@ -6,7 +6,8 @@ visible, where an order is stuck, or which promotions conflict, and get the answ
 > **Unofficial.** Not affiliated with, endorsed by or supported by Adobe. Adobe, Adobe Commerce and Magento are trademarks
 > of Adobe Inc.
 
-- **Read-only by default.** Nothing changes until you switch on [changes](docs/guide/writes.md), and a person approves each one.
+- **Read-only until you say otherwise.** Changes are off by default. Where you allow them, a person sees and approves
+  [each single one](docs/guide/writes.md) before it is sent.
 - **On your computer or for a team.** Run it next to your MCP client, or host one server with sign-in, a panel and limits for each person.
 - **Knows your store.** It finds out what the store offers and shows only the tools that work there.
 - **Your modules too.** A short YAML file turns the endpoints of a custom module into tools.
@@ -55,6 +56,10 @@ The [getting started guide](docs/guide/getting-started.md) goes through it step 
 Turn packs on with [`SAB_PACKS`](docs/reference/configuration.md#packs). Your assistant can call `whoami` to see which ones your store
 could use. Clients that show prompts also get starting points, such as a daily check.
 
+**Changes**, off until you set `SAB_WRITES` and name the pack: order comments, shipments and tracking (`order-writes`), one
+product's stock, price or content (`catalog-writes`), coupons (`promotion-writes`), CMS pages and blocks (`content-writes`).
+[How approval works](docs/guide/writes.md).
+
 **Modules.** Extensions for Mage-OS RMA, Magefan Blog and Cron Job Manager come with the package, off by default.
 [Write your own](docs/guide/extensions.md), starting from a draft made from your store.
 
@@ -72,7 +77,7 @@ or store views, and whether customer data is shown. Every call is in an audit lo
 ## More
 
 - [Configuration](docs/reference/configuration.md): every setting, pack and tool
-- [Changes to the store](docs/guide/writes.md): off by default, each one approved by a person
+- [Changes with approval](docs/guide/writes.md)
 - [Adobe Commerce as a Cloud Service](docs/guide/cloud-service.md), experimental
 - [Roadmap](docs/ROADMAP.md) and [releases](https://github.com/mhidalgo-lab/storeadmin-bridge/releases)
 - [Contributing](CONTRIBUTING.md), [security policy](SECURITY.md), [rules for changes](AGENTS.md)

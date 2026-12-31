@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // `/workspaces` and `/grants`: who may use which store, and how much of it. Admins manage them; only an owner switches
-// customer data on or picks the credential of a workspace, and an admin changes no grant of an owner, of another admin
-// or its own (ADR-0016).
+// customer data or changes on or picks the credential of a workspace, and an admin changes no grant of an owner, of
+// another admin or its own (ADR-0016, ADR-0023).
 import { BUILT_IN_PACKS, MAX_CATALOGUE_CHARS } from '@storeadmin-bridge/core';
 import type {
   CredentialRecord,
@@ -25,6 +25,7 @@ import {
 import { managedUser } from './users.ts';
 
 const CUSTOMER_DATA = 'switch customer data on';
+const WRITES = 'switch changes on';
 const DEFAULT_PACKS = BUILT_IN_PACKS.filter((p) => p.byDefault && PACK_IDS.includes(p.id)).map((p) => p.id);
 
 export async function workspaceOf(q: Req): Promise<WorkspaceRecord> {
@@ -57,8 +58,8 @@ async function grantable(
 }
 
 /** From an admin "on" can only mean "as it is": it is not written, or it would undo an owner who just switched it off. */
-const kept = (q: Req, customerData: boolean | undefined): boolean | undefined =>
-  customerData === true && !q.isOwner ? undefined : customerData;
+const kept = (q: Req, on: boolean | undefined): boolean | undefined =>
+  on === true && !q.isOwner ? undefined : on;
 
 const sorted = (limit: StoreLimitRecord): StoreLimitRecord => ({
   websites: [...limit.websites].sort(),
@@ -93,8 +94,8 @@ async function signInFor(
   return { mode: 'shared', storeId: credential.storeId, credentialId: credential.id };
 }
 
-/** Customer data that is switched on, or shown of more stores, needs an owner who signed in a moment ago. */
-function widerCustomerData(q: Req, what: string): void {
+/** What gives people more than they had needs an owner who signed in a moment ago. */
+function wider(q: Req, what: string): void {
   q.requireOwner(what);
   q.requireRecent();
 }
@@ -120,7 +121,8 @@ export function workspaceRoutes(route: Route): void {
 
   route('POST', '/workspaces', { action: 'workspace.create', ownerOnly: true }, async (q) => {
     const body = await q.body(WorkspaceCreate);
-    if (body.customerData) q.requireRecent();
+    if (body.customerData || body.writes || body.writesExperimental || body.writeApproval === 'client')
+      q.requireRecent();
     const signIn = await signInFor(q, body);
     const packs = body.packs ?? DEFAULT_PACKS;
     refuseOversize(0, await catalogueChars(q.services, packs, []));
@@ -132,6 +134,9 @@ export function workspaceRoutes(route: Route): void {
         ...(body.storeView === undefined ? {} : { storeView: body.storeView }),
         packs,
         customerData: body.customerData,
+        writes: body.writes,
+        writesExperimental: body.writesExperimental,
+        writeApproval: body.writeApproval,
       },
       q.now,
       { audit: q.audit() },
@@ -141,8 +146,13 @@ export function workspaceRoutes(route: Route): void {
 
   route('PATCH', '/workspaces/:id', { action: 'workspace.update' }, async (q) => {
     const current = await workspaceOf(q);
-    const { customerData, ...body } = await q.body(WorkspacePatch);
-    if (customerData === true && !current.customerData) widerCustomerData(q, CUSTOMER_DATA);
+    const { customerData, writes, writesExperimental, writeApproval, ...body } = await q.body(WorkspacePatch);
+    if (customerData === true && !current.customerData) wider(q, CUSTOMER_DATA);
+    if (writes === true && current.writes !== true) wider(q, WRITES);
+    if (writesExperimental === true && current.writesExperimental !== true)
+      wider(q, 'switch changes on the Cloud Service on');
+    if (writeApproval === 'client' && current.writeApproval !== 'client')
+      wider(q, 'let clients approve changes');
     // Which credential a workspace uses decides what its people reach.
     if (body.credentialId !== undefined && body.credentialId !== current.credentialId) {
       if (current.mode === 'personal')
@@ -164,7 +174,14 @@ export function workspaceRoutes(route: Route): void {
     return {
       body: await q.deps.storage.workspaces.update(
         current.id,
-        defined({ ...body, customerData: kept(q, customerData) }),
+        defined({
+          ...body,
+          customerData: kept(q, customerData),
+          writes: kept(q, writes),
+          writesExperimental: kept(q, writesExperimental),
+          // The same for the loose policy: from an admin it can only mean "as it is".
+          writeApproval: writeApproval === 'client' && !q.isOwner ? undefined : writeApproval,
+        }),
         { audit: q.audit() },
       ),
     };
@@ -191,7 +208,8 @@ export function workspaceRoutes(route: Route): void {
   route('POST', '/grants', { action: 'grant.create' }, async (q) => {
     const body = await q.body(GrantCreate);
     q.note({ workspaceId: body.workspaceId });
-    if (body.customerData) widerCustomerData(q, CUSTOMER_DATA);
+    if (body.customerData) wider(q, CUSTOMER_DATA);
+    if (body.writes) wider(q, WRITES);
     const workspace = await q.deps.storage.workspaces.get(body.workspaceId);
     if (workspace === undefined) throw invalid('workspaceId', 'no workspace has that id');
     if ((await q.deps.storage.users.get(body.userId)) === undefined)
@@ -206,6 +224,7 @@ export function workspaceRoutes(route: Route): void {
         packs: body.packs ?? workspace.packs,
         extensions: body.extensions,
         customerData: body.customerData,
+        writes: body.writes,
         ...(body.storeLimit === undefined ? {} : { storeLimit: sorted(body.storeLimit) }),
       },
       q.now,
@@ -218,23 +237,23 @@ export function workspaceRoutes(route: Route): void {
     const current = await grantOf(q);
     const body = await q.body(GrantPatch);
     await managedUser(q, current.userId, false);
-    if (body.customerData === true && !current.customerData) widerCustomerData(q, CUSTOMER_DATA);
+    if (body.customerData === true && !current.customerData) wider(q, CUSTOMER_DATA);
+    if (body.writes === true && current.writes !== true) wider(q, WRITES);
     const workspace = await q.deps.storage.workspaces.get(current.workspaceId);
     if (workspace === undefined) throw notFound('workspace');
     await grantable(q, workspace, body.packs, body.extensions);
-    const { storeLimit, customerData, ...rest } = body;
-    // A wider limit would show the customers of more stores.
-    if (
-      storeLimit !== undefined &&
-      !sameLimit(storeLimit, current.storeLimit) &&
-      current.customerData &&
-      body.customerData !== false
-    )
-      widerCustomerData(q, 'change the store limit of a grant that shows customer data');
+    const { storeLimit, customerData, writes, ...rest } = body;
+    // A wider limit would show the customers of more stores, or let changes reach more of them.
+    if (storeLimit !== undefined && !sameLimit(storeLimit, current.storeLimit)) {
+      if (current.customerData && customerData !== false)
+        wider(q, 'change the store limit of a grant that shows customer data');
+      if (current.writes === true && writes !== false)
+        wider(q, 'change the store limit of a grant that may propose changes');
+    }
     const grant = await q.deps.storage.grants.update(
       current.id,
       {
-        ...defined({ ...rest, customerData: kept(q, customerData) }),
+        ...defined({ ...rest, customerData: kept(q, customerData), writes: kept(q, writes) }),
         ...(storeLimit === undefined ? {} : { storeLimit: storeLimit === null ? null : sorted(storeLimit) }),
       },
       { audit: q.audit() },

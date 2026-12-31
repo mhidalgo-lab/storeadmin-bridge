@@ -10,7 +10,7 @@ import { ADA, CLOUD, GRACE, type Person } from './world.ts';
 test.describe.configure({ mode: 'serial' });
 
 const WORDS = new Set(
-  'admin account stores credentials workspaces extensions users tokens apps audit new devices sessions login grants'.split(
+  'admin account stores credentials workspaces extensions users tokens apps audit new devices sessions login grants approvals'.split(
     ' ',
   ),
 );
@@ -88,6 +88,7 @@ test('every page of the member', async ({ browser }) => {
   const member = await visit(browser, GRACE);
   expect(await walk(member, '/account')).toEqual([
     '/account',
+    '/account/approvals',
     '/account/devices',
     '/account/sessions',
     '/account/workspaces/:x',
@@ -124,6 +125,7 @@ test('every page of the owner, and the end of every session behind its box', asy
   const owner = await visit(browser, ADA);
   expect(await walk(owner, '/admin')).toEqual([
     '/account',
+    '/account/approvals',
     '/account/devices',
     '/account/sessions',
     '/admin',

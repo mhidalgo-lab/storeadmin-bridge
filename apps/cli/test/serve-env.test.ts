@@ -116,6 +116,29 @@ describe('serve environment', () => {
     expect(fails({ ...provider, SAB_OAUTH: 'yes' })).toContain('SAB_OAUTH');
   });
 
+  it('switches changes on only when told to, with their limits', () => {
+    expect(parseServeEnv(BASE).app.writes).toBeUndefined();
+    expect(parseServeEnv({ ...BASE, SAB_WRITES: 'true' }).app.writes).toEqual({
+      experimental: false,
+      perGrant: 20,
+      perServer: 200,
+      priceChangePct: 20,
+    });
+    expect(
+      parseServeEnv({
+        ...BASE,
+        SAB_WRITES: 'true',
+        SAB_WRITES_EXPERIMENTAL: 'true',
+        SAB_WRITE_LIMIT: '3',
+        SAB_WRITE_LIMIT_SERVER: '30',
+        SAB_WRITE_PRICE_CHANGE_PCT: '5',
+      }).app.writes,
+    ).toEqual({ experimental: true, perGrant: 3, perServer: 30, priceChangePct: 5 });
+    expect(fails({ ...BASE, SAB_WRITES: 'yes' })).toContain('SAB_WRITES');
+    expect(fails({ ...BASE, SAB_WRITES_EXPERIMENTAL: 'true' })).toContain('needs SAB_WRITES=true');
+    expect(fails({ ...BASE, SAB_WRITE_PRICE_CHANGE_PCT: '51' })).toContain('SAB_WRITE_PRICE_CHANGE_PCT');
+  });
+
   it('reads every form of the listen address', () => {
     expect(parseListen('8080')).toEqual({ host: '127.0.0.1', port: 8080 });
     expect(parseListen(':8080')).toEqual({ host: '127.0.0.1', port: 8080 });

@@ -214,6 +214,7 @@ export interface UserDetailProps extends PageFrame {
     readonly workspaceId: string;
     readonly workspaceName: string;
     readonly customerData: boolean;
+    readonly writes?: boolean | undefined;
   }[];
   /** Workspaces where this person has no grant. */
   readonly otherWorkspaces: readonly { readonly id: string; readonly name: string }[];
@@ -292,6 +293,7 @@ export function userDetailPage(props: UserDetailProps): string {
             <li>
               <a href={`/admin/workspaces/${enc(g.workspaceId)}/grants/${enc(p.id)}`}>{g.workspaceName}</a>
               {g.customerData ? <Badge tone="info">customer data</Badge> : null}
+              {g.writes === true ? <Badge tone="info">may propose changes</Badge> : null}
             </li>
           ))}
         </ul>

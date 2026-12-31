@@ -19,8 +19,10 @@ const KINDS: ReadonlyArray<readonly [words: string, patterns: readonly RegExp[]]
     'a script',
     [
       // With its body: another body is another script.
-      /<script(?![a-z0-9])[\s\S]*?(?:<\/script|$)/gi,
-      // An address that runs code.
+      /<script\b[\s\S]*?(?:<\/script[\s/]*>|$)/gi,
+      // An address that runs code, wherever it stands.
+      new RegExp(String.raw`(?:${spelled('javascript')}|${spelled('vbscript')})[\t\n\r\0]*:[^"'<>]*`, 'gi'),
+      // In an attribute also with what follows a quote inside it, and a page given as data.
       new RegExp(
         String.raw`(?:=|url\()\s*["']?[\0-\x20]*(?:${spelled('javascript')}|${spelled('vbscript')}|${spelled('data')}[\t\n\r\0]*:[\t\n\r\0]*${spelled('text/html')})[\t\n\r\0]*(?::|(?<=html))[^"'>]*(?:["'][^>]*)?`,
         'gi',
@@ -32,15 +34,15 @@ const KINDS: ReadonlyArray<readonly [words: string, patterns: readonly RegExp[]]
   [
     'a frame or embedded object',
     [
-      new RegExp(`<(?:iframe|frame|frameset|object|embed|applet|portal)(?![a-z0-9-])${REST_OF_TAG}`, 'gi'),
+      new RegExp(`<(?:iframe|frame|frameset|object|embed|applet|portal)\\b${REST_OF_TAG}`, 'gi'),
       new RegExp(String.raw`(?<=[\s"'/])srcdoc\s*=\s*${VALUE}`, 'gi'),
     ],
   ],
   [
     'an event handler',
     [
-      // `<svg/onload=…>` and `"onerror=…` need no space before the name. A slash counts only in a tag, not in an address.
-      new RegExp(String.raw`(?<=[\s"']|[\s"']\/|<[a-z][^<>"'=]*\/)on[a-z]{2,}\s*=\s*${VALUE}`, 'gi'),
+      // `<svg/onload=…>` and `"onerror=…` need no space before the name.
+      new RegExp(String.raw`(?<=[\s"'/])on[a-z]{2,}\s*=\s*${VALUE}`, 'gi'),
       // SVG can set a handler or an address from another element.
       /(?<=[\s"'/])attributeName\s*=\s*["']?\s*(?:on[a-z]+|(?:xlink:)?href)[\s\S]*?(?:>|$)/gi,
     ],
@@ -62,9 +64,9 @@ const VIEWS: ReadonlyArray<(text: string) => string> = [
     decodeEntities(
       t
         .replace(/&#([xX]0*[0-9a-fA-F]{1,6}|0*[0-9]{1,7});?/g, '&#$1;')
-        .replace(/&colon;/g, ':')
-        .replace(/&Tab;/g, '\t')
-        .replace(/&NewLine;/g, '\n'),
+        .replace(/&colon;/gi, ':')
+        .replace(/&tab;/gi, '\t')
+        .replace(/&newline;/gi, '\n'),
     ),
   (t) => t.replace(/<!--[\s\S]*?(?:-->|$)/g, ''),
 ];

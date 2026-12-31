@@ -29,6 +29,19 @@ describe('the settings of the Worker', () => {
     expect(c.app.allowPrivateAddresses).toBe(false);
   });
 
+  it('switches changes on only when told to, within what the plan can send', () => {
+    expect(parseWorkerEnv(env()).app.writes).toBeUndefined();
+    expect(parseWorkerEnv(env({ SAB_WRITES: true, SAB_WRITE_LIMIT: '3' })).app.writes).toEqual({
+      experimental: false,
+      perGrant: 3,
+      perServer: 200,
+      priceChangePct: 20,
+      maxToolCost: PLANS.free.writeToolCost,
+    });
+    expect(refused({ SAB_WRITES_EXPERIMENTAL: 'true' })).toContain('needs SAB_WRITES=true');
+    expect(refused({ SAB_WRITES: 'on' })).toContain('SAB_WRITES');
+  });
+
   it('reads the other settings, as text', () => {
     const c = parseWorkerEnv(
       env({

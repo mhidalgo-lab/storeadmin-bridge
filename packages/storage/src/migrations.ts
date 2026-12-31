@@ -474,6 +474,54 @@ export const MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX personal_credentials_page ON personal_credentials (created_at, id)`,
     ],
   },
+  {
+    // ADR-0023: changes that a person approves. Every switch is off for what exists already.
+    version: 5,
+    statements: [
+      `ALTER TABLE workspaces ADD COLUMN writes INTEGER NOT NULL DEFAULT 0 CHECK (writes IN (0,1))`,
+      `ALTER TABLE workspaces ADD COLUMN writes_experimental INTEGER NOT NULL DEFAULT 0 CHECK (writes_experimental IN (0,1))`,
+      `ALTER TABLE workspaces ADD COLUMN write_approval TEXT NOT NULL DEFAULT 'panel' CHECK (write_approval IN ('panel','client'))`,
+      `ALTER TABLE workspace_extensions ADD COLUMN writes INTEGER NOT NULL DEFAULT 0 CHECK (writes IN (0,1))`,
+      `ALTER TABLE grants ADD COLUMN writes INTEGER NOT NULL DEFAULT 0 CHECK (writes IN (0,1))`,
+      `ALTER TABLE tokens ADD COLUMN writes INTEGER NOT NULL DEFAULT 0 CHECK (writes IN (0,1))`,
+      // What a person decides on. No keys to the records it names: deleting one of those ends or removes its rows in the
+      // same batch, and every state change checks them again.
+      `CREATE TABLE pending_writes (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL,
+        token_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        grant_id TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        pack TEXT NOT NULL,
+        extension_id TEXT,
+        extension_digest TEXT,
+        experimental INTEGER NOT NULL CHECK (experimental IN (0,1)),
+        connection TEXT NOT NULL,
+        operation TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        changes_json TEXT NOT NULL,
+        confirmations_json TEXT NOT NULL,
+        notes_json TEXT NOT NULL,
+        targets_json TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('pending','approved','declined','executing','done')),
+        approved_via TEXT CHECK (approved_via IN ('client','panel')),
+        outcome TEXT CHECK (outcome IN ('ok','error','unknown')),
+        error_code TEXT,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        CHECK ((extension_id IS NULL) = (extension_digest IS NULL))
+      )`,
+      `CREATE INDEX pending_writes_person ON pending_writes (user_id, status, created_at)`,
+      `CREATE INDEX pending_writes_token ON pending_writes (token_id)`,
+      `CREATE INDEX pending_writes_workspace ON pending_writes (workspace_id)`,
+      `CREATE INDEX pending_writes_grant ON pending_writes (grant_id)`,
+      `CREATE INDEX pending_writes_expiry ON pending_writes (expires_at)`,
+      `CREATE INDEX pending_writes_ended ON pending_writes (ended_at)`,
+    ],
+  },
 ];
 
 export const SCHEMA_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

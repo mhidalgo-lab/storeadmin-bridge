@@ -173,7 +173,7 @@ async function secretBody(c: Ctx, kind: string, username: string | undefined): P
 
 const USER_COLUMNS = ['id', 'email', 'name', 'role', 'disabledAt'];
 const CREDENTIAL_COLUMNS = ['id', 'name', 'authKind', 'username', 'hint', 'validation'];
-const WORKSPACE_COLUMNS = ['id', 'slug', 'name', 'mode', 'packs', 'customerData', 'storeView'];
+const WORKSPACE_COLUMNS = ['id', 'slug', 'name', 'mode', 'packs', 'customerData', 'writes', 'storeView'];
 const TOKEN_COLUMNS = ['id', 'kind', 'name', 'userId', 'workspaceId', 'expiresAt', 'revokedAt', 'lastUsedAt'];
 const APP_COLUMNS = ['id', 'name', 'kind', 'verifiedHost', 'liveDevices', 'lastUsedAt', 'disabledAt'];
 const LOGIN_COLUMNS = ['id', 'workspaceId', 'userId', 'authKind', 'expiresAt', 'updatedAt'];
@@ -336,13 +336,22 @@ const WORKSPACE_FLAGS: FlagSpec = {
   'store-view': 'string',
   packs: 'many',
   'customer-data': 'boolean',
+  writes: 'boolean',
+  'writes-experimental': 'boolean',
+  approval: 'string',
 };
+
+const writeSettings = (c: Ctx) => ({
+  writes: bool(c, 'writes'),
+  writesExperimental: bool(c, 'writesExperimental'),
+  writeApproval: str(c, 'approval'),
+});
 
 const workspaces: Command[] = [
   {
     words: 'workspace add',
     usage:
-      '--slug <slug> --name <name> (--credential <id or name> | --personal --store <id or name>) [--store-view <code>] [--packs <a,b>] [--customer-data]',
+      '--slug <slug> --name <name> (--credential <id or name> | --personal --store <id or name>) [--store-view <code>] [--packs <a,b>] [--customer-data] [--writes] [--writes-experimental] [--approval panel|client]',
     flags: { slug: 'string', personal: 'boolean', store: 'string', ...WORKSPACE_FLAGS },
     async run(c) {
       const personal = bool(c, 'personal') === true;
@@ -361,6 +370,7 @@ const workspaces: Command[] = [
         storeView: str(c, 'storeView'),
         packs: many(c, 'packs'),
         customerData: bool(c, 'customerData'),
+        ...writeSettings(c),
       });
       return print(c, await call(c, 'POST', '/workspaces', body));
     },
@@ -379,7 +389,7 @@ const workspaces: Command[] = [
   {
     words: 'workspace update',
     usage:
-      '<slug or id> [--name <name>] [--credential <id or name>] [--store-view <code> | --clear-store-view] [--packs <a,b>] [--customer-data | --no-customer-data]',
+      '<slug or id> [--name <name>] [--credential <id or name>] [--store-view <code> | --clear-store-view] [--packs <a,b>] [--customer-data | --no-customer-data] [--writes | --no-writes] [--writes-experimental | --no-writes-experimental] [--approval panel|client]',
     args: 1,
     flags: { ...WORKSPACE_FLAGS, 'clear-store-view': 'boolean' },
     async run(c) {
@@ -391,6 +401,7 @@ const workspaces: Command[] = [
         storeView: bool(c, 'clearStoreView') === true ? null : str(c, 'storeView'),
         packs: many(c, 'packs'),
         customerData: bool(c, 'customerData'),
+        ...writeSettings(c),
       });
       return print(c, await call(c, 'PATCH', `/workspaces/${id(await workspace(c, arg(c)))}`, body));
     },
@@ -572,11 +583,31 @@ const workspaceExtensions: Command[] = [
     args: 1,
     async run(c) {
       const rows = await onWorkspace(c, id(await workspace(c, arg(c))));
-      return printList(c, rows, ['extensionId', 'version', 'digest', 'previousDigest']);
+      return printList(c, rows, ['extensionId', 'version', 'digest', 'previousDigest', 'writes']);
     },
   },
   changes('enable'),
   changes('update'),
+  {
+    words: 'workspace extension writes',
+    usage: '<workspace> <extension id> (--allow | --no-allow)',
+    args: 2,
+    flags: { allow: 'boolean' },
+    async run(c) {
+      const allow = bool(c, 'allow');
+      if (allow === undefined) throw new UsageError('Give --allow or --no-allow.');
+      const workspaceId = id(await workspace(c, arg(c)));
+      const on = await current(c, workspaceId, arg(c, 1));
+      const set = await call(
+        c,
+        'PUT',
+        `/workspaces/${workspaceId}/extensions/${String(on['extensionId'])}/writes`,
+        // The version that was read: another one may write something else.
+        { digest: on['digest'], writes: allow },
+      );
+      return print(c, set);
+    },
+  },
   {
     words: 'workspace extension rollback',
     usage: '<workspace> <extension id> [--yes]',
@@ -685,6 +716,7 @@ const GRANT_FLAGS: FlagSpec = {
   packs: 'many',
   extensions: 'many',
   'customer-data': 'boolean',
+  writes: 'boolean',
   website: 'many',
   'store-view': 'many',
 };
@@ -707,6 +739,7 @@ const GRANT_COLUMNS = [
   'packs',
   'extensions',
   'customerData',
+  'writes',
   'websites',
   'storeViews',
 ];
@@ -715,7 +748,7 @@ const grants: Command[] = [
   {
     words: 'grant add',
     usage:
-      '--workspace <slug> --user <email> [--packs <a,b>] [--extensions <a,b>] [--customer-data] [--website <code>]... [--store-view <code>]...',
+      '--workspace <slug> --user <email> [--packs <a,b>] [--extensions <a,b>] [--customer-data] [--writes] [--website <code>]... [--store-view <code>]...',
     flags: { workspace: 'string', user: 'string', ...GRANT_FLAGS },
     async run(c) {
       const body = given({
@@ -724,6 +757,7 @@ const grants: Command[] = [
         packs: many(c, 'packs'),
         extensions: many(c, 'extensions'),
         customerData: bool(c, 'customerData'),
+        writes: bool(c, 'writes'),
         storeLimit: storeLimit(c),
       });
       return print(c, await call(c, 'POST', '/grants', body));
@@ -750,7 +784,7 @@ const grants: Command[] = [
   {
     words: 'grant update',
     usage:
-      '<grant id> [--packs <a,b>] [--extensions <a,b>] [--customer-data | --no-customer-data] [--website <code>]... [--store-view <code>]... [--all-stores]',
+      '<grant id> [--packs <a,b>] [--extensions <a,b>] [--customer-data | --no-customer-data] [--writes | --no-writes] [--website <code>]... [--store-view <code>]... [--all-stores]',
     args: 1,
     flags: { ...GRANT_FLAGS, 'all-stores': 'boolean' },
     async run(c) {
@@ -761,6 +795,7 @@ const grants: Command[] = [
         packs: many(c, 'packs'),
         extensions: many(c, 'extensions'),
         customerData: bool(c, 'customerData'),
+        writes: bool(c, 'writes'),
         storeLimit: bool(c, 'allStores') === true ? null : limit,
       });
       const grant = await find(c, '/grants', arg(c), 'id', 'grant');

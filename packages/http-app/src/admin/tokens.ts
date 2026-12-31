@@ -74,8 +74,9 @@ export async function createToken(
         name: body.name,
         hash: await hashToken(text),
         issuedBy: q.actor.user.id,
-        // An admin could keep a copy, and customer data may be switched on for this person later.
+        // An admin could keep a copy, and customer data or changes may be switched on for this person later.
         customerData: body.kind === 'device' && (q.isOwner || user.id === q.actor.user.id),
+        writes: body.kind === 'device' && (q.isOwner || user.id === q.actor.user.id),
         expiresAt: q.now + ttl,
       },
       q.now,

@@ -178,17 +178,24 @@ export class Toolset {
   }
 
   /** The extensions that are on for a connection, with the tools its store cannot run and the likely reason. */
-  extensions(
-    connection: Connection,
-  ): ReadonlyArray<ExtensionInfo & { readonly unavailable: readonly string[]; readonly reason?: string }> {
+  extensions(connection: Connection): ReadonlyArray<
+    ExtensionInfo & {
+      readonly unavailable: readonly string[];
+      readonly reason?: string;
+      /** Present when it can change the store: whether that is allowed here. */
+      readonly writes?: 'allowed' | 'off';
+    }
+  > {
     return this.#o.registry.packs().flatMap((p) => {
       if (p.extension === undefined || !this.packOn(p.id, connection)) return [];
       const unavailable = p.tools.filter((t) => this.#cannotRun(t, connection)).map((t) => t.name);
+      const write = p.tools.find((t) => t.kind !== 'read');
       return [
         {
           ...p.extension,
           unavailable,
           ...(unavailable.length === 0 ? {} : { reason: this.#because(p.id, connection) }),
+          ...(write === undefined ? {} : { writes: this.#writesOn(write, connection) ? 'allowed' : 'off' }),
         },
       ];
     });

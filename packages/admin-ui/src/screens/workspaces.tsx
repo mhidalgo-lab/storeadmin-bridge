@@ -34,6 +34,8 @@ export interface WorkspaceRow {
   readonly storeName: string;
   readonly credentialName?: string | undefined;
   readonly customerData: boolean;
+  /** Its people may propose changes to the store (ADR-0023). */
+  readonly writes?: boolean | undefined;
 }
 
 export interface WorkspacesProps extends PageFrame {
@@ -74,11 +76,28 @@ export function workspacesPage(props: WorkspacesProps): string {
             cell: (w) => (w.mode === 'personal' ? 'each person' : (w.credentialName ?? 'shared')),
           },
           { header: 'Customer data', cell: (w) => (w.customerData ? 'on' : 'off') },
+          {
+            header: 'Changes',
+            cell: (w) => (w.writes === true ? <Badge tone="info">can change the store</Badge> : 'off'),
+          },
         ]}
       />
     </Layout>,
   );
 }
+
+const WRITES_LABEL = 'Allow changes to the store';
+const WRITES_HINT =
+  'Experimental. An assistant may propose changes, and a person approves each one. Only when the grant and the device allow it too.';
+const CLOUD_LABEL = 'Allow changes on Adobe Commerce as a Cloud Service';
+const CLOUD_HINT = 'Experimental: no change was ever checked on such a store.';
+const APPROVAL_LABEL = 'Who can approve a change';
+const APPROVAL_HINT =
+  'Page: only the person, signed in to this server. Client: a client that can ask may approve too. This server cannot tell a person from a client that answers by itself, so a device or app can then change the store by itself.';
+const APPROVAL_OPTIONS = [
+  { value: 'panel', label: 'Only on the approval page' },
+  { value: 'client', label: 'In the client, or on the page' },
+] as const;
 
 export interface PackChoice {
   readonly id: string;
@@ -105,6 +124,9 @@ export interface WorkspaceCreateProps extends PageFrame {
         readonly storeView?: string | undefined;
         readonly packs: readonly string[];
         readonly customerData: boolean;
+        readonly writes?: boolean | undefined;
+        readonly writesExperimental?: boolean | undefined;
+        readonly writeApproval?: string | undefined;
       }
     | undefined;
 }
@@ -160,6 +182,28 @@ export function workspaceCreatePage(props: WorkspaceCreateProps): string {
         label="Allow customer data"
         checked={typedIn(p)?.customerData === true}
         hint="People see it only when their grant allows it too."
+      />
+      <Checkbox
+        name="writes"
+        id={`${p}-writes`}
+        label={WRITES_LABEL}
+        checked={typedIn(p)?.writes === true}
+        hint={WRITES_HINT}
+      />
+      <Checkbox
+        name="writesExperimental"
+        id={`${p}-writesExperimental`}
+        label={CLOUD_LABEL}
+        checked={typedIn(p)?.writesExperimental === true}
+        hint={CLOUD_HINT}
+      />
+      <SelectField
+        name="writeApproval"
+        id={`${p}-writeApproval`}
+        label={APPROVAL_LABEL}
+        hint={APPROVAL_HINT}
+        value={typedIn(p)?.writeApproval ?? 'panel'}
+        options={APPROVAL_OPTIONS}
       />
     </>
   );
@@ -231,6 +275,8 @@ export interface WorkspaceExtensionItem {
   /** Present when it is on. `tools`: their titles. */
   readonly on?:
     | (VersionRef & {
+        /** Changes of this version may be proposed. */
+        readonly writes?: boolean | undefined;
         readonly tools: readonly string[];
         readonly characters: number;
         readonly previous?: VersionRef | undefined;
@@ -245,7 +291,11 @@ export interface WorkspaceDetailProps extends PageFrame {
     readonly storeView?: string | undefined;
     readonly credentialId?: string | undefined;
     readonly createdAt: number;
+    readonly writesExperimental?: boolean | undefined;
+    readonly writeApproval?: 'panel' | 'client' | undefined;
   };
+  /** Changes are switched on for this server. Absent: not said. */
+  readonly serverWrites?: boolean | undefined;
   /** Credentials of this store. */
   readonly credentials: readonly { readonly id: string; readonly name: string }[];
   /** The built-in packs of `GET /workspaces/:id/catalogue`, `core` included, which is always on. */
@@ -264,6 +314,7 @@ export interface WorkspaceDetailProps extends PageFrame {
     readonly email: string;
     readonly customerData: boolean;
     readonly limited: boolean;
+    readonly writes?: boolean | undefined;
   }[];
   readonly morePeople: boolean;
   /** People without a grant here. */
@@ -278,6 +329,7 @@ function ExtensionCard(props: {
   readonly workspaceId: string;
   readonly csrf: string;
   readonly item: WorkspaceExtensionItem;
+  readonly owner: boolean;
 }) {
   const e = props.item;
   const base = `${WORKSPACES}/${enc(props.workspaceId)}/extensions`;
@@ -322,6 +374,22 @@ function ExtensionCard(props: {
           </a>{' '}
           {short(on.previous.digest)}
         </p>
+      )}
+      {on === undefined || (!props.owner && on.writes !== true) ? null : (
+        <Form
+          action={`${base}/${enc(e.extensionId)}/writes`}
+          csrf={props.csrf}
+          label={`Changes of ${e.title}`}
+        >
+          <input type="hidden" name="digest" value={on.digest} />
+          <input type="hidden" name="writes" value={on.writes === true ? 'off' : 'on'} />
+          <p>
+            {on.writes === true
+              ? 'Changes that this version makes may be proposed here. Another version has to be allowed again.'
+              : 'Changes that this version makes may not be proposed here.'}
+          </p>
+          <Button variant="secondary">{on.writes === true ? 'Stop its changes' : 'Allow its changes'}</Button>
+        </Form>
       )}
       {on === undefined ? null : (
         <DangerForm
@@ -398,6 +466,45 @@ export function workspacePage(props: WorkspaceDetailProps): string {
             owner ? 'People see it only when their grant allows it too.' : 'Only an owner can switch it on.'
           }
         />
+        {props.serverWrites === false ? (
+          <p class="hint">Changes are switched off for this whole server (SAB_WRITES).</p>
+        ) : null}
+        {/* As above: each is sent only when it was changed. */}
+        {owner || w.writes === true ? (
+          <input type="hidden" name="writesWas" value={w.writes === true ? 'on' : 'off'} />
+        ) : null}
+        <Checkbox
+          name="writes"
+          label={WRITES_LABEL}
+          checked={w.writes === true}
+          disabled={!owner && w.writes !== true}
+          hint={owner ? WRITES_HINT : 'Only an owner can switch it on.'}
+        />
+        {owner || w.writesExperimental === true ? (
+          <input
+            type="hidden"
+            name="writesExperimentalWas"
+            value={w.writesExperimental === true ? 'on' : 'off'}
+          />
+        ) : null}
+        <Checkbox
+          name="writesExperimental"
+          label={CLOUD_LABEL}
+          checked={w.writesExperimental === true}
+          disabled={!owner && w.writesExperimental !== true}
+          hint={owner ? CLOUD_HINT : 'Only an owner can switch it on.'}
+        />
+        {owner || w.writeApproval === 'client' ? (
+          <input type="hidden" name="writeApprovalWas" value={w.writeApproval ?? 'panel'} />
+        ) : null}
+        <SelectField
+          name="writeApproval"
+          label={APPROVAL_LABEL}
+          hint={APPROVAL_HINT}
+          disabled={!owner && w.writeApproval !== 'client'}
+          value={w.writeApproval ?? 'panel'}
+          options={APPROVAL_OPTIONS}
+        />
         <Button>Save settings</Button>
       </Form>
 
@@ -446,7 +553,9 @@ export function workspacePage(props: WorkspaceDetailProps): string {
           No extension is installed. An owner can install one in the <a href="/admin/extensions">library</a>.
         </EmptyState>
       ) : (
-        props.extensions.map((item) => <ExtensionCard workspaceId={w.id} csrf={csrf} item={item} />)
+        props.extensions.map((item) => (
+          <ExtensionCard workspaceId={w.id} csrf={csrf} item={item} owner={owner} />
+        ))
       )}
 
       <h2>People</h2>
@@ -459,6 +568,7 @@ export function workspacePage(props: WorkspaceDetailProps): string {
               <a href={`${base}/grants/${enc(p.userId)}`}>{p.name}</a> ({p.email})
               {p.customerData ? <Badge tone="info">customer data</Badge> : null}
               {p.limited ? <Badge tone="info">some stores</Badge> : null}
+              {p.writes === true ? <Badge tone="info">may propose changes</Badge> : null}
             </li>
           ))}
           {props.morePeople ? <li>And more: open a person under People.</li> : null}

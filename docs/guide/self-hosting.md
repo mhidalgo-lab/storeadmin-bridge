@@ -1,6 +1,6 @@
 # Self-hosting the team server
 
-Unofficial and not affiliated with Adobe. The server only reads.
+Unofficial and not affiliated with Adobe. The server only reads, until you switch on [changes](writes.md).
 
 One server holds the credentials of your stores; each person connects with a key of their own and sees what you allow. What
 it protects, and what not: [threat model](../THREAT-MODEL.md). All settings:
@@ -166,8 +166,8 @@ An owner installs a version, which turns nothing on. It is switched on for a wor
 <!-- check-guide -->
 ```sh
 storeadmin-bridge admin extension install mage-os-rma --remote
-storeadmin-bridge admin extension show mage-os-rma@0.1.0 --remote
-storeadmin-bridge admin workspace extension enable staging mage-os-rma@0.1.0 --yes --remote
+storeadmin-bridge admin extension show mage-os-rma@0.2.0 --remote
+storeadmin-bridge admin workspace extension enable staging mage-os-rma@0.2.0 --yes --remote
 storeadmin-bridge admin grant add --workspace staging --user ada@example.com --extensions mage-os-rma --remote
 ```
 
@@ -222,6 +222,41 @@ storeadmin-bridge serve
 ```
 
 Old backups still need the old key. If it leaked together with a database, make new integrations in the stores too.
+
+## Changes to the store
+
+Off unless you switch it on, and then a person approves each change ([ADR-0023](../adr/0023-opt-in-writes.md)). Approving needs
+the [panel](#sign-in-and-the-panel), or a workspace that lets the client ask. Every switch below must say yes:
+
+1. **The server:** `SAB_WRITES=true`. For stores on Adobe Commerce as a Cloud Service also `SAB_WRITES_EXPERIMENTAL=true`;
+   nothing there was checked on a real tenant.
+2. **The workspace,** by an owner: "Allow changes to the store", and the packs that write (`order-writes`, `catalog-writes`,
+   `promotion-writes`, `content-writes`).
+3. **The person,** by an owner: "May propose changes" in their access, with the same packs.
+4. **The device:** made after that, by the person or an owner. An app gets it only when the person ticks the box for it.
+
+With the commands:
+
+```
+storeadmin-bridge admin workspace update staging --writes --packs catalog,orders,order-writes
+storeadmin-bridge admin grant update <grant id> --writes --packs orders,order-writes
+storeadmin-bridge admin token create --user grace@example.com --workspace staging --name laptop-writes
+```
+
+The assistant proposes, and gets a link to `/account/approvals/<id>`. The person who asked reads the whole change there, ticks
+what needs ticking, and approves after a recent sign-in. Then they tell the assistant, which calls the tool again. Nothing is sent
+before that, and nothing twice. A change waits ten minutes. [Changes to the store](writes.md) says what can be changed and
+what approval does not protect from.
+
+- `--approval client` on a workspace lets the client ask in place of the page. **The server cannot tell a person from a client that
+  answers by itself,** so such a device or app can then write by itself.
+- An extension that declares writes stays read-only until an owner allows them in the workspace
+  (`admin workspace extension writes <workspace> <extension id> --allow`). Moving to another version turns that off again.
+- A person may approve `SAB_WRITE_LIMIT` (20) changes a day for each access, and the whole server `SAB_WRITE_LIMIT_SERVER` (200).
+- An admin can switch all of this off, never on. A token an admin makes for somebody else never writes.
+- The store's credential must have the permissions for what the tools change. Give it only those.
+- The audit log has `write.proposed`, `write.approved` or `write.declined`, `write.intent` and `write.outcome`, with names and
+  counts and never values. An outcome `SAB_WRITE_OUTCOME_UNKNOWN` means: look in the store.
 
 ## Sign-in and the panel
 

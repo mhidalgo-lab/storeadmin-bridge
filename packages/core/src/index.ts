@@ -71,6 +71,7 @@ export { BUILT_IN_PACKS, builtInRegistry } from './tools/index.ts';
 export * from './toolset.ts';
 export { USER_AGENT, VERSION } from './version.ts';
 export { APPROVAL_SENTENCE, isShownAsSent } from './writes/common.ts';
+export { writesOff } from './writes/errors.ts';
 export * from './writes/memory.ts';
 export { needsBlock, quoteValue } from './writes/render.ts';
 export type {

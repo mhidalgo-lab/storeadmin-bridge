@@ -17,6 +17,11 @@ start, so a typing mistake is never ignored.
 | `SAB_EXTENSIONS` | Extensions to turn on, separated by commas: ids of those that come with the package, or full paths of files. A path with a comma needs `SAB_CONFIG`. See [Extensions](#extensions) |
 | `SAB_CUSTOMER_DATA` | `true` shows personal data of customers. Default `false` |
 | `SAB_PLATFORM` | Not needed: the address says it. `self-managed` or `saas`; a value that does not fit the address stops the start |
+| `SAB_WRITES` | `true` offers the tools that [change something](#changes), from the packs you name. A person approves each change. Default `false` |
+| `SAB_WRITES_EXPERIMENTAL` | `true` also allows them on Adobe Commerce as a Cloud Service, where they were never checked |
+| `SAB_WRITE_EXTENSIONS` | Ids of the extensions that may change something, separated by commas |
+| `SAB_WRITE_LIMIT` | Approved changes a day, 1 to 1000. Default 20 |
+| `SAB_WRITE_PRICE_CHANGE_PCT` | A price change above this percentage needs a box of its own, 1 to 50. Default 20 |
 
 Use one kind of credential. `storeadmin-bridge doctor` checks it, and the [guide](../guide/getting-started.md) lists the
 permissions to give.
@@ -45,6 +50,22 @@ These are off until you name them, because each one makes the tool list longer a
 | `reports` | `report_catalog_quality`, `report_orders_at_risk`, `report_promotion_conflicts`, `compare_store_views` |
 
 For example `SAB_PACKS=catalog,orders,stock,diagnostics,reports,promotions`.
+
+## Changes
+
+Off by default. With `SAB_WRITES=true` (in the file: `writes: true` on a connection) these packs may be named too:
+
+| Pack | Tools |
+|---|---|
+| `order-writes` | `add_order_comment`, `create_shipment`, `add_shipment_tracking` |
+| `catalog-writes` | `update_stock`, `update_price`, `update_product` (status, name, texts) |
+| `promotion-writes` | `create_coupon`, `generate_coupons` |
+| `content-writes` | `update_content` (CMS pages and blocks) |
+
+Each call changes one record, and nothing is sent until you approve that exact change in your client. A client that cannot
+ask cannot change anything. `storeadmin-bridge doctor` names the permissions for changes that are missing. What can be changed, how approval looks and the permissions:
+[changes to the store](../guide/writes.md). In the file,
+`writes_experimental` and `write_extensions` stand for the variables of the same name; the two limits are variables only.
 
 Clients that show prompts offer the ones your tools can answer: investigate an order, why a product is not visible, daily check, and
 reviews of promotions, catalogue and low stock. Three texts explain order states, stock figures and scopes. There is nothing to set.
@@ -139,6 +160,11 @@ setting of the lists above stops its start, except the first three for the whole
 | `SAB_ALLOW_PRIVATE_ADDRESSES` | `true` allows stores with a private address, such as staging in your network | `false` |
 | `SAB_AUDIT_RETENTION_DAYS` | Days the audit log is kept | 90 |
 | `SAB_TEST_MODE` | `true` allows stores on this computer, with `http`. Only for trying it out | `false` |
+| `SAB_WRITES` | `true` lets workspaces and people be allowed [changes to the store](../guide/self-hosting.md#changes-to-the-store) | `false` |
+| `SAB_WRITES_EXPERIMENTAL` | `true` also for stores on the Cloud Service, unverified. Needs `SAB_WRITES` | `false` |
+| `SAB_WRITE_LIMIT` | Approved changes a day for one access | 20 |
+| `SAB_WRITE_LIMIT_SERVER` | Approved changes a day for the whole server | 200 |
+| `SAB_WRITE_PRICE_CHANGE_PCT` | A price that changes by more than this needs its own box, 1 to 50 | 20 |
 
 `SAB_CONCURRENCY` then counts for each credential, for everybody together; one person can hold all but one of them.
 
@@ -190,6 +216,7 @@ The same server on a Worker with D1: [guide](../guide/cloudflare.md). `pnpm cf:s
 | `SAB_PUBLIC_URL` | Variable | As for `serve`. Required | |
 | `SAB_PLAN` | Variable | `free` or `paid`, your Workers plan. Sets the default and the most of `SAB_CALL_BUDGET`, and how large an answer of a store may be | `free` |
 | `SAB_ALLOWED_STORE_DOMAINS`, `SAB_AUDIT_RETENTION_DAYS`, `SAB_CALL_BUDGET`, `SAB_CONCURRENCY`, `SAB_LOG_LEVEL`, `SAB_TEST_MODE` | Variable | As above. They may only lower what the plan allows | |
+| `SAB_WRITES`, `SAB_WRITES_EXPERIMENTAL`, `SAB_WRITE_LIMIT`, `SAB_WRITE_LIMIT_SERVER`, `SAB_WRITE_PRICE_CHANGE_PCT` | Variable | As above. On Free, a tool that writes and needs more than 6 requests is not offered | |
 
 `SAB_DATABASE`, `SAB_LISTEN`, `SAB_TRUSTED_PROXIES` and `SAB_ALLOW_PRIVATE_ADDRESSES` mean nothing here and stop the
 Worker, which says why.

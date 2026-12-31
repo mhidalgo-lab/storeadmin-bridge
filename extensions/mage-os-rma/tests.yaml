@@ -192,3 +192,57 @@ cases:
     answers:
       list_comments: { http_status: 404, body: { message: 'The RMA with id "%1" does not exist.', parameters: [999] } }
     expect: { error: SAB_NOT_FOUND }
+
+  - name: adds an internal note, sending exactly the declared body
+    tool: add_return_comment
+    args: { return_id: 12, comment: The parcel arrived., visible_to_customer: false }
+    answers:
+      return_by_id: { entity_id: 12, increment_id: RMA-000000012, order_id: 34, status_id: 1 }
+      add_comment: { entity_id: 6 }
+    expect:
+      shows: [RMA-000000012, The parcel arrived., 'the whole store', 'Done:']
+      hides: [The customer can read this comment in their account]
+      request:
+        method: POST
+        path: /V1/rma/12/comments
+        scope: all
+        body:
+          comment:
+            comment: The parcel arrived.
+            is_visible_to_customer: false
+            author_type: admin
+            author_name: Store team
+
+  - name: asks in a box of its own before the customer can read a comment
+    tool: add_return_comment
+    args: { return_id: 12, comment: We received your parcel., visible_to_customer: true }
+    answers:
+      return_by_id: { entity_id: 12, increment_id: RMA-000000012, order_id: 34, status_id: 1 }
+      add_comment: { entity_id: 7 }
+    expect:
+      shows: [The customer can read this comment in their account]
+      request:
+        method: POST
+        path: /V1/rma/12/comments
+        scope: all
+        body:
+          comment:
+            comment: We received your parcel.
+            is_visible_to_customer: true
+            author_type: admin
+            author_name: Store team
+
+  - name: sends nothing when the person declines
+    tool: add_return_comment
+    args: { return_id: 12, comment: Not to be sent., visible_to_customer: false }
+    approval: decline
+    answers:
+      return_by_id: { entity_id: 12, increment_id: RMA-000000012, order_id: 34, status_id: 1 }
+    expect: { shows: [Declined] }
+
+  - name: proposes nothing for a return that does not exist
+    tool: add_return_comment
+    args: { return_id: 999, comment: Hello., visible_to_customer: false }
+    answers:
+      return_by_id: { http_status: 404, body: { message: 'No such entity.' } }
+    expect: { error: SAB_NOT_FOUND }

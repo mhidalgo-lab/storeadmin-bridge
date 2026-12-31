@@ -134,6 +134,9 @@ const workspace = {
   storeView: code.optional(),
   packs: packs.optional(),
   customerData: z.boolean().default(false),
+  writes: z.boolean().default(false),
+  writesExperimental: z.boolean().default(false),
+  writeApproval: z.enum(['panel', 'client']).default('panel'),
 };
 /** A shared one names a credential, a personal one only a store: each person adds their own login. */
 export const WorkspaceCreate = z.union([
@@ -147,6 +150,9 @@ export const WorkspacePatch = z
     storeView: code.nullable().optional(),
     packs: packs.optional(),
     customerData: z.boolean().optional(),
+    writes: z.boolean().optional(),
+    writesExperimental: z.boolean().optional(),
+    writeApproval: z.enum(['panel', 'client']).optional(),
   })
   .refine(notEmpty, someField);
 
@@ -156,6 +162,8 @@ export const ExtensionReview = z.strictObject({ manifest });
 export const ExtensionInstall = z.strictObject({ manifest, digest: Digest.optional() });
 /** The version is always named by its digest, never "latest". */
 export const ExtensionSet = z.strictObject({ digest: Digest, expect: Digest.nullable() });
+/** `digest`: the version that was read; another one may write something else. */
+export const ExtensionWrites = z.strictObject({ digest: Digest, writes: z.boolean() });
 
 export const GrantCreate = z.strictObject({
   workspaceId: RecordId,
@@ -163,6 +171,7 @@ export const GrantCreate = z.strictObject({
   packs: packs.optional(),
   extensions: extensionIds.default([]),
   customerData: z.boolean().default(false),
+  writes: z.boolean().default(false),
   storeLimit: storeLimit.optional(),
 });
 export const GrantPatch = z
@@ -170,6 +179,7 @@ export const GrantPatch = z
     packs: packs.optional(),
     extensions: extensionIds.optional(),
     customerData: z.boolean().optional(),
+    writes: z.boolean().optional(),
     /** `null`: the whole store. */
     storeLimit: storeLimit.nullable().optional(),
   })
@@ -198,6 +208,11 @@ export const OwnTokenCreate = z.strictObject({
   workspaceId: RecordId,
   name: text(100),
   expiresInDays: z.number().int().min(1).max(365).optional(),
+});
+
+/** The boxes a person ticked for one change. */
+export const ApprovalDecision = z.strictObject({
+  confirmed: z.array(z.string().max(41)).max(20).default([]),
 });
 
 export const TokenCreate = z.strictObject({

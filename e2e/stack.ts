@@ -104,6 +104,7 @@ async function startStack(): Promise<Stack> {
       SAB_OIDC_CLIENT_SECRET: FAKE_CLIENT_SECRET,
       SAB_OIDC_LABEL: 'Example sign-in',
       SAB_OAUTH: 'true',
+      SAB_WRITES: 'true',
     };
     // The first owner, who signs in with this address.
     await run(['admin', 'init', '--name', 'Ada Example', '--email', 'ada@example.com', '--token-only'], env);
@@ -138,6 +139,7 @@ async function startStack(): Promise<Stack> {
         E2E_IDP_URL: idp.issuer,
         E2E_STORE_URL: store.url,
         E2E_APP_URL: app.url,
+        E2E_DATABASE: env.SAB_DATABASE,
       },
       stop,
     };

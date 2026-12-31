@@ -97,6 +97,12 @@ export function userRoutes(route: Route): void {
     const id = q.id('user');
     q.note({ targetId: id });
     await managedUser(q, id, true);
+    // Whoever decides who may sign in as a person decides who approves their changes (ADR-0023).
+    if (!q.isOwner && id !== q.actor.user.id) {
+      const grants = await q.deps.storage.grants.list({ userId: id, limit: 100 });
+      if (grants.next !== undefined || grants.items.some((g) => g.writes === true))
+        throw forbidden('Only an owner can unlink the sign-in of a person who may propose changes.');
+    }
     if (!(await q.deps.storage.identities.unbind(id, { audit: q.audit() }))) throw notFound('identity');
     return {};
   });

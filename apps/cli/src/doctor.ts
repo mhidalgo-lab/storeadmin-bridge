@@ -8,11 +8,15 @@ import {
   createLogger,
   ErrorCode,
   type FetchLike,
+  hasModule,
+  hasOperation,
   isSabError,
   onPlatform,
   runOperation,
   type StoreProfile,
   signInOf,
+  WRITE_ACCESS,
+  writesTo,
 } from '@storeadmin-bridge/core';
 import { type Config, ConfigError, type Env, loadConfig } from './config.ts';
 import { type LoadedExtensions, loadExtensions } from './extension/load.ts';
@@ -115,8 +119,15 @@ async function examine(host: Host, connection: Connection, say: Say): Promise<bo
     );
   if (profile !== undefined) about(profile, say, saas);
 
+  // A tool that changes something also reads, with permissions of packs that may be off.
+  const changing = new Set(
+    writesTo(connection)
+      ? WRITE_ACCESS.filter((w) => host.toolset.packOn(w.pack, connection)).flatMap((w) => w.tools)
+      : [],
+  );
   for (const access of ACCESS) {
-    if (access.pack !== 'core' && !host.toolset.packOn(access.pack, connection)) continue;
+    const wanted = access.pack === 'core' || host.toolset.packOn(access.pack, connection);
+    if (!wanted && !access.tools.some((t) => changing.has(t))) continue;
     if (!onPlatform(access.op, connection.platform)) continue;
     const without = `Affects ${access.tools.join(', ')}.`;
     try {
@@ -139,6 +150,7 @@ async function examine(host: Host, connection: Connection, say: Say): Promise<bo
       else say(access.optional ? 'note' : 'problem', `${access.permission}: ${explain(error)} ${without}`);
     }
   }
+  if (writesTo(connection)) aboutWrites(host, connection, profile, say);
   const ofExtensions = new Set(host.toolset.extensions(connection).flatMap((e) => e.unavailable));
   const off = host.toolset.unavailable(connection).filter((t) => !ofExtensions.has(t));
   if (off.length > 0) say('note', `Tools not offered for this store: ${off.join(', ')}.`);
@@ -151,6 +163,37 @@ async function examine(host: Host, connection: Connection, say: Say): Promise<bo
   for (const e of host.toolset.suggested(connection))
     say('note', `The store has ${e.found.join(' and ')}: the extension "${e.id}" can read it. It is off.`);
   return true;
+}
+
+/** What the store lets this credential change, by its list of endpoints: trying would change something. */
+function aboutWrites(host: Host, connection: Connection, profile: StoreProfile | undefined, say: Say): void {
+  say('note', 'Changes are on: a person approves each one before it is sent.');
+  const wanted = WRITE_ACCESS.filter(
+    (w) =>
+      host.toolset.packOn(w.pack, connection) &&
+      onPlatform(w.op, connection.platform) &&
+      (w.module === undefined || (hasModule(profile, w.module.name) ?? true) === w.module.present),
+  );
+  if (wanted.length === 0) {
+    say('note', 'No pack with changes is on: name order-writes or catalog-writes in the packs.');
+    return;
+  }
+  if (profile?.writes === undefined) {
+    say(
+      'note',
+      `The permissions for changes cannot be checked, because the store does not list its endpoints. Needed: ${[...new Set(wanted.map((w) => w.permission))].join('; ')}.`,
+    );
+    return;
+  }
+  for (const permission of new Set(wanted.map((w) => w.permission))) {
+    const of = wanted.filter((w) => w.permission === permission);
+    if (of.every((w) => hasOperation(profile, w.op))) say('ok', `${permission} (changes)`);
+    else
+      say(
+        'problem',
+        `${permission}: no permission to change. Affects ${[...new Set(of.flatMap((w) => w.tools))].join(', ')}.`,
+      );
+  }
 }
 
 function about(p: StoreProfile, say: Say, saas: boolean): void {
