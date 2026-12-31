@@ -143,13 +143,24 @@ const SECRETS: Record<string, readonly SecretField[]> = {
   ],
   bearer: [{ name: 'token', label: 'Bearer token', suffix: '' }],
   admin: [{ name: 'password', label: 'Password', suffix: '' }],
+  ims: [{ name: 'clientSecret', label: 'Client secret', suffix: '' }],
+  'ims-app': [{ name: 'clientSecret', label: 'Client secret', suffix: '' }],
 };
+/** Not secrets, but sealed with the secret, so they are given again with every new one. */
+const IMS_FLAGS: FlagSpec = { 'client-id': 'string', 'org-id': 'string' };
 
 async function secretBody(c: Ctx, kind: string, username: string | undefined): Promise<Row> {
   const fields = Object.hasOwn(SECRETS, kind) ? SECRETS[kind] : undefined;
-  if (fields === undefined) throw new UsageError('--kind is oauth, bearer or admin.');
+  if (fields === undefined) throw new UsageError('--kind is oauth, bearer, admin, ims or ims-app.');
   if ((kind === 'admin') !== (username !== undefined))
     throw new UsageError('--username goes with --kind admin, and is needed there.');
+  const clientId = str(c, 'clientId');
+  const orgId = str(c, 'orgId');
+  const adobe = kind === 'ims' || kind === 'ims-app';
+  if (adobe ? clientId === undefined || orgId === undefined : (clientId ?? orgId) !== undefined)
+    throw new UsageError(
+      '--client-id and --org-id go with --kind ims or ims-app, and are both needed there.',
+    );
   const values = await readSecrets(
     { stdin: bool(c, 'secretStdin') === true, env: str(c, 'secretEnv') },
     fields,
@@ -157,7 +168,7 @@ async function secretBody(c: Ctx, kind: string, username: string | undefined): P
     c.stdin,
     c.err,
   );
-  return { authKind: kind, ...(username === undefined ? {} : { username }), ...values };
+  return { authKind: kind, ...given({ username, clientId, orgId }), ...values };
 }
 
 const USER_COLUMNS = ['id', 'email', 'name', 'role', 'disabledAt'];
@@ -252,8 +263,15 @@ const stores: Command[] = [
   {
     words: 'credential add',
     usage:
-      '--store <id or name> --name <name> --kind oauth|bearer|admin [--username <user>] (--secret-stdin | --secret-env <NAME or PREFIX>)',
-    flags: { store: 'string', name: 'string', kind: 'string', username: 'string', ...SECRET_FLAGS },
+      '--store <id or name> --name <name> --kind oauth|bearer|admin|ims|ims-app [--username <user>] [--client-id <id> --org-id <id>] (--secret-stdin | --secret-env <NAME or PREFIX>)',
+    flags: {
+      store: 'string',
+      name: 'string',
+      kind: 'string',
+      username: 'string',
+      ...IMS_FLAGS,
+      ...SECRET_FLAGS,
+    },
     async run(c) {
       const name = required(c, 'name');
       const kind = required(c, 'kind');
@@ -279,9 +297,10 @@ const stores: Command[] = [
   },
   {
     words: 'credential replace',
-    usage: '<id or name> [--username <user>] (--secret-stdin | --secret-env <NAME or PREFIX>)',
+    usage:
+      '<id or name> [--username <user>] [--client-id <id> --org-id <id>] (--secret-stdin | --secret-env <NAME or PREFIX>)',
     args: 1,
-    flags: { username: 'string', ...SECRET_FLAGS },
+    flags: { username: 'string', ...IMS_FLAGS, ...SECRET_FLAGS },
     async run(c) {
       const current = await credential(c, arg(c));
       const kind = String(current['authKind']);

@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Sealing and rotation of secrets, access tokens, and the effective access of a request (ADR-0016). Web only.
 export {
+  ADOBE_STATE_TTL_MS,
+  type AdobeState,
+  openAdobeState,
+  sealAdobeState,
+} from './adobe-state.ts';
+export {
   assuranceWarnings,
   meetsAssurance,
   REAUTH_MAX_AGE_MS,
@@ -211,6 +217,7 @@ export {
   credentialAad,
   MAX_SECRET_CHARS,
   openCredential,
+  openImsApp,
   openPersonal,
   type PersonalBinding,
   type PersonalSecrets,

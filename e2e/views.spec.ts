@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
 import { checkPage } from './layout.ts';
 import { confirmAndSend, open, type Session, signIn } from './support.ts';
-import { ADA, GRACE, type Person } from './world.ts';
+import { ADA, CLOUD, GRACE, type Person } from './world.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -27,6 +27,7 @@ const PICTURES = new Set([
   '/admin/audit',
   '/admin/tokens',
   '/admin/apps',
+  '/admin/credentials/new',
   '/account/workspaces/:x',
   '/account/devices',
   '/account/workspaces/:x/login',
@@ -93,6 +94,30 @@ test('every page of the member', async ({ browser }) => {
     '/account/workspaces/:x/login',
   ]);
   await member.context.close();
+});
+
+test('the pages for a store on Adobe Commerce as a Cloud Service', async ({ browser }) => {
+  const owner = await visit(browser, ADA);
+  const { page } = owner;
+  // Both runs share the server: the first one adds the store.
+  await page.goto('/admin/stores');
+  if ((await page.getByText(CLOUD).count()) === 0) {
+    const form = page.getByRole('form', { name: 'Add a store' });
+    await form.getByLabel('Name').fill('cloud');
+    await form.getByLabel('Address').fill(CLOUD);
+    await form.getByRole('button').click();
+    await expect(page.getByText(CLOUD)).toBeVisible();
+  }
+  await page.goto('/admin/credentials/new');
+  const app = page.getByRole('form', { name: /Adobe app/ });
+  await expect(app.getByLabel('Organization id')).toBeVisible();
+  // Nothing is sent to Adobe for the app: it is tried when the first person signs in.
+  await expect(app.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+  await expect(page.getByText('/account/adobe/callback')).toBeVisible();
+  await checkPage(page);
+  owner.expectClean();
+  await picture(page, '/admin/credentials/new');
+  await owner.context.close();
 });
 
 test('every page of the owner, and the end of every session behind its box', async ({ browser }) => {

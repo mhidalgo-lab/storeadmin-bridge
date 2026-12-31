@@ -2,7 +2,13 @@
 // Request shapes of the admin API. Every object is strict: an unknown field is refused, so nothing a route does not
 // name can be set. Our refinements carry messages that never hold input.
 import { MAX_SECRET_CHARS } from '@storeadmin-bridge/auth';
-import { BUILT_IN_PACKS, CORE_PACK, STORE_VIEW_RE } from '@storeadmin-bridge/core';
+import {
+  BUILT_IN_PACKS,
+  CORE_PACK,
+  IMS_CLIENT_ID_RE,
+  IMS_ORG_ID_RE,
+  STORE_VIEW_RE,
+} from '@storeadmin-bridge/core';
 import { z } from 'zod';
 
 const LABEL_RE = /^[a-z][a-z0-9_-]{0,31}$/;
@@ -89,17 +95,35 @@ const oauth = {
 };
 const bearer = { authKind: z.literal('bearer'), token };
 const admin = { authKind: z.literal('admin'), username, password };
+const imsValues = {
+  clientId: z
+    .string()
+    .refine((s) => IMS_CLIENT_ID_RE.test(s), { message: 'must be the client id of an Adobe credential' }),
+  // Sent in a header, where nothing else fits.
+  clientSecret: token.refine((s) => /^[!-~]+$/.test(s), {
+    message: 'must be plain letters, digits and signs',
+  }),
+  orgId: z
+    .string()
+    .refine((s) => IMS_ORG_ID_RE.test(s), { message: 'must be an organization id, which ends in @AdobeOrg' }),
+};
+const ims = { authKind: z.literal('ims'), ...imsValues };
+const imsApp = { authKind: z.literal('ims-app'), ...imsValues };
 const about = { storeId: RecordId, name: label };
 
 export const CredentialCreate = z.discriminatedUnion('authKind', [
   z.strictObject({ ...about, ...oauth }),
   z.strictObject({ ...about, ...bearer }),
   z.strictObject({ ...about, ...admin }),
+  z.strictObject({ ...about, ...ims }),
+  z.strictObject({ ...about, ...imsApp }),
 ]);
 export const SecretReplace = z.discriminatedUnion('authKind', [
   z.strictObject(oauth),
   z.strictObject(bearer),
   z.strictObject(admin),
+  z.strictObject(ims),
+  z.strictObject(imsApp),
 ]);
 
 const workspace = {
@@ -166,6 +190,8 @@ export const PersonalLogin = z.discriminatedUnion('authKind', [
       .optional(),
   }),
 ]);
+/** What a person brings back from Adobe, and which app they were sent to. */
+export const AdobeCode = z.strictObject({ code: z.string().min(1).max(2_048), app: z.string().max(100) });
 export const OAuthSettingsPut = z.strictObject({ selfRegistration: z.boolean() });
 
 export const OwnTokenCreate = z.strictObject({

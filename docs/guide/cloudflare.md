@@ -211,7 +211,9 @@ pnpm --filter @storeadmin-bridge/worker exec wrangler tail --config wrangler.dep
 ```
 
 This shows what happens from now on. The stored ones are in the dashboard, under the Worker, when `observability` is on in
-the configuration. Who called what is in `storeadmin-bridge admin audit list`.
+the configuration. Cloudflare's own line for each request is off, and query strings are removed, because they would hold sign-in codes
+and tokens. If you wrote your own `observability`, set `redact_query_string` to `true` and `logs.invocation_logs` to `false` there too.
+Who called what is in `storeadmin-bridge admin audit list`.
 
 ## Remove everything
 

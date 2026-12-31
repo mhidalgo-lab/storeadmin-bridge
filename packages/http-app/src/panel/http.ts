@@ -30,6 +30,10 @@ export const setCookie = (name: string, value: string, secure: boolean, maxAgeSe
 
 export const clearCookie = (name: string, secure: boolean): string => setCookie(name, '', secure, 0);
 
+/** Another site cannot start a sign-in. Browsers send the header; one that does not is old and let through. */
+export const ownNavigation = (site: string | null): boolean =>
+  site === null || site === 'same-origin' || site === 'none';
+
 const MAX_RETURN = 500;
 /**
  * The one longer address: the request of an app that a person without a session came with (ADR-0020). Sealed, it still
@@ -58,7 +62,9 @@ export function safeReturn(value: string | null | undefined, fallback = '/accoun
     return fallback;
   }
   if (url.origin !== 'https://panel.invalid') return fallback;
-  const panel = /^\/(?:account|admin)(?:\/|$)/.test(path) && !/^\/admin\/api(?:\/|$)/.test(path);
+  // Nor the way back from Adobe: its code belongs to one session, and in no other address.
+  const panel =
+    /^\/(?:account|admin)(?:\/|$)/.test(path) && !/^\/(?:admin\/api|account\/adobe)(?:\/|$)/.test(path);
   if (authorize ? url.pathname !== '/oauth/authorize' : !panel) return fallback;
   // Encoding makes it longer, and it has to fit the state cookie.
   const out = `${url.pathname}${url.search}`;

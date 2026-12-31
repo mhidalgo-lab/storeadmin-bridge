@@ -8,7 +8,13 @@
   // Outbound requests never reach the platform's own private routes.
   "compatibility_flags": ["global_fetch_strictly_public"],
   "workers_dev": true,
-  "observability": { "enabled": true },
+  // The log line of each request that Cloudflare writes holds the whole address and the headers: sign-in codes, tokens.
+  // Ours do not.
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "logs": { "enabled": true, "invocation_logs": false }
+  },
   "d1_databases": [
     {
       "binding": "DB",

@@ -3,7 +3,12 @@
 // customer data on or picks the credential of a workspace, and an admin changes no grant of an owner, of another admin
 // or its own (ADR-0016).
 import { BUILT_IN_PACKS, MAX_CATALOGUE_CHARS } from '@storeadmin-bridge/core';
-import type { GrantRecord, StoreLimitRecord, WorkspaceRecord } from '@storeadmin-bridge/storage';
+import type {
+  CredentialRecord,
+  GrantRecord,
+  StoreLimitRecord,
+  WorkspaceRecord,
+} from '@storeadmin-bridge/storage';
 import type { z } from 'zod';
 import { catalogueChars, catalogueParts, refuseOversize } from './catalogue.ts';
 import { invalid, notFound } from './errors.ts';
@@ -63,6 +68,15 @@ const sorted = (limit: StoreLimitRecord): StoreLimitRecord => ({
 const sameLimit = (a: StoreLimitRecord | null, b: StoreLimitRecord | undefined): boolean =>
   JSON.stringify(a === null ? null : sorted(a)) === JSON.stringify(b === undefined ? null : sorted(b));
 
+/** The Adobe app of a store is how people sign in themselves: it signs in for no workspace (ADR-0022). */
+function notAnApp(credential: CredentialRecord): void {
+  if (credential.authKind === 'ims-app')
+    throw invalid(
+      'credentialId',
+      'an Adobe app is for personal workspaces: use a credential of the kind "ims"',
+    );
+}
+
 /** Which store a new workspace is of, and who signs in to it. */
 async function signInFor(
   q: Req,
@@ -75,6 +89,7 @@ async function signInFor(
   }
   const credential = await q.deps.storage.credentials.get(body.credentialId);
   if (credential === undefined) throw invalid('credentialId', 'no credential has that id');
+  notAnApp(credential);
   return { mode: 'shared', storeId: credential.storeId, credentialId: credential.id };
 }
 
@@ -137,6 +152,7 @@ export function workspaceRoutes(route: Route): void {
       const credential = await q.deps.storage.credentials.get(body.credentialId);
       if (credential?.storeId !== current.storeId)
         throw invalid('credentialId', 'no credential of this store has that id');
+      notAnApp(credential);
     }
     if (body.packs !== undefined) {
       const on = await q.deps.storage.workspaceExtensions.list(current.id);

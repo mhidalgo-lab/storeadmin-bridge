@@ -41,6 +41,7 @@ import {
   conflict,
   createSql,
   type Guard,
+  IMS_APP_IN_WORKSPACE,
   invalid,
   isInt,
   isText,
@@ -361,6 +362,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
     const cred = await credentials.get(credentialId);
     if (!cred) notFound('credential');
     if (cred.storeId !== storeId) conflict('the credential belongs to another store');
+    if (cred.authKind === 'ims-app') conflict(IMS_APP_IN_WORKSPACE);
   }
 
   const workspaces: Storage['workspaces'] = {

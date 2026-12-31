@@ -7,6 +7,7 @@ import {
   type Keyring,
   loadKeyring,
   openCredential,
+  openImsApp,
   openPersonal,
 } from '@storeadmin-bridge/auth';
 import { type FetchLike, type Logger, systemClock, webCryptoRandom } from '@storeadmin-bridge/core';
@@ -73,7 +74,9 @@ async function secretProblems(storage: Storage, keyring: Keyring): Promise<strin
     for (const credential of page.items)
       try {
         const store = await storage.stores.get(credential.storeId);
-        await openCredential(keyring, credential, store?.url ?? '');
+        // An Adobe app opens in its own way: it signs in no connection.
+        const open = credential.authKind === 'ims-app' ? openImsApp : openCredential;
+        await open(keyring, credential, store?.url ?? '');
       } catch (error) {
         if (!(error instanceof KeyError)) throw error;
         out.push(`credential "${credential.name}": ${error.message} ${error.hint}`);

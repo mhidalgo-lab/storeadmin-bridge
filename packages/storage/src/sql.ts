@@ -34,11 +34,18 @@ export const isText = (s: unknown, max: number): boolean =>
 export const bit = (b: boolean): number => (b ? 1 : 0);
 export const marks = (values: readonly unknown[]): string => values.map(() => '?').join(', ');
 
+export const IMS_APP_IN_WORKSPACE = 'an ims-app credential cannot sign in for a workspace';
+
 /** Turns driver constraint errors into `StorageError`s naming our columns, never request values. */
 export function mapDbError(e: unknown, fk: 'create' | 'delete' | undefined): unknown {
   if (e instanceof StorageError) return e;
   const msg = e instanceof Error ? e.message : '';
+  // The trigger of migration 4.
+  if (msg.includes(IMS_APP_IN_WORKSPACE)) return new StorageError('conflict', IMS_APP_IN_WORKSPACE);
   const unique = /UNIQUE constraint failed: ([A-Za-z0-9_.]+(?:, [A-Za-z0-9_.]+)*)/.exec(msg);
+  // The only index on the store alone is the one of the Adobe app.
+  if (unique?.[1] === 'credentials.store_id')
+    return new StorageError('conflict', 'the store already has an ims-app credential');
   if (unique) return new StorageError('conflict', `${unique[1]} is already in use`);
   if (/FOREIGN KEY constraint failed/.test(msg)) {
     return fk === 'delete'

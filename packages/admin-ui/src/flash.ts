@@ -31,6 +31,7 @@ export const FLASH_MESSAGES = {
   installed: { kind: 'success', text: 'Installed. It is on in no workspace yet.' },
   tested: { kind: 'info', text: 'Tried against the store. The result is shown below.' },
   login_saved: { kind: 'success', text: 'Your store login was saved.' },
+  adobe_refused: { kind: 'error', text: 'You were not signed in at Adobe. Nothing was changed.' },
   login_deleted: { kind: 'success', text: 'The store login was deleted.' },
   app_disabled: { kind: 'success', text: 'The app was disabled. Its approvals ended at once.' },
   app_enabled: { kind: 'success', text: 'The app was enabled. People can approve it again.' },

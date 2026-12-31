@@ -198,7 +198,15 @@ export const PROPS = {
     next: H,
   } satisfies ui.StoresProps,
   credentialsPage: { ...frame, rows: [credential], next: H } satisfies ui.CredentialsProps,
-  credentialCreatePage: { ...frame, stores: [named] } satisfies ui.CredentialCreateProps,
+  credentialCreatePage: {
+    ...frame,
+    stores: [
+      { ...named, url: H },
+      { ...named, url: 'https://na1.api.commerce.adobe.com/t' },
+    ],
+    adobeCallback: H,
+    values: { authKind: 'ims-app', clientId: H, orgId: H },
+  } satisfies ui.CredentialCreateProps,
   credentialPage: { ...frame, credential } satisfies ui.CredentialDetailProps,
   workspacesPage: { ...frame, rows: [workspace], next: H } satisfies ui.WorkspacesProps,
   workspaceCreatePage: {

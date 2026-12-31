@@ -10,7 +10,7 @@ import {
   workspacePage,
   workspacesPage,
 } from '@storeadmin-bridge/admin-ui';
-import { BUILT_IN_PACKS, CORE_PACK } from '@storeadmin-bridge/core';
+import { BUILT_IN_PACKS, CORE_PACK, onPlatform, platformOf } from '@storeadmin-bridge/core';
 import type {
   CredentialRecord,
   ExtensionVersionRecord,
@@ -26,6 +26,12 @@ import { changedBox, confirmed, done, frameOf, listed } from './common.ts';
 
 const WORKSPACES = '/admin/workspaces';
 const pathOf = (id: string): string => `${WORKSPACES}/${encodeURIComponent(id)}`;
+
+/** Beside a pack that a store on Adobe Commerce as a Cloud Service does not have (ADR-0022). */
+const cloudNote = (id: string): { description?: string } =>
+  BUILT_IN_PACKS.find((p) => p.id === id)?.tools.some((t) => t.needs?.some((op) => !onPlatform(op, 'saas')))
+    ? { description: 'Not on Adobe Commerce as a Cloud Service.' }
+    : {};
 
 type Credential = Omit<CredentialRecord, 'sealed'>;
 type Version = Omit<ExtensionVersionRecord, 'manifest'>;
@@ -64,7 +70,10 @@ async function list(view: View): Promise<string> {
 
 async function newWorkspace(view: View, problem?: Problem, form?: Form): Promise<string> {
   const stores = (await listed<StoreRecord>(view, '/stores')).items;
-  const credentials = (await listed<Credential>(view, '/credentials')).items;
+  // The Adobe app of a store signs in for no workspace.
+  const credentials = (await listed<Credential>(view, '/credentials')).items.filter(
+    (c) => c.authKind !== 'ims-app',
+  );
   return workspaceCreatePage({
     ...frameOf(view, problem),
     stores,
@@ -73,7 +82,7 @@ async function newWorkspace(view: View, problem?: Problem, form?: Form): Promise
       name: c.name,
       storeName: stores.find((s) => s.id === c.storeId)?.name ?? c.storeId,
     })),
-    packs: BUILT_IN_PACKS.filter((p) => p.id !== CORE_PACK),
+    packs: BUILT_IN_PACKS.filter((p) => p.id !== CORE_PACK).map((p) => ({ ...p, ...cloudNote(p.id) })),
     ...(form === undefined
       ? {}
       : {
@@ -168,8 +177,10 @@ async function detail(view: View, id: string, problem?: Problem, typed?: Form): 
       credentialId: workspace.credentialId,
       createdAt: workspace.createdAt,
     },
-    credentials,
-    packs: catalogue.packs.filter((p) => BUILT_IN_PACKS.some((b) => b.id === p.id)),
+    credentials: credentials.filter((c) => c.authKind !== 'ims-app'),
+    packs: catalogue.packs
+      .filter((p) => BUILT_IN_PACKS.some((b) => b.id === p.id))
+      .map((p) => ({ ...p, ...(platformOf(store.url) === 'saas' ? cloudNote(p.id) : {}) })),
     extensions: extensionItems(installed.items, on.items, catalogue.packs),
     catalogue: { characters: catalogue.characters, limit: catalogue.limit },
     people: grants.items.map((g) => ({

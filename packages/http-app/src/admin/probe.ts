@@ -8,6 +8,7 @@ import {
   ErrorCode,
   isSabError,
   normaliseStoreUrl,
+  platformOf,
   readCapped,
   type SabError,
 } from '@storeadmin-bridge/core';
@@ -24,9 +25,24 @@ const INTEGRATION_HINT =
 export class CredentialRefused extends ApiError {}
 
 /** Why the store refused, or undefined when the failure says nothing about the credential. */
-function refusal(error: SabError, kind: Credential['kind']): ApiError | undefined {
+function refusal(error: SabError, credential: Credential): ApiError | undefined {
+  const { kind } = credential;
   const say = (code: string, message: string, hint: string) =>
     new CredentialRefused(422, code, message, { hint });
+  if (kind === 'ims' && (error.code === ErrorCode.SignInRequired || error.code === ErrorCode.UpstreamAuth)) {
+    // Without a secret it is the new token of a person, who knows nothing of the Adobe app.
+    if (credential.clientSecret === undefined)
+      return say(
+        ErrorCode.UpstreamAuth,
+        'The store did not accept your Adobe account.',
+        'Nothing was stored. Check which Adobe account you signed in with, and ask an administrator of the store whether it has access to this store.',
+      );
+    return say(
+      ErrorCode.UpstreamAuth,
+      'Adobe or the store did not accept this credential.',
+      'Nothing was stored. Check the client id, the secret and the organization id, and that the project has the Commerce API and a product profile of this tenant.',
+    );
+  }
   if (error.code === ErrorCode.SignInRequired)
     return say(error.code, 'This user signs in with a one-time code.', INTEGRATION_HINT);
   // A status without a meaning of its own, such as a password of the whole website in front of the store.
@@ -60,7 +76,7 @@ export async function tryCredential(
   const connection: Connection = {
     name: 'credential-check',
     url: url.url,
-    platform: 'self-managed',
+    platform: platformOf(url.url),
     credential,
     customerData: false,
   };
@@ -87,7 +103,7 @@ export async function tryCredential(
   } catch (error) {
     // Anything that is not ours: an answer that is not JSON.
     if (!isSabError(error)) return found('unknown', ErrorCode.UpstreamError);
-    const refused = refusal(error, credential.kind);
+    const refused = refusal(error, credential);
     if (refused !== undefined) throw refused;
     return found('unknown', error.code);
   }

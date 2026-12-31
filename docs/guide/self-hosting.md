@@ -9,7 +9,7 @@ it protects, and what not: [threat model](../THREAT-MODEL.md). All settings:
 | Word | Meaning |
 |---|---|
 | Store | An address, such as `https://store.example.com` |
-| Credential | How the server signs in to a store: an integration, or an admin user without two-factor sign-in |
+| Credential | How the server signs in to a store: an integration, an admin user without two-factor sign-in, or an [Adobe credential](cloud-service.md) |
 | Workspace | What people connect to: one store with one credential, or with a [login of each person](#personal-workspaces). Staging and production are two |
 | Grant | What one person may use of a workspace: packs, extensions, some websites or store views, customer data |
 | Token | The key of one person for one workspace. Shown once |
@@ -61,6 +61,14 @@ storeadmin-bridge admin credential add --store staging --name staging-read --kin
 
 The credential is tried first, and not saved when the store refuses it. For an admin user:
 `--kind admin --username <name>`; one whose store asks for a code cannot be used.
+
+A store of [Adobe Commerce as a Cloud Service](cloud-service.md) (experimental) takes Adobe credentials only:
+
+- `--kind ims --client-id <id> --org-id <id>`: an OAuth Server-to-Server credential. The secret is the client secret.
+- `--kind ims-app`, with the same options: an OAuth Web App, with which each person of a
+  [personal workspace](#personal-workspaces) signs in with their own Adobe ID. One per store, never the credential of a workspace.
+
+To replace the secret, give `--client-id` and `--org-id` again.
 
 ## 4. A workspace and its people
 
@@ -263,6 +271,9 @@ In a personal workspace nobody shares a credential. Each person adds their own l
 the four values of an integration, a bearer token, or their admin user of the store with the code of Google Authenticator
 where the store asks for one. **The password and the code are used once and not kept.** When the store's token ends, the
 person signs in again. So a personal workspace needs a sign-in provider.
+
+For a Cloud Service store they sign in at Adobe instead, with the `ims-app` of the store. Adobe returns to
+`<SAB_PUBLIC_URL>/account/adobe/callback`, which must be `https`. The token lasts 24 hours by default.
 
 <!-- check-guide -->
 ```sh

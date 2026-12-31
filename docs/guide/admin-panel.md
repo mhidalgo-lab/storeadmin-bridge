@@ -55,6 +55,9 @@ Choose "personal" when you make a workspace and everybody uses their own login o
 permissions. It cannot be changed later. Admins see who has added a login and can delete it, but not what it is, and nobody can make a
 token for somebody else there.
 
+For a store on Adobe Commerce as a Cloud Service (experimental) people sign in with their Adobe ID instead, once an owner has added the
+Adobe app of the store: [how to set it up](cloud-service.md#on-the-team-server).
+
 ## When something does not work
 
 | What you see | What to do |
@@ -64,4 +67,6 @@ token for somebody else there.
 | It asks to sign in again and again | The provider does not say when you signed in. Use another one, or the command line |
 | "This form is no longer valid" | You signed in again in another tab. Load the page again |
 | The store refuses your login | Check it before the next try. Stores lock an account after a few wrong ones, and this server stops after five in 15 minutes |
+| "This way back from Adobe does not belong to a sign-in you began here" | It took more than ten minutes, was used already, or you signed in to this server again meanwhile. Start again from your store login |
+| "This store has no Adobe app to sign in with" | An owner adds one under Credentials |
 | "Too many failed attempts" | Wait a minute. People behind the same address share this limit |

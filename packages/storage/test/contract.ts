@@ -275,6 +275,35 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
         );
       });
 
+      it('keeps the Adobe kinds, which have no user name, and one ims-app per store', async () => {
+        const st = await mkStore();
+        const add = (name: string, authKind: 'ims' | 'ims-app', storeId = st.id, username?: string) =>
+          s.credentials.create(
+            {
+              id: newId('crd'),
+              storeId,
+              name,
+              authKind,
+              sealed: sealed(),
+              hint: 'abcd',
+              ...(username === undefined ? {} : { username }),
+            },
+            T0,
+          );
+        const server = await add('server', 'ims');
+        const app = await add('app', 'ims-app');
+        expect((await s.credentials.get(server.id))?.authKind).toBe('ims');
+        expect((await s.credentials.get(app.id))?.authKind).toBe('ims-app');
+        await add('server-2', 'ims');
+        const e = await rejects(add('app-2', 'ims-app'), 'conflict');
+        expect(e.message).toBe('the store already has an ims-app credential');
+        await add('app', 'ims-app', (await mkStore('second')).id);
+        await rejects(add('x', 'ims', st.id, 'robot'), 'invalid');
+        await rejects(add('y', 'ims-login' as 'ims'), 'invalid');
+        await s.credentials.delete(app.id);
+        await add('app-2', 'ims-app');
+      });
+
       it('replaces the secret with a new revision and validates only that revision', async () => {
         const st = await mkStore();
         const c = await mkCred(st.id);
@@ -368,6 +397,26 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
         await rejects(s.workspaces.update(ws.id, { credentialId: 'crd_missing' }, o), 'not-found');
         expect(await s.workspaces.get(ws.id)).toEqual(ws);
         expect((await s.audit.list()).items).toHaveLength(0);
+      });
+
+      it('never takes an ims-app as its credential, on create and on update', async () => {
+        const { ws, store } = await chain();
+        const app = await s.credentials.create(
+          {
+            id: newId('crd'),
+            storeId: store.id,
+            name: 'app',
+            authKind: 'ims-app',
+            sealed: sealed(),
+            hint: 'a',
+          },
+          T0,
+        );
+        const e = await rejects(mkWorkspace(store.id, 'ok-slug', app.id), 'conflict');
+        expect(e.message).toContain('ims-app');
+        await rejects(s.workspaces.update(ws.id, { credentialId: app.id, name: 'x' }), 'conflict');
+        expect(await s.workspaces.get(ws.id)).toEqual(ws);
+        expect(await s.workspaces.bySlug('ok-slug')).toBeUndefined();
       });
 
       it('updates its switches, and another credential drops the profile', async () => {

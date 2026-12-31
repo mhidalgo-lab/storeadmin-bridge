@@ -2,6 +2,7 @@
 /** @jsxImportSource hono/jsx */
 // Stores and credentials: what the server connects to. Only an owner changes them. A secret is typed, sent and never
 // put back in a page.
+import { platformOf } from '@storeadmin-bridge/core';
 import type { JSX } from 'hono/jsx/jsx-runtime';
 import {
   Badge,
@@ -86,7 +87,7 @@ export function storesPage(props: StoresProps): string {
               name="url"
               label="Address"
               type="url"
-              hint="The address of the storefront, for example https://store.example.com"
+              hint="The address of the storefront, for example https://store.example.com. For Adobe Commerce as a Cloud Service: https://<server>.api.commerce.adobe.com/<tenant id>"
               required
               maxlength={500}
               value={props.values?.url}
@@ -99,12 +100,21 @@ export function storesPage(props: StoresProps): string {
   );
 }
 
-export type CredentialKind = 'oauth' | 'bearer' | 'admin';
+export type CredentialKind = 'oauth' | 'bearer' | 'admin' | 'ims' | 'ims-app';
 
 const KIND_TEXT: Readonly<Record<CredentialKind, string>> = {
   oauth: 'Integration',
   bearer: 'Bearer token',
   admin: 'Admin user',
+  ims: 'Adobe, server to server',
+  'ims-app': 'Adobe app, for people to sign in with their Adobe ID',
+};
+
+const KIND_HINT: Readonly<Partial<Record<CredentialKind, string>>> = {
+  admin: 'Only for a user the store asks no one-time code of.',
+  ims: 'Experimental. For a store on Adobe Commerce as a Cloud Service, in shared workspaces: an OAuth Server-to-Server credential.',
+  'ims-app':
+    'Experimental. For a store on Adobe Commerce as a Cloud Service, in personal workspaces: an OAuth Web App credential, one for each store. It is tried when the first person signs in.',
 };
 
 export interface CredentialRow {
@@ -189,7 +199,21 @@ function SecretInputs(props: {
   readonly kind: CredentialKind;
   readonly prefix: string;
   readonly username?: string | undefined;
+  readonly clientId?: string | undefined;
+  readonly orgId?: string | undefined;
 }): JSX.Element {
+  const plain = (name: string, label: string, value: string | undefined, maxlength: number) => (
+    <TextField
+      name={name}
+      id={`${props.prefix}-${name}`}
+      label={label}
+      required
+      maxlength={maxlength}
+      value={value}
+      autocomplete="off"
+      spellcheck={false}
+    />
+  );
   const field = (name: string, label: string) => (
     <TextField name={name} id={`${props.prefix}-${name}`} label={label} {...SECRET} />
   );
@@ -205,19 +229,16 @@ function SecretInputs(props: {
         </>
       ) : props.kind === 'bearer' ? (
         field('token', 'Token')
+      ) : props.kind === 'admin' ? (
+        <>
+          {plain('username', 'User name', props.username, 200)}
+          {field('password', 'Password')}
+        </>
       ) : (
         <>
-          <TextField
-            name="username"
-            id={`${props.prefix}-username`}
-            label="User name"
-            required
-            maxlength={200}
-            value={props.username}
-            autocomplete="off"
-            spellcheck={false}
-          />
-          {field('password', 'Password')}
+          {plain('clientId', 'Client id', props.clientId, 128)}
+          {field('clientSecret', 'Client secret')}
+          {plain('orgId', 'Organization id', props.orgId, 80)}
         </>
       )}
     </>
@@ -225,7 +246,9 @@ function SecretInputs(props: {
 }
 
 export interface CredentialCreateProps extends PageFrame {
-  readonly stores: readonly { readonly id: string; readonly name: string }[];
+  readonly stores: readonly { readonly id: string; readonly name: string; readonly url: string }[];
+  /** The redirect address to register with Adobe. */
+  readonly adobeCallback: string;
   /** What was typed into the form that was refused; never a secret. */
   readonly values?:
     | {
@@ -233,6 +256,8 @@ export interface CredentialCreateProps extends PageFrame {
         readonly storeId?: string | undefined;
         readonly name?: string | undefined;
         readonly username?: string | undefined;
+        readonly clientId?: string | undefined;
+        readonly orgId?: string | undefined;
       }
     | undefined;
 }
@@ -248,20 +273,27 @@ export function credentialCreatePage(props: CredentialCreateProps): string {
     >
       <PageHeader
         title="Add a credential"
-        lead="It is tried against the store before it is saved. Choose one of the three kinds."
+        lead="Choose the kind. All but the Adobe app are tried against the store before they are saved."
       />
       {props.stores.length === 0 ? (
         <EmptyState>
           Add a <a href={STORES}>store</a> first.
         </EmptyState>
       ) : (
-        (['oauth', 'bearer', 'admin'] as const).map((kind) => {
+        (['oauth', 'bearer', 'admin', 'ims', 'ims-app'] as const).map((kind) => {
+          // Each kind with the stores that take it.
+          const adobe = kind === 'ims' || kind === 'ims-app';
+          const stores = props.stores.filter((s) => (platformOf(s.url) === 'saas') === adobe);
+          if (stores.length === 0) return null;
           const typed = props.values?.authKind === kind ? props.values : undefined;
           return (
             <section aria-labelledby={`kind-${kind}`}>
               <h2 id={`kind-${kind}`}>{KIND_TEXT[kind]}</h2>
-              {kind === 'admin' ? (
-                <p class="hint">Only for a user the store asks no one-time code of.</p>
+              {KIND_HINT[kind] === undefined ? null : <p class="hint">{KIND_HINT[kind]}</p>}
+              {kind === 'ims-app' ? (
+                <p>
+                  Register this redirect address with it: <code>{props.adobeCallback}</code>
+                </p>
               ) : null}
               <Form action={CREDENTIALS} csrf={props.user.csrf} label={`Add: ${KIND_TEXT[kind]}`}>
                 <SelectField
@@ -270,7 +302,7 @@ export function credentialCreatePage(props: CredentialCreateProps): string {
                   label="Store"
                   required
                   value={typed?.storeId}
-                  options={props.stores.map((s) => ({ value: s.id, label: s.name }))}
+                  options={stores.map((s) => ({ value: s.id, label: s.name }))}
                 />
                 <TextField
                   name="name"
@@ -282,8 +314,14 @@ export function credentialCreatePage(props: CredentialCreateProps): string {
                   value={typed?.name}
                   spellcheck={false}
                 />
-                <SecretInputs kind={kind} prefix={kind} username={typed?.username} />
-                <Button>Test and save</Button>
+                <SecretInputs
+                  kind={kind}
+                  prefix={kind}
+                  username={typed?.username}
+                  clientId={typed?.clientId}
+                  orgId={typed?.orgId}
+                />
+                <Button>{kind === 'ims-app' ? 'Save' : 'Test and save'}</Button>
               </Form>
             </section>
           );
@@ -329,14 +367,18 @@ export function credentialPage(props: CredentialDetailProps): string {
       />
       {props.user.role === 'owner' ? (
         <>
-          <h2>Test</h2>
-          <Form action={`${base}/test`} csrf={csrf} label="Test">
-            <Button variant="secondary">Test against the store</Button>
-          </Form>
+          {c.authKind === 'ims-app' ? null : (
+            <>
+              <h2>Test</h2>
+              <Form action={`${base}/test`} csrf={csrf} label="Test">
+                <Button variant="secondary">Test against the store</Button>
+              </Form>
+            </>
+          )}
           <h2>Replace the secret</h2>
           <Form action={`${base}/secret`} csrf={csrf} label="Replace the secret">
             <SecretInputs kind={c.authKind} prefix="replace" />
-            <Button>Test and replace</Button>
+            <Button>{c.authKind === 'ims-app' ? 'Replace' : 'Test and replace'}</Button>
           </Form>
           <h2>Delete</h2>
           <DangerForm

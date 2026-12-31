@@ -26,6 +26,7 @@ import {
   base64Url,
   clearCookie,
   html,
+  ownNavigation,
   readCookie,
   redirect,
   safeReturn,
@@ -40,10 +41,6 @@ const STATE_SECONDS = 600;
 const INTENT_RE = /^[A-Za-z0-9_-]{43}$/;
 const MAX_CODE = 2_048;
 const NOTICES: readonly SignInNotice[] = ['refused', 'signed-out', 'expired', 'all-ended', 'try-again'];
-
-/** Another site cannot start a sign-in. Browsers send the header; one that does not is old and let through. */
-const ownNavigation = (site: string | null): boolean =>
-  site === null || site === 'same-origin' || site === 'none';
 
 /** One request to these routes. */
 interface Visit {

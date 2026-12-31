@@ -7,12 +7,14 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { generateMasterKey } from '@storeadmin-bridge/auth';
+import { generateMasterKey, loadKeyring, sealCredential } from '@storeadmin-bridge/auth';
 import { openSqliteStorage } from '@storeadmin-bridge/storage-sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CLAIMS } from '../../../packages/core/test/harness/extension.ts';
+import { parseFlags } from '../src/admin/args.ts';
+import { COMMANDS } from '../src/admin/commands.ts';
 import type { TtyLike } from '../src/admin/secret.ts';
-import { openLocal } from '../src/admin/transport.ts';
+import { openLocal, type Transport } from '../src/admin/transport.ts';
 import { main } from '../src/main.ts';
 import type { Runtime } from '../src/serve/boot.ts';
 import { startServe } from '../src/serve/index.ts';
@@ -307,6 +309,85 @@ describe('admin of apps', () => {
   });
 });
 
+// Mostly against a recording transport, because the server would ask Adobe about `ims`.
+describe('admin of Adobe credentials', () => {
+  const ADOBE = '--client-id invented-client-id --org-id ABCDEF1234567890@AdobeOrg';
+  const SECRET = 'invented-client-secret';
+
+  async function sent(words: string, args: string, stored?: string, stdin = `${SECRET}\n`) {
+    const bodies: unknown[] = [];
+    const out: string[] = [];
+    const api: Transport = {
+      request: async (method, path, body) => {
+        if (method !== 'GET') bodies.push(body);
+        const record = { id: 'crd_1', name: 'main', authKind: stored };
+        const items = path.startsWith('/stores') ? [{ id: 'sto_1', name: 'shop' }] : [record];
+        return { status: 200, json: method === 'GET' ? { items } : {} };
+      },
+      close: async () => {},
+    };
+    const command = COMMANDS.find((c) => c.words === words);
+    const code = await command?.run({
+      args: parseFlags(args.split(' '), command.flags ?? {}),
+      env: { ADOBE_SECRET: SECRET },
+      stdin: input(stdin),
+      api,
+      out: (t) => out.push(t),
+      err: (t) => out.push(t),
+    });
+    expect(out.join('\n')).not.toContain(SECRET);
+    return { code, body: bodies[0] };
+  }
+
+  it.each(['ims', 'ims-app'])('adds and replaces %s with the secret from a source', async (kind) => {
+    const values = {
+      authKind: kind,
+      clientId: 'invented-client-id',
+      orgId: 'ABCDEF1234567890@AdobeOrg',
+      clientSecret: SECRET,
+    };
+    const add = await sent(
+      'credential add',
+      `--store shop --name main --kind ${kind} ${ADOBE} --secret-stdin`,
+    );
+    expect(add).toEqual({ code: 0, body: { storeId: 'sto_1', name: 'main', ...values } });
+    const replace = await sent('credential replace', `main ${ADOBE} --secret-env ADOBE_SECRET`, kind);
+    expect(replace).toEqual({ code: 0, body: values });
+  });
+
+  it('stores an Adobe app, which nobody asks Adobe about', async () => {
+    // With private addresses allowed, no name is looked up on the internet.
+    const env = { ...local('adobe.db'), ADOBE_SECRET: SECRET, SAB_ALLOW_PRIVATE_ADDRESSES: 'true' };
+    await ok(env, 'init --name Ada --email ada@example.com --token-only');
+    await ok(env, 'store add --name cloud --url https://na1.api.commerce.adobe.com/invented-tenant');
+    const add = `credential add --store cloud --kind ims-app ${ADOBE}`;
+    await ok(env, `${add} --name app --secret-env ADOBE_SECRET`);
+    expect(await json(env, 'credential show app')).toMatchObject({ authKind: 'ims-app', revision: 1 });
+    await ok(env, `credential replace app ${ADOBE} --secret-stdin`, `${SECRET}\n`);
+    const shown = await ok(env, 'credential show app');
+    expect(shown).not.toContain(SECRET);
+    expect(await json(env, 'credential show app')).toMatchObject({ revision: 2 });
+    expect((await run(env, `${add} --name second --secret-env ADOBE_SECRET`)).code).toBe(1);
+    expect((await run(env, 'credential test app')).code).toBe(1);
+    expect((await run(env, 'workspace add --slug x --name X --credential app')).code).toBe(1);
+  });
+
+  it('wants both ids for these kinds and none for the others', async () => {
+    const add = 'credential add';
+    const base = '--store shop --name main --secret-stdin';
+    for (const args of [
+      `${base} --kind ims`,
+      `${base} --kind ims --client-id invented-client-id`,
+      `${base} --kind ims-app --org-id ABCDEF1234567890@AdobeOrg`,
+      `${base} --kind bearer --client-id invented-client-id`,
+      `${base} --kind ims ${ADOBE} --username robot`,
+    ])
+      await expect(sent(add, args), args).rejects.toThrow(/go(es)? with --kind/);
+    // The ids are sealed with the secret, so the old ones cannot be used again.
+    await expect(sent('credential replace', 'main --secret-stdin', 'ims')).rejects.toThrow(/--client-id/);
+  });
+});
+
 describe('what admin refuses', () => {
   it('takes no secret as an argument and repeats none', async () => {
     const secret = 'invented-secret-value-123';
@@ -314,6 +395,7 @@ describe('what admin refuses', () => {
       `credential add --token ${secret}`,
       `credential add --password=${secret}`,
       `credential add --consumer-secret ${secret}`,
+      `credential add --client-secret ${secret}`,
       `credential add --store shop --name x --kind bearer --secret-env ${secret}`,
       `user add --unknown ${secret}`,
       `user add ${secret}`,
@@ -367,6 +449,38 @@ describe('admin of a running server', () => {
       await handle.close();
     }
   });
+});
+
+it('starts with an Adobe app among the stored credentials', async () => {
+  const env = local('adobe-app.db');
+  await ok(env, 'init --name Ada --email ada@example.com');
+  await ok(env, `store add --name shop --url ${shopUrl}`);
+  const storage = openSqliteStorage(env['SAB_DATABASE'] as string);
+  const [store] = (await storage.stores.list()).items;
+  const id = `crd_${'a'.repeat(26)}`;
+  const sealed = await sealCredential(
+    await loadKeyring({ current: env['SAB_MASTER_KEY'] as string }),
+    { id, storeId: store?.id as string, storeUrl: store?.url as string },
+    {
+      kind: 'ims-app',
+      clientId: 'invented-client-id',
+      clientSecret: 'invented-client-secret',
+      orgId: 'ABCDEF1234567890@AdobeOrg',
+    },
+  );
+  await storage.credentials.create({ id, storeId: store?.id as string, name: 'app', ...sealed }, Date.now());
+  await storage.close();
+  const spare = createServer();
+  await new Promise<void>((resolve) => spare.listen(0, '127.0.0.1', resolve));
+  const { port } = spare.address() as AddressInfo;
+  await new Promise((resolve) => spare.close(resolve));
+  const handle = await startServe({
+    ...env,
+    SAB_PUBLIC_URL: `http://127.0.0.1:${port}`,
+    SAB_LISTEN: `127.0.0.1:${port}`,
+    SAB_LOG_LEVEL: 'error',
+  });
+  await handle.close();
 });
 
 it('closes the database when the command cannot start', async () => {

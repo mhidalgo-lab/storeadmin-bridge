@@ -168,6 +168,20 @@ export function describePersonalContract(name: string, make: () => Promise<Stora
         await rejects(set({ authKind: 'admin', username: 'robot' }), 'invalid');
       });
 
+      it('keeps the token of an Adobe ID with its end and without a user name', async () => {
+        const made = await s.personalCredentials.set(
+          { ...input(ada), authKind: 'ims-login', expiresAt: T0 + 9 },
+          null,
+          T0,
+        );
+        expect(await s.personalCredentials.get(ws.id, ada.id)).toEqual(made);
+        expect(made).toMatchObject({ authKind: 'ims-login', expiresAt: T0 + 9 });
+        const set = (over: object) => s.personalCredentials.set({ ...input(bo), ...over }, null, T0);
+        await rejects(set({ authKind: 'ims-login', username: 'robot' }), 'invalid');
+        await rejects(set({ authKind: 'ims' }), 'invalid');
+        await rejects(set({ authKind: 'ims-app' }), 'invalid');
+      });
+
       it('lets only one of two at once win', async () => {
         const res = await Promise.allSettled([add(ada), add(ada)]);
         expect(res.filter((r) => r.status === 'fulfilled')).toHaveLength(1);

@@ -6,6 +6,7 @@ import {
   type Connection,
   type Credential,
   normaliseStoreUrl,
+  platformOf,
   SabError,
   Secret,
   tokenExpiry,
@@ -20,10 +21,11 @@ import {
 import type { z } from 'zod';
 import { storeProblems } from '../boot.ts';
 import { retryAfterSeconds } from '../http.ts';
+import { adobeSignIn, beginAdobe, finishAdobe, isAdobe } from './adobe-id.ts';
 import { ApiError, invalid, notFound } from './errors.ts';
 import { listBody, pageRequest, type Req, type Route, tokenView } from './frame.ts';
 import { tryCredential } from './probe.ts';
-import { OwnTokenCreate, PageQuery, PersonalLogin } from './schemas.ts';
+import { AdobeCode, OwnTokenCreate, PageQuery, PersonalLogin } from './schemas.ts';
 import { createToken } from './tokens.ts';
 
 /** A store locks an account after a few wrong passwords, and this server must not help to guess them. */
@@ -136,7 +138,7 @@ async function signIn(
   const connection: Connection = {
     name: 'personal-login',
     url: url.url,
-    platform: 'self-managed',
+    platform: platformOf(url.url),
     customerData: false,
   };
   const result = await q.services.access
@@ -187,12 +189,7 @@ async function accepted(
   q: Req,
   store: StoreRecord,
   given: z.output<typeof PersonalLogin>,
-): Promise<{
-  secrets: PersonalSecrets;
-  validation: CredentialValidation;
-  username?: string;
-  expiresAt?: number;
-}> {
+): Promise<Accepted> {
   if (given.authKind === 'login') {
     const token = (await signIn(q, store, given)).reveal();
     const seconds = tokenExpiry(token);
@@ -212,9 +209,38 @@ async function accepted(
   return { secrets, validation: await tryCredential(q, store, credential) };
 }
 
-async function setLogin(q: Req): Promise<object> {
-  const workspace = await personal(q);
+interface Accepted {
+  readonly secrets: PersonalSecrets;
+  readonly validation: CredentialValidation;
+  readonly username?: string;
+  readonly expiresAt?: number;
+}
+
+const byForm = async (q: Req): Promise<(store: StoreRecord) => Promise<Accepted>> => {
   const given = await q.body(PersonalLogin);
+  return (store) => {
+    if (isAdobe(store)) throw invalid('authKind', 'this store takes an Adobe ID: sign in at Adobe');
+    return accepted(q, store, given);
+  };
+};
+
+const byAdobe = async (q: Req): Promise<(store: StoreRecord) => Promise<Accepted>> => {
+  const given = await q.body(AdobeCode);
+  return (store) => finishAdobe(q, store, given);
+};
+
+async function storeOf(q: Req, workspace: WorkspaceRecord): Promise<StoreRecord> {
+  const store = await q.deps.storage.stores.get(workspace.storeId);
+  if (store === undefined) throw notFound('store');
+  return store;
+}
+
+async function setLogin(
+  q: Req,
+  read: (q: Req) => Promise<(store: StoreRecord) => Promise<Accepted>>,
+): Promise<object> {
+  const workspace = await personal(q);
+  const accept = await read(q);
   const { storage, keyring, random } = q.deps;
   await within(
     q,
@@ -223,10 +249,9 @@ async function setLogin(q: Req): Promise<object> {
     LOGIN_TRIES_WINDOW_MS,
     'You tried to sign in to a store too often.',
   );
-  const store = await storage.stores.get(workspace.storeId);
-  if (store === undefined) throw notFound('store');
+  const store = await storeOf(q, workspace);
   const current = await storage.personalCredentials.get(workspace.id, mine(q));
-  const { secrets, ...about } = await accepted(q, store, given);
+  const { secrets, ...about } = await accept(store);
   // The store may have taken a minute.
   await q.confirm();
   const id = current?.id ?? newId('pcr', (n) => random.bytes(n));
@@ -295,6 +320,7 @@ export function ownRoutes(route: Route): void {
         name,
         mode,
         ...(store === undefined ? {} : { storeName: store.name }),
+        ...(store !== undefined && isAdobe(store) ? { adobe: await adobeSignIn(q, store) } : {}),
         ...(login === undefined ? {} : { login: loginView(login) }),
       },
     };
@@ -372,8 +398,19 @@ export function ownRoutes(route: Route): void {
     'PUT',
     '/own/workspaces/:id/login',
     { ...own, action: 'personal-credential.set', recent: true },
-    async (q) => ({ body: await setLogin(q) }),
+    async (q) => ({ body: await setLogin(q, byForm) }),
   );
+
+  // Nothing changes yet, but it leads to a new login, so it asks for the same recent sign-in.
+  route('GET', '/own/workspaces/:id/adobe', { ...own, recent: true }, async (q) => {
+    const workspace = await personal(q);
+    return { body: await beginAdobe(q, workspace, await storeOf(q, workspace)) };
+  });
+
+  // Not `recent`: only a start that was, leads here, and the way through Adobe can take minutes.
+  route('PUT', '/own/workspaces/:id/adobe', { ...own, action: 'personal-credential.set' }, async (q) => ({
+    body: await setLogin(q, byAdobe),
+  }));
 
   route(
     'DELETE',

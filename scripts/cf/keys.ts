@@ -3,7 +3,7 @@
 // in a file before it is anywhere else, and no step deletes or overwrites the only copy of one.
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { generateMasterKey, loadKeyring, parseMasterKey } from '../../packages/auth/src/keyring.ts';
-import { openCredential, openPersonal } from '../../packages/auth/src/secrets.ts';
+import { openCredential, openImsApp, openPersonal } from '../../packages/auth/src/secrets.ts';
 import type { CredentialRecord, PersonalAuthKind } from '../../packages/storage/src/types.ts';
 import { SetupError } from './config.ts';
 
@@ -89,12 +89,12 @@ export async function opens(
           { ...record, workspaceId, userId, authKind: r.auth_kind as PersonalAuthKind },
           r.url,
         );
-      else
-        await openCredential(
-          keyring,
-          { ...record, authKind: r.auth_kind as CredentialRecord['authKind'] },
-          r.url,
-        );
+      else {
+        const authKind = r.auth_kind as CredentialRecord['authKind'];
+        // An Adobe app opens in its own way: it signs in no connection.
+        const open = authKind === 'ims-app' ? openImsApp : openCredential;
+        await open(keyring, { ...record, authKind }, r.url);
+      }
     }
     return true;
   } catch {
