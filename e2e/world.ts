@@ -15,3 +15,6 @@ export const SHARED_TOKEN = 'harbor-shared-token-0123456789';
 
 /** An admin user of the store whose sign-in asks for a one-time code. */
 export const ADMIN = { username: 'grace.admin', password: 'Correct-Horse-9', code: '123456' } as const;
+
+/** A store on Adobe Commerce as a Cloud Service. Nothing is ever sent to it. */
+export const CLOUD = 'https://na1.api.commerce.adobe.com/invented-tenant';
