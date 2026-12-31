@@ -21,6 +21,8 @@ export interface Filter {
   readonly field: string;
   readonly condition: Condition;
   readonly value: string | number | ReadonlyArray<string | number>;
+  /** Or this one: a row must match one of the two. */
+  readonly or?: Filter;
 }
 
 export interface OperationInput {
@@ -166,19 +168,22 @@ function searchQuery(
 ): Array<[string, string]> {
   const declared = op.search ?? {};
   const out: Array<[string, string]> = [];
-  (input.filters ?? []).forEach((f, i) => {
-    const needed =
-      f.condition === 'under'
-        ? (['eq', 'like'] as const)
-        : f.condition === 'blank'
-          ? (['eq'] as const)
-          : [f.condition];
-    if (!Object.hasOwn(declared, f.field) || !needed.every((c) => declared[f.field]?.includes(c)))
-      throw undeclared(op, `search ${f.field} ${f.condition}`);
-    alternatives(f).forEach(([value, condition], n) => {
-      const at = `searchCriteria[filterGroups][${i}][filters][${n}]`;
-      out.push([`${at}[field]`, f.field], [`${at}[value]`, value], [`${at}[conditionType]`, condition]);
-    });
+  (input.filters ?? []).forEach((filter, i) => {
+    let n = 0;
+    for (let f: Filter | undefined = filter; f !== undefined; f = f.or) {
+      const needed =
+        f.condition === 'under'
+          ? (['eq', 'like'] as const)
+          : f.condition === 'blank'
+            ? (['eq'] as const)
+            : [f.condition];
+      if (!Object.hasOwn(declared, f.field) || !needed.every((c) => declared[f?.field ?? '']?.includes(c)))
+        throw undeclared(op, `search ${f.field} ${f.condition}`);
+      for (const [value, condition] of alternatives(f)) {
+        const at = `searchCriteria[filterGroups][${i}][filters][${n++}]`;
+        out.push([`${at}[field]`, f.field], [`${at}[value]`, value], [`${at}[conditionType]`, condition]);
+      }
+    }
   });
   const sort: OperationInput['sort'] =
     input.sort ?? (op.sort?.[0] === undefined ? undefined : { field: op.sort[0] });

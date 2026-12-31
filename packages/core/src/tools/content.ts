@@ -24,7 +24,7 @@ const contentOf = (id: string, path: string, key: string): Operation =>
       is_active: ['eq'],
       update_time: ['gteq', 'lteq'],
     },
-    sort: ['update_time'],
+    sort: ['update_time', key],
   });
 export const pages: Operation = contentOf('cms.pages', '/V1/cmsPage/search', 'page_id');
 export const blocks: Operation = contentOf('cms.blocks', '/V1/cmsBlock/search', 'block_id');
@@ -38,7 +38,7 @@ const KIND = z
   .describe('page: has its own address. block: a piece used inside pages');
 
 const NO_VIEWS_NOTE =
-  'The store does not say in which store views this is shown: the same identifier may exist once for each of them.';
+  'The store does not say in which store views this is shown, so naming one changes nothing here. The same identifier may exist once for each of them.';
 
 const searchContent = defineStoreTool({
   name: 'search_content',
@@ -60,7 +60,7 @@ const searchContent = defineStoreTool({
     ...PAGE,
   },
   handler: (args, call) => {
-    const { op, noun } = KINDS[args.kind];
+    const { op, noun, key } = KINDS[args.kind];
     return pageResult(call, {
       tool: 'search_content',
       noun,
@@ -79,6 +79,7 @@ const searchContent = defineStoreTool({
             ['updated_to', 'update_time', 'lteq'],
           ],
         ),
+        sort: { field: 'update_time', tieBy: key },
       },
       columns: ['id', 'identifier', 'title', 'active', 'created_at', 'updated_at'],
       row: (r) => ({

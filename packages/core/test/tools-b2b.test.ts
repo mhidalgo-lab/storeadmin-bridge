@@ -76,6 +76,8 @@ describe('quotes', () => {
     expect(items(r).map((q) => q['quote_id'])).toEqual([11, 12]);
     expect(items(r)[0]).toMatchObject({ status: 'created', total_before: 100, total: 90, company_id: 1 });
     expect(items(r)[0]).not.toHaveProperty('customer_email');
+    // Free text, often of the buyer.
+    expect(items(r)[0]?.['name']).toBeUndefined();
     expect(items(await t.call('search_quotes', { status: 'declined' }))).toHaveLength(1);
     expect(items(await t.call('search_quotes', { company_id: 1 }))).toHaveLength(1);
     expect(items(await t.call('search_quotes', { store_view: 'fr' }))).toMatchObject([{ quote_id: 12 }]);

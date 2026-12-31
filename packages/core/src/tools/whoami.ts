@@ -148,7 +148,7 @@ export const whoami: ToolDefinition = defineTool({
                 ...(d.packsOff.length === 0
                   ? []
                   : [
-                      `Off on ${c.name}, and its store could use them: ${d.packsOff.map((k) => `${k.id} (${k.title})`).join(', ')}. The owner of this server can turn these packs on.`,
+                      `Not available to you on ${c.name}, although its store has what they need: ${d.packsOff.map((k) => `${k.id} (${k.title})`).join(', ')}. The person who manages this server decides which packs are on.`,
                     ]),
                 ...(d.extensions.length === 0
                   ? []

@@ -90,6 +90,20 @@ export function unofferedPrompt(body: unknown, offered: ReadonlySet<string>): st
   return promptAction(PROMPTS.find((p) => p.id === name)?.id ?? '(unknown)');
 }
 
+/** The same for a prompt that is offered, asked for with arguments that do not fit. The SDK refuses that too. */
+export function badPromptCall(body: unknown, offered: ReadonlySet<string>): string | undefined {
+  const msg = body as
+    | { method?: unknown; params?: { name?: unknown; arguments?: unknown } | null }
+    | null
+    | undefined;
+  if (msg?.method !== 'prompts/get') return undefined;
+  const prompt = PROMPTS.find((p) => p.id === msg.params?.name);
+  if (prompt === undefined || !offered.has(prompt.id)) return undefined;
+  return prompt.arguments.safeParse(msg.params?.arguments ?? {}).success
+    ? undefined
+    : promptAction(prompt.id);
+}
+
 const TOOL_NAME_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 
 /**

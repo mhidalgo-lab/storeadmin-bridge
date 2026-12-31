@@ -35,11 +35,11 @@ export const customers: Operation = defineOperation('customer.customers', {
     lastname: ['like'],
     group_id: ['eq'],
     website_id: ['in'],
-    store_id: ['eq'],
+    store_id: ['eq', 'in'],
     created_at: ['gteq', 'lteq'],
     updated_at: ['gteq', 'lteq'],
   },
-  sort: ['created_at'],
+  sort: ['created_at', 'entity_id'],
 });
 export const customerGroups: Operation = defineOperation('customer.groups', {
   rest: 'GET /V1/customerGroups/search',
@@ -90,29 +90,31 @@ function needsCustomerData(call: StoreCall, values: readonly unknown[]): void {
 }
 
 /**
- * The website for a person with a limit, and the store view that was named. `keep`: who has only some store views of a
- * website sees the people who signed up in those, not everybody of the website (ADR-0021).
+ * The store view that was named and, for a person with a limit, what they may see: everybody of a website they have whole,
+ * else who signed up in one of their store views (ADR-0021). The store does the filtering: rows dropped here would show
+ * by the number of pages that there are more people, and by a search for a name what they are called.
  */
 function scope(
   call: StoreCall,
   view: number | undefined,
-): { filters: Filter[]; inside: (r: Row) => boolean; keep: (r: Row) => boolean } {
+): { filters: Filter[]; inside: (r: Row) => boolean } {
+  const named: Filter[] = view === undefined ? [] : [{ field: 'store_id', condition: 'eq', value: view }];
   const { visible } = call;
-  const sites = visible?.websiteIds;
+  if (visible === undefined) return { filters: named, inside: () => true };
   const whole = call.connection.storeLimit?.websites ?? [];
-  const wholeIds = (visible?.views ?? [])
-    .filter((v) => whole.includes(v.websiteCode))
-    .map((v) => v.websiteId);
+  const sites = [
+    ...new Set(visible.views.filter((v) => whole.includes(v.websiteCode)).map((v) => v.websiteId)),
+  ];
+  const views: Filter = { field: 'store_id', condition: 'in', value: visible.viewIds };
   return {
-    filters: filtersFrom({ sites, view }, [
-      ['sites', 'website_id', 'in'],
-      ['view', 'store_id', 'eq'],
-    ]),
+    filters: [
+      ...named,
+      sites.length === 0 ? views : { field: 'website_id', condition: 'in', value: sites, or: views },
+    ],
     inside: (r) =>
-      sites === undefined ||
-      (oneOf(sites, r['website_id']) && (view === undefined || oneOf([view], r['store_id']))),
-    keep: (r) =>
-      visible === undefined || oneOf(wholeIds, r['website_id']) || oneOf(visible.viewIds, r['store_id']),
+      oneOf(visible.websiteIds, r['website_id']) &&
+      (oneOf(sites, r['website_id']) || oneOf(visible.viewIds, r['store_id'])) &&
+      (view === undefined || oneOf([view], r['store_id'])),
   };
 }
 
@@ -153,7 +155,7 @@ const searchCustomers = defineStoreTool({
   async handler(args, call) {
     needsCustomerData(call, [args.last_name, args.email]);
     const personal = call.connection.customerData;
-    const { filters, inside, keep } = scope(call, await storeViewId(call));
+    const { filters, inside } = scope(call, await storeViewId(call));
     return pageResult(call, {
       tool: 'search_customers',
       noun: 'customers',
@@ -173,9 +175,9 @@ const searchCustomers = defineStoreTool({
             ['email', 'email', 'eq'],
           ]),
         ],
+        sort: { field: 'created_at', tieBy: 'entity_id' },
       },
       inside: { row: inside, error: outsideLimit },
-      keep,
       notes: personal ? [] : [HIDDEN_NOTE],
       columns: [
         'customer_id',
@@ -215,7 +217,7 @@ const getCustomer = defineStoreTool({
     if ((args.customer_id === undefined) === (args.email === undefined))
       throw new SabError(ErrorCode.InputInvalid, 'Give either customer_id or email.');
     const personal = call.connection.customerData;
-    const { filters, inside, keep } = scope(call, await storeViewId(call));
+    const { filters, inside } = scope(call, await storeViewId(call));
     const [{ rows }, groups] = await together([
       call
         .run(customers, {
@@ -236,7 +238,6 @@ const getCustomer = defineStoreTool({
     const found = rows.filter(
       (r) =>
         inside(r) &&
-        keep(r) &&
         (args.email === undefined
           ? String(r['id']) === String(args.customer_id)
           : String(r['email']).toLowerCase() === args.email.toLowerCase()),

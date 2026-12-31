@@ -35,7 +35,7 @@ In the admin: **System > Extensions > Integrations > Add New Integration**.
 | Content > Elements > Blocks | `content` | `search_content`, `get_content` |
 | Customers (the entry itself) | `customers` | `search_customers`, `get_customer` |
 | Customers > Customer Groups | `customers`, `promotions` | `list_customer_groups`, and names of groups in `get_customer` and `get_price_rule` |
-| Customers > Companies | `b2b` | `search_companies`, `get_company` |
+| Customers > Companies | `b2b` | `search_companies`, `get_company`, `search_quotes` |
 | Catalog > Shared Catalog | `b2b` | `list_shared_catalogs`, `get_company` |
 | Carts > Manage carts | `b2b` | `search_quotes`. It also allows changes to carts |
 | Sales > Operations > Returns | `returns` | `search_returns`, `get_return` |

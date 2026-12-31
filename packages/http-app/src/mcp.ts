@@ -32,6 +32,7 @@ import type { Context } from 'hono';
 import { storeUrlProblems } from './addresses.ts';
 import {
   appendAudit,
+  badPromptCall,
   promptAuditRow,
   toolAuditRow,
   unofferedPrompt,
@@ -391,9 +392,19 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
     if (unoffered !== undefined)
       pending.push(appendAudit(storage, logger, unofferedToolRow(unoffered, access, clock.now(), requestId)));
 
-    const noPrompt = unofferedPrompt(parsedBody, new Set(offeredPrompts(names).map((p) => p.id)));
+    const prompts = new Set(offeredPrompts(names).map((p) => p.id));
+    const noPrompt = unofferedPrompt(parsedBody, prompts);
     if (noPrompt !== undefined)
       pending.push(appendAudit(storage, logger, unofferedToolRow(noPrompt, access, clock.now(), requestId)));
+    const badPrompt = badPromptCall(parsedBody, prompts);
+    if (badPrompt !== undefined)
+      pending.push(
+        appendAudit(storage, logger, {
+          ...unofferedToolRow(badPrompt, access, clock.now(), requestId),
+          outcome: 'error',
+          errorCode: ErrorCode.InputInvalid,
+        }),
+      );
 
     // The SDK needs no token: it never sees it.
     const headers = new Headers(req.headers);

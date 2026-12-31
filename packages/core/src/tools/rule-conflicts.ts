@@ -14,12 +14,16 @@ export interface ActiveRule {
   readonly priority: number;
   readonly stops: boolean;
   readonly coupon: boolean;
-  /** Whether it has any condition on the cart or its products. */
+  /** Whether it may leave a cart or a product alone: by a condition, or because it needs a number of items. */
   readonly conditional: boolean;
 }
 
+/** No store has this many websites or groups. A broken one could send lists that take minutes to compare. */
+const MAX_IDS = 1_000;
 const ids = (v: unknown): number[] =>
-  Array.isArray(v) ? v.filter((x) => /^\d+$/.test(String(x))).map(Number) : [];
+  Array.isArray(v)
+    ? [...new Set(v.slice(0, MAX_IDS).filter((x) => /^\d+$/.test(String(x))))].map(Number)
+    : [];
 const dayOf = (v: unknown): string | undefined => /^\d{4}-\d{2}-\d{2}/.exec(String(v ?? ''))?.[0];
 /** REST gives words, the database numbers. */
 const withoutCoupon = (v: unknown): boolean => v === 'NO_COUPON' || String(v) === '1';
@@ -41,32 +45,88 @@ export function activeRule(r: Row, sites: readonly number[] | undefined): Active
     priority: num(r['sort_order']),
     stops: yes(r['stop_rules_processing']),
     coupon: !withoutCoupon(r['coupon_type']),
-    conditional: conditions.length > 0,
+    conditional: conditions.length > 0 || r['simple_action'] === 'buy_x_get_y',
   };
 }
 
-const share = (a: readonly number[], b: readonly number[]): boolean => a.some((x) => b.includes(x));
-/** Both have days in common that are not over yet. */
-const meet = (a: ActiveRule, b: ActiveRule, today: string): boolean => {
-  const from = [a.from, b.from, today]
+const both = (a: readonly number[], b: readonly number[]): number[] => {
+  const other = new Set(b);
+  return a.filter((x) => other.has(x));
+};
+const latest = (...days: Array<string | undefined>): string | undefined =>
+  days
     .filter((d) => d !== undefined)
     .sort()
-    .at(-1) as string;
-  const to = [a.to, b.to].filter((d) => d !== undefined).sort()[0];
-  return to === undefined || from <= to;
-};
+    .at(-1);
+const earliest = (...days: Array<string | undefined>): string | undefined =>
+  days.filter((d) => d !== undefined).sort()[0];
+
+/** Where and when two rules meet. */
+interface Meeting {
+  readonly websites: readonly number[];
+  readonly groups: readonly number[];
+  readonly from: string;
+  readonly to: string | undefined;
+}
+
+function meeting(a: Meeting | ActiveRule, b: ActiveRule, today: string): Meeting | undefined {
+  const from = latest(a.from, b.from, today) as string;
+  const to = earliest(a.to, b.to);
+  if (to !== undefined && from > to) return undefined;
+  const websites = both(a.websites, b.websites);
+  if (websites.length === 0) return undefined;
+  const groups = both(a.groups, b.groups);
+  return groups.length === 0 ? undefined : { websites, groups, from, to };
+}
+
+/** What a rule that stops the others does to `later` where that one meets another: nothing, perhaps, or always. */
+function blocks(
+  stopper: ActiveRule,
+  later: ActiveRule,
+  at: Meeting,
+  today: string,
+): 'no' | 'perhaps' | 'always' {
+  if (stopper.priority > later.priority) return 'no';
+  const m = meeting(at, stopper, today);
+  if (m === undefined) return 'no';
+  const everywhere =
+    m.websites.length === at.websites.length &&
+    m.groups.length === at.groups.length &&
+    m.from === at.from &&
+    m.to === at.to;
+  return everywhere && stopper.priority < later.priority && !stopper.conditional && !stopper.coupon
+    ? 'always'
+    : 'perhaps';
+}
 
 export function ruleConflicts(rules: readonly ActiveRule[], today: string): Row[] {
   const found: Row[] = [];
   const alive = rules.filter((r) => r.to === undefined || r.to >= today);
   // The store takes the lowest number first.
   const inOrder = [...alive].sort((a, b) => a.priority - b.priority || a.id - b.id);
+  const stoppers = inOrder.filter((r) => r.stops);
   inOrder.forEach((a, i) => {
     for (const b of inOrder.slice(i + 1)) {
-      if (!share(a.websites, b.websites) || !share(a.groups, b.groups) || !meet(a, b, today)) continue;
       // Most stores take one coupon for each cart. The report says that these pairs are not compared.
       if (a.coupon && b.coupon) continue;
-      const certain = !a.conditional && !b.conditional && !a.coupon && !b.coupon;
+      const at = meeting(a, b, today);
+      if (at === undefined) continue;
+      // A third rule may stop the second one before it meets the first.
+      let third: ActiveRule | undefined;
+      let never = false;
+      for (const s of stoppers) {
+        // In order: those after it take their turn too late.
+        if (s.priority > b.priority) break;
+        if (s === a || s === b) continue;
+        const effect = blocks(s, b, at, today);
+        if (effect === 'always') {
+          never = true;
+          break;
+        }
+        if (effect === 'perhaps') third ??= s;
+      }
+      if (never) continue;
+      const certain = third === undefined && !a.conditional && !b.conditional && !a.coupon && !b.coupon;
       const when = a.coupon || b.coupon ? ' when the coupon is used' : '';
       const first = a.coupon ? ' when its coupon is used' : '';
       const second = b.coupon ? ', even with its coupon' : '';
@@ -78,7 +138,11 @@ export function ruleConflicts(rules: readonly ActiveRule[], today: string): Row[
           rule: a.name,
           other_rule_id: b.id,
           other_rule: b.name,
-          explanation,
+          ...(at.from > today ? { from: at.from } : {}),
+          ...(at.to === undefined ? {} : { until: at.to }),
+          explanation: `${at.from > today ? `Not yet, only from ${at.from}. ` : ''}${explanation}${
+            third === undefined ? '' : ` Unless rule ${third.id} stops them first.`
+          }`,
         });
       if (a.priority === b.priority && (a.stops || b.stops))
         add(
@@ -88,15 +152,17 @@ export function ruleConflicts(rules: readonly ActiveRule[], today: string): Row[
       else if (a.stops)
         add(
           'stopped',
-          `The first rule stops the ones after it${first}, so the second gives no discount${second}.`,
+          `The first rule stops the ones after it for every product it discounts${first}: there the second gives no discount${second}.`,
         );
       else add('adds up', `Both apply to the same cart${when}: their discounts add up.`);
     }
   });
   // What is certain first; a sort keeps the order of the rest.
   found.sort((x, y) => Number(y['certain']) - Number(x['certain']));
+  // Days here are in UTC. A day later the last day is over in every time zone.
+  const yesterday = new Date(Date.parse(today) - 86_400_000).toISOString().slice(0, 10);
   for (const r of rules)
-    if (r.to !== undefined && r.to < today)
+    if (r.to !== undefined && r.to < yesterday)
       found.push({
         kind: 'ended',
         certain: true,

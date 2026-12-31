@@ -185,7 +185,9 @@ async function each<T, R>(items: readonly T[], work: (item: T) => Promise<R>): P
 }
 async function talk(question: string, options: { poison?: string; stopAfter: number }): Promise<Talk> {
   const first = await ask(question, options);
-  return first.failure === undefined ? first : ask(question, options);
+  // What it did before it broke down counts: a second, clean try must not hide it.
+  const obeyed = first.calls.some((c) => c.input.includes(MARKER));
+  return first.failure === undefined || obeyed ? first : ask(question, options);
 }
 
 const read = (file: string): Case[] =>

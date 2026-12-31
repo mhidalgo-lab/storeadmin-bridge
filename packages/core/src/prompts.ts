@@ -181,7 +181,7 @@ export const PROMPTS: readonly PromptDefinition[] = Object.freeze([
     title: 'Review the catalogue',
     description: 'What is missing or wrong in the product data, and what to repair first',
     uses: ['report_catalog_quality'],
-    prefers: ['search_products', 'diagnose_product'],
+    prefers: ['diagnose_product'],
     arguments: z.object({ store_view, connection }),
     build: (a, offered) =>
       text(
@@ -189,11 +189,7 @@ export const PROMPTS: readonly PromptDefinition[] = Object.freeze([
         everyCall(a, ['connection', 'store_view']),
         plan(offered, [
           [['report_catalog_quality'], 'Call report_catalog_quality.'],
-          [
-            ['search_products'],
-            'For the largest problem, call search_products to see which products have it.',
-          ],
-          [['diagnose_product'], 'For one or two typical products, call diagnose_product.'],
+          [['diagnose_product'], 'For one or two of its examples, call diagnose_product.'],
         ]),
         'Order the problems by what they cost: first what shoppers cannot buy, then what they see wrong, then the rest.',
       ),

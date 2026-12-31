@@ -127,8 +127,13 @@ export function search(rows: readonly Row[], q: URLSearchParams): FakeReply {
           // The database keeps yes and no as numbers.
           const v = typeof x === 'boolean' ? String(Number(x)) : String(x);
           if (condition === 'in') return value.split(',').includes(v);
-          if (condition === 'gteq') return v >= value;
-          if (condition === 'lteq') return v <= value;
+          const [m, n] = [v, value].map((t) => (t.trim() === '' ? Number.NaN : Number(t))) as [
+            number,
+            number,
+          ];
+          const numbers = !Number.isNaN(m) && !Number.isNaN(n);
+          if (condition === 'gteq') return numbers ? m >= n : v >= value;
+          if (condition === 'lteq') return numbers ? m <= n : v <= value;
           return condition === 'like' ? like(value, v) : v === value;
         }),
       );

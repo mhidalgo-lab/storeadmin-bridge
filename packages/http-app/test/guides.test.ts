@@ -34,15 +34,19 @@ describe('prompts and resources', () => {
     expect(textOf(theirs)).not.toContain('get_order');
     await expect(limited.getPrompt({ name: 'daily-check' })).rejects.toThrow();
     await expect(limited.getPrompt({ name: 'NR-7731 <b>' })).rejects.toThrow();
+    await expect(
+      client.getPrompt({ name: 'investigate-order', arguments: { order_number: 'NR-7731'.repeat(20) } }),
+    ).rejects.toThrow();
     const rows = await t.audit();
     expect(rows.map((r) => [r.action, r.outcome, r.argNames ?? []])).toEqual(
       expect.arrayContaining([
         ['prompts.get.investigate-order', 'ok', ['order_number']],
         ['prompts.get.daily-check', 'refused', []],
         ['prompts.get.(unknown)', 'refused', []],
+        ['prompts.get.investigate-order', 'error', []],
       ]),
     );
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(5);
     expect(JSON.stringify(rows)).not.toContain('NR-7731');
     expect(t.requests.filter((r) => /orders/.test(r.path))).toEqual([]);
   });

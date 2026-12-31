@@ -45,6 +45,9 @@ These are off until you name them, because each one makes the tool list longer a
 
 For example `SAB_PACKS=catalog,orders,stock,diagnostics,reports,promotions`.
 
+Clients that show prompts offer the ones your tools can answer: investigate an order, why a product is not visible, daily check, and
+reviews of promotions, catalogue and low stock. Three texts explain order states, stock figures and scopes. There is nothing to set.
+
 A tool is offered when its pack is on and the store has what it needs. The server looks at each store on first use, once
 a day, and when `whoami` is called with `refresh`: after an upgrade nothing has to be configured.
 

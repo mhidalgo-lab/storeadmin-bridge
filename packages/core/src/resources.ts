@@ -41,9 +41,11 @@ const STOCK_FIGURES = `# Which stock figure is which
 | **General** quantity | One figure per product, from the time before sources. It follows only the source \`default\` | Stores without sources, or with only that one |
 
 - A **stock** joins sources and serves websites. A website sells from exactly one stock.
-- An order lowers the quantity that can be sold at once. The quantity in the source falls only when the order is shipped.
+- An order lowers the quantity that can be sold at once. The quantity in the source falls when the order is
+  shipped, or when it is invoiced for products that are never shipped.
 - With several sources the general quantity, and its "in stock" mark, can be wrong. The other two are right.
-- A configurable, bundle or grouped product has no stock of its own: look at the products inside it.
+- A configurable, bundle or grouped product has no quantity of its own, but it has its own "in stock" mark. Set to out of
+  stock, nobody can buy it, whatever the products inside it have. So look at both.
 - With backorders on, a product can be sold below zero. Where stock is not managed, it can be sold without any.
 `;
 

@@ -54,7 +54,7 @@ export const quotes: Operation = defineOperation('b2b.quotes', {
     created_at: ['gteq', 'lteq'],
     updated_at: ['gteq', 'lteq'],
   },
-  sort: ['updated_at'],
+  sort: ['updated_at', 'entity_id'],
 });
 
 const COMPANY_STATUS = ['pending', 'active', 'rejected', 'blocked'] as const;
@@ -384,7 +384,8 @@ const searchQuotes = defineStoreTool({
           ...[
             'quote_id',
             'status',
-            'quote_name',
+            // Free text, often of the buyer.
+            ...(personal ? ['quote_name'] : []),
             'expiration_period',
             'original_total_price',
             'negotiated_total_price',
@@ -403,6 +404,7 @@ const searchQuotes = defineStoreTool({
             ['updated_to', 'updated_at', 'lteq'],
           ],
         ),
+        sort: { field: 'updated_at', tieBy: 'entity_id' },
       },
       ...(call.visible === undefined || ids === undefined
         ? {}
@@ -457,7 +459,7 @@ export const b2bAccess: readonly Access[] = [
   {
     permission: 'Customers > Companies',
     pack: 'b2b',
-    tools: ['search_companies', 'get_company'],
+    tools: ['search_companies', 'get_company', 'search_quotes'],
     op: companies,
     input: { fields: ['id'], limit: 1 },
     optional: true,

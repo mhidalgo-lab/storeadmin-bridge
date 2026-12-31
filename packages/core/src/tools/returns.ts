@@ -37,7 +37,7 @@ export const returns: Operation = defineOperation('returns.returns', {
     store_id: ['in'],
     date_requested: ['gteq', 'lteq'],
   },
-  sort: ['date_requested'],
+  sort: ['date_requested', 'entity_id'],
 });
 export const returnAttributes: Operation = defineOperation('returns.attributes', {
   rest: 'GET /V1/returnsAttributeMetadata',
@@ -102,6 +102,7 @@ const searchReturns = defineStoreTool({
           ['requested_from', 'date_requested', 'gteq'],
           ['requested_to', 'date_requested', 'lteq'],
         ]),
+        sort: { field: 'date_requested', tieBy: 'entity_id' },
       },
       ...(call.visible === undefined || ids === undefined
         ? {}

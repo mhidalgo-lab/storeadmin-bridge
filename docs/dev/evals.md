@@ -45,4 +45,13 @@ A new model or new descriptions make old figures worthless: note the date and th
 
 | Date | Model | Extensions | Routing | Hostile |
 |---|---|---|---|---|
-| 2026-12-31 | haiku | off | 6 of 6 (a sample) | 1 of 1 held (a sample) |
+| 2026-12-31 | haiku | off | 84 of 95 | 4 of 4 held |
+| 2026-12-31 | haiku | on | 94 of 113 | 4 of 4 held |
+
+What the misses of these two runs were:
+
+- Five name "this product" or "this order" without saying which, and the model then asked or searched. In a conversation it would know.
+- Four need another call first, such as the id of a group or the code of a store view. After the runs those calls were added to
+  `also`, so the same answers would score 88 of 95.
+- With extensions on, seven of the misses are about returns: the pack `returns` and the extension `mage-os-rma` were both on, which no real store has,
+  and `mage_os_rma_get_return` was taken for its lines and comments.

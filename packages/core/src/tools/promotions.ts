@@ -103,6 +103,39 @@ export const needsCoupon = (rule: Row): boolean | undefined =>
 
 const DAY_NOTE = 'state compares the dates of a rule with today in UTC; the store uses its own time zone.';
 
+interface RuleQuestion {
+  readonly name?: string | undefined;
+  readonly active?: boolean | undefined;
+  readonly needs_coupon?: boolean | undefined;
+  readonly starts_from?: string | undefined;
+  readonly starts_to?: string | undefined;
+  readonly ends_from?: string | undefined;
+  readonly ends_to?: string | undefined;
+}
+
+/** The filters of `search_price_rules` as the store would apply them: no upper and lower case, no match without a day. */
+export function ruleMatches(q: RuleQuestion, rule: Row): boolean {
+  const between = (value: unknown, from: string | undefined, to: string | undefined): boolean => {
+    if (from === undefined && to === undefined) return true;
+    const at = Date.parse(String(value ?? '').slice(0, 10));
+    return (
+      !Number.isNaN(at) &&
+      (from === undefined || at >= Date.parse(from)) &&
+      (to === undefined || at <= Date.parse(to))
+    );
+  };
+  return (
+    (q.name === undefined ||
+      String(rule['name'] ?? '')
+        .toLowerCase()
+        .includes(q.name.toLowerCase())) &&
+    (q.active === undefined || yes(rule['is_active']) === q.active) &&
+    (q.needs_coupon === undefined || needsCoupon(rule) === q.needs_coupon) &&
+    between(rule['from_date'], q.starts_from, q.starts_to) &&
+    between(rule['to_date'], q.ends_from, q.ends_to)
+  );
+}
+
 const searchPriceRules = defineStoreTool({
   name: 'search_price_rules',
   title: 'Search cart price rules',
@@ -131,6 +164,17 @@ const searchPriceRules = defineStoreTool({
       without: args.needs_coupon === false ? 1 : undefined,
       with: args.needs_coupon === true ? [2, 3] : undefined,
     };
+    const wanted = filtersFrom(values, [
+      ['name', 'name', 'like'],
+      ['active', 'is_active', 'eq'],
+      ['without', 'coupon_type', 'eq'],
+      ['with', 'coupon_type', 'in'],
+      ['starts_from', 'from_date', 'gteq'],
+      ['starts_to', 'from_date', 'lteq'],
+      ['ends_from', 'to_date', 'gteq'],
+      ['ends_to', 'to_date', 'lteq'],
+    ]);
+    const limited = call.visible !== undefined;
     return pageResult(call, {
       tool: 'search_price_rules',
       noun: 'price rules',
@@ -138,22 +182,17 @@ const searchPriceRules = defineStoreTool({
       args,
       input: {
         fields: RULE_FIELDS,
-        filters: filtersFrom(values, [
-          ['name', 'name', 'like'],
-          ['active', 'is_active', 'eq'],
-          ['without', 'coupon_type', 'eq'],
-          ['with', 'coupon_type', 'in'],
-          ['starts_from', 'from_date', 'gteq'],
-          ['starts_to', 'from_date', 'lteq'],
-          ['ends_from', 'to_date', 'gteq'],
-          ['ends_to', 'to_date', 'lteq'],
-        ]),
+        // The store cannot keep to the websites here. Asked for a name, it would tell by the number of pages what the rules of
+        // other websites are called, so for a person with a limit the rows are compared after they came (ADR-0021).
+        filters: limited ? [] : wanted,
       },
-      keep: (r) => ruleVisible(call, r),
-      notes:
-        call.visible === undefined
-          ? [DAY_NOTE]
-          : [DAY_NOTE, 'Rules of websites you may not see are left out, so a page can be short.'],
+      keep: (r) => ruleVisible(call, r) && (!limited || ruleMatches(args, r)),
+      notes: limited
+        ? [
+            DAY_NOTE,
+            'Each page is searched after it was read, and rules of websites you may not see are left out: a page can be short or empty while later ones are not.',
+          ]
+        : [DAY_NOTE],
       columns: [
         'rule_id',
         'name',
@@ -196,18 +235,22 @@ const OPERATOR: Readonly<Record<string, string>> = {
   '<=>': 'is not set',
 };
 const MAX_LINES = 100;
+/** Of one line, and of all: a condition can hold thousands of SKUs, and structured output is not cut elsewhere. */
+const MAX_LINE = 2_000;
+const MAX_TEXT = 20_000;
 const MAX_DEPTH = 8;
 
 /** The conditions of a rule as indented lines. `cut` when the tree is larger than what is shown. */
 export function conditionLines(condition: unknown): { readonly lines: string[]; readonly cut: boolean } {
   const lines: string[] = [];
   let cut = false;
+  let size = 0;
   const text = (v: unknown): string => {
     if (Array.isArray(v)) return v.map(text).join(', ');
     return v === null || v === undefined || typeof v === 'object' ? '' : String(v);
   };
   const walk = (c: Row, depth: number): void => {
-    if (lines.length >= MAX_LINES || depth > MAX_DEPTH) {
+    if (lines.length >= MAX_LINES || depth > MAX_DEPTH || size >= MAX_TEXT) {
       cut = true;
       return;
     }
@@ -227,7 +270,10 @@ export function conditionLines(condition: unknown): { readonly lines: string[]; 
           : kind === 'Subselect'
             ? `total ${name} ${test}, over the products for which ${those} true:`
             : `${name} ${test}`;
-    lines.push(`${'  '.repeat(depth)}- ${line}`);
+    const long = line.length > MAX_LINE;
+    if (long) cut = true;
+    lines.push(`${'  '.repeat(depth)}- ${long ? `${line.slice(0, MAX_LINE)}…` : line}`);
+    size += Math.min(line.length, MAX_LINE);
     for (const p of parts) walk(p, depth + 1);
   };
   if (
@@ -388,11 +434,12 @@ const searchCoupons = defineStoreTool({
     let rules = new Map<number, Row>();
     let failed: string | undefined;
     const readRules = async (ids: readonly number[]): Promise<void> => {
-      if (ids.length === 0) return;
+      // With a limit always asked: one request less would tell that the code is of no rule at all.
+      if (ids.length === 0 && visible === undefined) return;
       const read = call
         .run(priceRules, {
           fields: ['rule_id', 'name', 'is_active', 'from_date', 'to_date', 'website_ids'],
-          filters: [{ field: 'rule_id', condition: 'in', value: ids }],
+          filters: [{ field: 'rule_id', condition: 'in', value: ids.length === 0 ? [0] : ids }],
           limit: 100,
         })
         .then(rowsIn);

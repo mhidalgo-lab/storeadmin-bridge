@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Fills a throwaway local store with what the reports look for: products with and without content, a second store view
-// with a translation, and an old order. Writes only to localhost (client.ts), and can run again.
+// Fills a throwaway local store with what the reports look for: products with and without content, and a second store
+// view with a translation. Writes only to localhost (client.ts), and can run again.
 import { execFileSync } from 'node:child_process';
 import { call, edition, get } from './client.ts';
 

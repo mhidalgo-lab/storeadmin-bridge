@@ -17,5 +17,7 @@ with Adobe.
 - [ADR-0003](docs/adr/0003-extensions.md): extensions, and turning them on per project
 - [Contributing](CONTRIBUTING.md), [security policy](SECURITY.md), [rules for changes](AGENTS.md)
 
-Twelve read-only tools: stores, products, categories, attributes, orders and their documents, stock, and two that explain
-why a product cannot be bought or an order does not move. See [configuration](docs/reference/configuration.md).
+Twelve read-only tools to begin with: stores, products, categories, attributes, orders and their documents, stock, and two that explain
+why a product cannot be bought or an order does not move. Twenty more are in packs that you turn on: promotions, reports, inventory sources, CMS content, customers,
+B2B and returns. Clients that show prompts get starting points too, such as a daily check. See
+[configuration](docs/reference/configuration.md).

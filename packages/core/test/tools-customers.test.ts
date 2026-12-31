@@ -93,6 +93,10 @@ describe('for a person limited to one website', () => {
     const one = (shop.lists['/customers/search'] as Row[]).find((c) => c['id'] === 1) as Row;
     (shop.lists['/customers/search'] as Row[]).push({ ...one, id: 70, store_id: 3 });
     const ids = async (storeLimit: { websites: string[]; storeViews: string[] }) => {
+      // By the number of pages nobody may learn that there are more people, or what they are called.
+      const p = await connectShop({ shop, connection: { storeLimit, customerData: true } });
+      const page = await p.call('search_customers', { last_name: 'Exa', limit: 1 });
+      expect('nextCursor' in page.structured).toBe(storeLimit.websites.length > 0);
       const t = await connectShop({ shop, connection: { storeLimit } });
       const found = items(await t.call('search_customers')).map((c) => c['customer_id']);
       const direct = await t.call('get_customer', { customer_id: 70 });
@@ -100,6 +104,7 @@ describe('for a person limited to one website', () => {
     };
     expect(await ids({ websites: [], storeViews: ['default'] })).toEqual([true, false, false]);
     expect(await ids({ websites: ['base'], storeViews: [] })).toEqual([true, true, true]);
+    expect(await ids({ websites: ['base'], storeViews: ['qxz_view'] })).toEqual([true, true, true]);
   });
 
   it('ends when the store sends a customer of another website', async () => {

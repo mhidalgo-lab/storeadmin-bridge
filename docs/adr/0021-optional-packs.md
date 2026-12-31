@@ -32,9 +32,13 @@ context and no permission by itself. `whoami` and `doctor` name the packs that a
 `get_stock` stays in `stock`: it already shows sources and what can be sold for one product.
 
 **A third way to keep a limit.** Where a record names its own websites but the store cannot search by them, the server
-leaves out the rows outside the limit instead of ending the call. This is only for what the
-operation has no filter for; where one exists, a row outside still ends the call. A row that does not say its websites is left out. A page may then hold fewer
-rows than asked for, and there is no total.
+leaves out the rows outside the limit instead of ending the call. This is only for what the operation
+has no filter for; where one exists, a row outside still ends the call. A row that does not say its websites is left out. A
+page may then hold fewer rows than asked for, and there is no total.
+
+Nothing else of the question goes to the store in that case. Filtered by a name first and by website afterwards, the number of
+pages would tell what the rules of other websites are called. So the server compares name, dates and switches itself. In the
+same way a coupon code that is unknown costs as many requests as one of another website.
 
 **Personal data.** The `customers` pack works without permission for customer data, but then shows only ids, groups, websites
 and dates, does not ask the store for the rest, and refuses a search by name or e-mail. Of a company, its name and state are

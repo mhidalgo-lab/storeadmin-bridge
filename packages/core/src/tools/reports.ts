@@ -8,7 +8,7 @@ import { outsideLimit } from '../commerce/store-limit.ts';
 import { ErrorCode, SabError } from '../errors.ts';
 import { shapeResult } from '../output/result.ts';
 import type { Pack } from '../registry.ts';
-import { defineStoreTool, type StoreCall } from '../store-tool.ts';
+import { defineStoreTool, LIMIT_COST, type StoreCall } from '../store-tool.ts';
 import { together } from '../together.ts';
 import type { Access } from './access.ts';
 import { inWebsites, product, products, readProduct } from './catalog.ts';
@@ -102,19 +102,40 @@ const QUALITY: readonly Part[] = [
   },
 ];
 
+/** The website of the store view that was named, or all that a person with a limit may see. */
+async function websitesOf(call: StoreCall): Promise<readonly number[] | undefined> {
+  const { visible } = call;
+  if (visible !== undefined)
+    return visible.view === undefined ? visible.websiteIds : [visible.view.websiteId];
+  if (call.storeView === undefined) return undefined;
+  const { rows } = rowsIn(await call.run(storeViews, { fields: ['id', 'code', 'website_id'], all: true }));
+  const found = rows.find((r) => r['code'] === call.storeView);
+  if (found === undefined)
+    throw new SabError(ErrorCode.InputInvalid, 'There is no store view with this code.', {
+      hint: 'list_stores shows the codes.',
+    });
+  const id = num(found['website_id']);
+  if (id === 0)
+    throw new SabError(ErrorCode.UpstreamError, 'The store does not say which website this store view has.');
+  return [id];
+}
+
 const reportCatalogQuality = defineStoreTool({
   name: 'report_catalog_quality',
   title: 'Report catalogue quality',
-  description: `Count the enabled, visible products with content gaps: missing description, image, weight or price, with a few examples of each. For a whole store view or one category. To list all products by status or price use search_products. Not paged. Up to ${QUALITY.length + 1} store requests.`,
+  description: `Count the enabled, visible products with content gaps: missing description, image, weight or price, with a few examples of each. For the website of a store view, for one category or for all. To list all products by status or price use search_products. Not paged. Up to ${QUALITY.length + 2} store requests.`,
   pack: 'reports',
   storeScope: 'filter',
-  cost: QUALITY.length + 1,
-  needs: [products],
+  // The last one finds the website of the store view. With a limit it is known already.
+  cost: QUALITY.length + 2,
+  limitedCost: QUALITY.length + 1 + LIMIT_COST,
+  needs: [products, storeViews],
   input: {
     category_id: z.number().int().positive().optional().describe('Only products assigned to this category'),
   },
   async handler(args, call) {
-    const sites = call.visible?.websiteIds;
+    // The store does not search by store view: without this the numbers would be those of all websites.
+    const sites = await websitesOf(call);
     const base: Filter[] = [
       { field: 'status', condition: 'eq', value: 1 },
       { field: 'visibility', condition: 'in', value: [2, 3, 4] },
@@ -154,7 +175,12 @@ const reportCatalogQuality = defineStoreTool({
       summary: `${howMany(all)} enabled and visible product(s) looked at for ${QUALITY.length} kinds of gap, ${call.where}.`,
       notes: [
         ...partsNote(failed),
-        ...(sites === undefined ? [] : [NO_TOTALS]),
+        ...(call.visible === undefined ? [] : [NO_TOTALS]),
+        ...(call.storeView === undefined
+          ? []
+          : [
+              'Products are those of the website of this store view. Texts and prices are as this store view shows them.',
+            ]),
         'Not looked at: products in no category, texts that are only poor, and prices from price rules.',
       ],
       blocks: [
@@ -390,6 +416,7 @@ const reportPromotionConflicts = defineStoreTool({
           : []),
         ...(all.length > findings.length ? [`Only the first ${MAX_FINDINGS} findings are shown.`] : []),
         'Rules are compared by website, customer group, dates, priority and coupon. Their conditions are not: where both have some, the rules may never apply to the same cart.',
+        'Days are compared in UTC; the store uses its own time zone.',
         'Two rules that both need a coupon are not compared: Adobe Commerce can be set to take several coupons in one cart, and there both would apply.',
         'Catalogue price rules are not read: the store does not offer them.',
       ],
@@ -397,7 +424,17 @@ const reportPromotionConflicts = defineStoreTool({
         {
           source: 'findings',
           rows: findings,
-          columns: ['kind', 'certain', 'rule_id', 'rule', 'other_rule_id', 'other_rule', 'explanation'],
+          columns: [
+            'kind',
+            'certain',
+            'rule_id',
+            'rule',
+            'other_rule_id',
+            'other_rule',
+            'from',
+            'until',
+            'explanation',
+          ],
         },
       ],
       structured: {

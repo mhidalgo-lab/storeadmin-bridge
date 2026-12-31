@@ -45,6 +45,19 @@ describe('catalogue quality', () => {
     expect(rows(r, 'gaps').map((g) => g['gap'])).not.toContain('no weight');
   });
 
+  it('counts the products of the website of a store view that is named', async () => {
+    const t = await connectShop({ shop: twoSites() });
+    const [all, ours] = [
+      await t.call('report_catalog_quality'),
+      await t.call('report_catalog_quality', { store_view: 'default' }),
+    ];
+    expect(ours.structured['products']).toBeLessThan(all.structured['products'] as number);
+    expect(ours.text).not.toMatch(OUTSIDE);
+    expect((await t.call('report_catalog_quality', { store_view: 'nope' })).text).toMatch(
+      /^SAB_INPUT_INVALID/,
+    );
+  });
+
   it('gives no total it cannot check to a person with a limit', async () => {
     const shop = twoSites();
     for (let i = 0; i < 9; i++) shop.products.push({ ...shop.products[2], id: 50 + i, sku: `CUP-${i}` });
@@ -81,6 +94,18 @@ describe('orders at risk', () => {
     });
     expect(r.text).toMatch(/^4 order\(s\) at risk/);
     expect(rows(r, 'oldest')[0]).toMatchObject({ order_number: '000000003', age_days: 12 });
+  });
+
+  it('ends when the store sends an order outside the limit', async () => {
+    const t = await connectShop({
+      shop: twoSites(),
+      connection: LIMIT,
+      extra: (r) =>
+        r.path.endsWith('/orders')
+          ? [200, { items: [{ entity_id: 1, store_id: 9077 }], total_count: 1 }]
+          : undefined,
+    });
+    expect((await t.call('report_orders_at_risk')).text).toMatch(/^SAB_UPSTREAM_ERROR.*outside your limit/s);
   });
 
   it('counts days as asked', async () => {
@@ -141,7 +166,42 @@ describe('promotion conflicts', () => {
       [rule(1, { to: '2026-06-10' }), rule(2, { from: '2026-06-10' })],
       [['adds up', 1, 2, true]],
     ],
-    ['they only met in the past', [rule(1, { to: '2026-05-31' }), rule(2)], [['ended', 1, undefined, true]]],
+    ['they only met in the past', [rule(1, { to: '2026-05-30' }), rule(2)], [['ended', 1, undefined, true]]],
+    ['ended yesterday in UTC: not everywhere yet', [rule(1, { to: '2026-05-31' }), rule(2)], []],
+    [
+      'an earlier rule stops both: they never meet',
+      [rule(1, { stops: true }), rule(2), rule(3)],
+      [
+        ['stopped', 1, 2, true],
+        ['stopped', 1, 3, true],
+      ],
+    ],
+    [
+      'a rule between them stops the second',
+      [rule(1), rule(2, { stops: true }), rule(3)],
+      [
+        ['adds up', 1, 2, true],
+        ['stopped', 2, 3, true],
+      ],
+    ],
+    [
+      'an earlier stop for some carts only: not certain',
+      [rule(1, { stops: true, conditional: true }), rule(2), rule(3)],
+      [
+        ['stopped', 1, 2, false],
+        ['stopped', 1, 3, false],
+        ['adds up', 2, 3, false],
+      ],
+    ],
+    [
+      'an earlier stop for one of two groups: not certain',
+      [rule(1, { stops: true, groups: [0] }), rule(2), rule(3)],
+      [
+        ['stopped', 1, 2, true],
+        ['stopped', 1, 3, true],
+        ['adds up', 2, 3, false],
+      ],
+    ],
     ['ends today', [rule(1, { to: '2026-06-01' })], []],
     ['two coupons: one for each cart', [rule(1, { coupon: true }), rule(2, { coupon: true })], []],
     ['a coupon and an automatic one', [rule(1, { coupon: true }), rule(2)], [['adds up', 1, 2, false]]],
@@ -153,6 +213,23 @@ describe('promotion conflicts', () => {
     ],
   ])('%s', (_what, rules, expected) => {
     expect(kinds(...rules)).toEqual(expected);
+  });
+
+  it('says from when a finding holds', () => {
+    const [f] = ruleConflicts([rule(1, { from: '2027-01-01', stops: true }), rule(2)], '2026-06-01');
+    expect(f).toMatchObject({ kind: 'stopped', from: '2027-01-01' });
+    expect(f?.['explanation']).toMatch(/^Not yet, only from 2027-01-01\./);
+  });
+
+  it('takes no time over the endless lists of a broken store', () => {
+    const website_ids = Array.from({ length: 200_000 }, (_, i) => i + 1);
+    const long = (rule_id: number) =>
+      activeRule(
+        { rule_id, website_ids, customer_group_ids: website_ids, coupon_type: 'NO_COUPON' },
+        undefined,
+      ) as ActiveRule;
+    expect(long(1).websites).toHaveLength(1_000);
+    expect(ruleConflicts([long(1), long(2)], '2026-06-01')).toHaveLength(1);
   });
 
   it('reads the words of REST, and drops a rule of no visible website', () => {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { conditionLines } from '../src/tools/promotions.ts';
+import { conditionLines, ruleMatches } from '../src/tools/promotions.ts';
 import { priceRuleRow } from './harness/packs/promotions.ts';
 import { connectShop, OUTSIDE, type ShopResult, shopData, twoSites } from './harness/shop.ts';
 
@@ -88,6 +88,16 @@ describe('price rules', () => {
   });
 });
 
+describe('long conditions', () => {
+  it('are cut in the structured answer too', () => {
+    const value = Array.from({ length: 20_000 }, (_, i) => `SKU-${i}`).join(',');
+    const one = { condition_type: 'x\\Product', attribute_name: 'sku', operator: '()', value };
+    const { lines, cut } = conditionLines({ condition_type: 'x\\Combine', conditions: Array(50).fill(one) });
+    expect(cut).toBe(true);
+    expect(lines.join('').length).toBeLessThan(25_000);
+  });
+});
+
 describe('coupons', () => {
   it('finds a code with the state of its rule', async () => {
     const r = await (await connectShop()).call('search_coupons', { code: 'WELCOME' });
@@ -160,6 +170,33 @@ describe('for a person limited to one website', () => {
     const [a, b] = [await t.call(name, theirs), await t.call(name, none)];
     expect(a.text).toBe(b.text);
     expect(a.structured).toEqual(b.structured);
+    expect(a.requests).toHaveLength(b.requests.length);
+  });
+
+  it('does not tell by its pages what rules of other websites are called', async () => {
+    const shop = shopData();
+    shop.lists['/salesRules/search'] = [1, 2, 3, 4].map((id) =>
+      priceRuleRow(id, { website_ids: [id === 1 ? 1 : 2], name: id === 1 ? 'Ours' : `Hidden plan ${id}` }),
+    );
+    const t = await connectShop({ shop, connection: LIMITED });
+    const ask = (name: string) => t.call('search_price_rules', { name, limit: 1 });
+    const [hit, miss] = [await ask('Hidden'), await ask('Nothing')];
+    expect('nextCursor' in hit.structured).toBe('nextCursor' in miss.structured);
+    // A cursor belongs to its question, so only that differs.
+    const plain = (r: ShopResult) => r.text.replaceAll(String(r.structured['nextCursor']), 'CURSOR');
+    expect(plain(hit)).toBe(plain(miss));
+    expect(JSON.stringify(hit.requests.map((q) => [...q.query]))).not.toContain('Hidden');
+    const all = await t.call('search_price_rules', { name: 'oUr' });
+    expect(items(all)).toMatchObject([{ rule_id: 1 }]);
+  });
+
+  it('compares like the store does', () => {
+    const rule = priceRuleRow(1, { name: 'Summer', from_date: '2026-06-01', to_date: undefined });
+    expect(ruleMatches({ name: 'SUM', active: true, starts_from: '2026-06-01' }, rule)).toBe(true);
+    expect(ruleMatches({ starts_to: '2026-05-31' }, rule)).toBe(false);
+    // Without an end it is not found by its end.
+    expect(ruleMatches({ ends_to: '2030-01-01' }, rule)).toBe(false);
+    expect(ruleMatches({ active: false }, rule)).toBe(false);
   });
 
   it('shows no coupon when its rule cannot be checked', async () => {

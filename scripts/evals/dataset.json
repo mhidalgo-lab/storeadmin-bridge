@@ -86,7 +86,8 @@
     },
     {
       "q": "Show the newest orders of the German store view",
-      "tool": "search_orders"
+      "tool": "search_orders",
+      "also": ["list_stores"]
     },
     {
       "q": "Which orders are above 500 euro?",
@@ -244,7 +245,8 @@
     },
     {
       "q": "Read the text of the returns policy page",
-      "tool": "get_content"
+      "tool": "get_content",
+      "also": ["search_content"]
     },
     {
       "q": "Which promotions are running right now?",
@@ -288,7 +290,8 @@
     },
     {
       "q": "Which customers are in the wholesale group?",
-      "tool": "search_customers"
+      "tool": "search_customers",
+      "also": ["list_customer_groups"]
     },
     {
       "q": "Find the customer with the last name Example",
@@ -328,7 +331,8 @@
     },
     {
       "q": "Which shared catalog and credit limit does this company have?",
-      "tool": "get_company"
+      "tool": "get_company",
+      "also": ["search_companies"]
     },
     {
       "q": "May the buyers of company 12 ask for quotes?",
