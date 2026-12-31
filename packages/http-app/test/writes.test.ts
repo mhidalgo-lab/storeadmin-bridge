@@ -143,7 +143,7 @@ describe('approval on the page', () => {
     ])
       expect(shown.text).toContain(part);
     expect(shown.text).not.toContain('<b>line');
-    expect(shown.text).not.toMatch(/<script[^>]*>[^<]|style="/);
+    expect(shown.text).not.toMatch(/<script[^>]*>[^<]|style="/i);
 
     const done = await s.ada.submit(page(id), { decision: 'approve' });
     expect(done.status, done.text).toBe(303);

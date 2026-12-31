@@ -125,7 +125,8 @@ describe('every tool that changes something', () => {
 
   it.each(CALLS)('%s neither asks for nor shows customer data', async (name, args) => {
     const { s, r, message } = await one(name, args);
-    const all = message + r.text + JSON.stringify(r.structured);
+    // Without the random ids, which may hold any digits.
+    const all = (message + r.text + JSON.stringify(r.structured)).replace(/\b(?:[0-9a-f]{16}){1,2}\b/g, '');
     for (const secret of ['ada@example.com', 'Ada', 'Vienna', '5550100', 'Graz', '4242', 'payment-secret'])
       expect(all, secret).not.toContain(secret);
     for (const q of s.requests)

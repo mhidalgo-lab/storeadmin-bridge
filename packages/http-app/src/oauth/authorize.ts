@@ -384,8 +384,9 @@ export function mountAuthorize(app: OAuthApp, kit: OAuthKit): void {
       return refused('access_denied', req.redirectUri, 'access_denied', req.state, live);
 
     const shown = await consentProps(live, access.workspace, access.grant, now);
-    // The app could approve by itself: a session that somebody left open must not be enough to give that.
-    if (shown.offerWrites?.clientApproves === true && !isRecentAuth(live.session.authenticatedAt, now)) {
+    // Where the client approves, now or later, the app could write by itself: a session that somebody left open must not be
+    // enough to give that.
+    if (shown.offerWrites !== undefined && !isRecentAuth(live.session.authenticatedAt, now)) {
       const back = safeReturn(`${url.pathname}${url.search}`, '');
       return back === ''
         ? page('invalid_request', live)

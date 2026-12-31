@@ -41,13 +41,13 @@ describe('consent and changes', () => {
     expect((await consent(s.ada)).page.text).toContain('tick this only for an app you trust');
   });
 
-  it('wants a recent sign-in where the app itself may ask, and not where the page does', async () => {
-    for (const client of [true, false]) {
-      const s = await writing({ client });
+  it('wants a recent sign-in where the box is offered, whoever approves today', async () => {
+    for (const o of [{ client: true }, { client: false }, { grant: false }]) {
+      const s = await writing(o);
       s.p.advance(15 * 60_000);
       const { page } = await consent(s.ada);
-      if (client) expect(page.location).toContain('/auth/reauth?return=%2Foauth%2Fauthorize');
-      else expect(page.text).toContain('name="writes"');
+      if (o.grant === false) expect(page.text).toContain('approve');
+      else expect(page.location).toContain('/auth/reauth?return=%2Foauth%2Fauthorize');
     }
   });
 

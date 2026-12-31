@@ -86,8 +86,10 @@ describe('every tool', () => {
 
   it.each(CALLS)('%s shows no customer data by default', async (name, args) => {
     const r = await (await connectShop()).call(name, args);
-    // The time zone of the store is not the city of the customer.
-    const all = (r.text + JSON.stringify(r.structured)).replaceAll('Europe/Vienna', '');
+    // The time zone of the store is not the city of the customer, and the random id of the envelope may hold any digits.
+    const all = (r.text + JSON.stringify(r.structured))
+      .replaceAll('Europe/Vienna', '')
+      .replace(/\b(?:[0-9a-f]{16}){1,2}\b/g, '');
     for (const secret of ['ada@example.com', 'Ada', 'Vienna', '5550100', 'Graz', '4242', 'payment-secret'])
       expect(all, secret).not.toContain(secret);
     // Not even asked for.
@@ -207,7 +209,7 @@ describe('orders', () => {
       customer: { name: 'Ada Example', email: 'ada@example.com', shipping_address: 'Graz, 8010' },
       history: [{ comment: 'Ada called from 5550100' }],
     });
-    expect(r.text).not.toMatch(/4242|payment-secret/);
+    expect(r.text.replace(/\b(?:[0-9a-f]{16}){1,2}\b/g, '')).not.toMatch(/4242|payment-secret/);
   });
 
   it('needs exactly one way to name the order, and says when a number is not unique', async () => {

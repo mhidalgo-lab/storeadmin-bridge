@@ -70,8 +70,8 @@ names a pending write and is worth nothing before a person has approved it.
 - **Team server**: the person who asked, on the page `/account/approvals/<id>` of the panel, after a recent sign-in. The tool answers
   with the link and is called again with `approval_id`.
 - An owner can allow **prompts in the client** for a workspace. The server cannot tell a person from a client that answers by
-  itself, so with that switch a device or an app can write by itself. The panel says so next to it, and making such a device or
-  consenting to such an app needs a recent sign-in.
+  itself, so with that switch a device or an app can write by itself. The panel says so next to it, and making a device or
+  connecting an app that may write needs a recent sign-in.
 
 A preview never hides part of a change. A value too long for one line is shown whole, line by line; a change too large to show is
 refused. Text with characters that cannot be shown is refused before anything is proposed. Values are quoted, so that text of the

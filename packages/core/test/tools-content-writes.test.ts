@@ -108,7 +108,8 @@ describe('update_content', () => {
       /overlap/,
     ],
     [{ replacements: [{ find: '9', replace: '9' }] }, /already like this/],
-    [{ content: '<SCRIPT>a()</script >x</script>' }, /<script>/],
+    [{ content: '<SCRIPT>a()</script >x' }, /web service of the store/],
+    [{ content: '<script>'.repeat(12_000) }, /too large/],
     [{ content: 'a\u200Bb' }, /cannot show/],
     [{ content: 'x'.repeat(30_000) }, /too large/],
   ])('refuses %j before anything is proposed', async (change, message) => {

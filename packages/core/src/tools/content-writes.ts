@@ -45,8 +45,20 @@ const KINDS = {
 } as const;
 type Kind = keyof typeof KINDS;
 
-/** What the web service of the store refuses in any text (measured). */
-const WHOLE_SCRIPT_RE = /<script\b[^>]*>[\s\S]*?<\/script>/i;
+/**
+ * What the web service of the store refuses in any text (measured): a script element from its start to its end. In steps,
+ * because one pattern for all of it would read a long text again from every `<script`. When any element is complete, the
+ * first one is too.
+ */
+function hasWholeScript(text: string): boolean {
+  let rest = text;
+  for (const part of [/<script\b/i, />/, /<\/script/i, />/]) {
+    const at = rest.search(part);
+    if (at < 0) return false;
+    rest = rest.slice(at + 1);
+  }
+  return true;
+}
 const MAX_REPLACEMENTS = 20;
 
 const invalid = (message: string, hint?: string): SabError =>
@@ -200,7 +212,7 @@ const updateContent = defineStoreWriteTool({
     const newActive = active === now.active ? undefined : active;
     if (newContent === undefined && newTitle === undefined && newActive === undefined)
       throw invalid(`The ${noun} is already like this. Nothing was proposed.`);
-    if ([newContent, newTitle ?? now.title].some((v) => v !== undefined && WHOLE_SCRIPT_RE.test(v)))
+    if ([newContent, newTitle ?? now.title].some((v) => v !== undefined && hasWholeScript(v)))
       throw invalid(
         'The web service of the store takes no text with a complete <script> element, so it would refuse this. Nothing was proposed.',
         `Change this ${noun} in the admin of the store.`,
