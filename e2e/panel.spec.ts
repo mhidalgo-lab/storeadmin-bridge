@@ -346,7 +346,7 @@ test('an app asks for access: declined it gets nothing, approved it can call unt
  * A change that waits for Grace, put into the server's database as a write tool leaves it: the built server has no write
  * tool that the invented store could answer.
  */
-async function propose(): Promise<string> {
+async function propose(): Promise<void> {
   const storage = openSqliteStorage(env('E2E_DATABASE'));
   try {
     const token = (await storage.tokens.list({ limit: 100 })).items.find(
@@ -358,7 +358,7 @@ async function propose(): Promise<string> {
       (g) => g.workspaceId === token.workspaceId,
     );
     if (grant === undefined) throw new Error('no access');
-    const record = await storage.pendingWrites.create(
+    await storage.pendingWrites.create(
       {
         id: randomBytes(16).toString('hex'),
         experimental: false,
@@ -381,7 +381,6 @@ async function propose(): Promise<string> {
       now,
       { maxPending: 5 },
     );
-    return record.id;
   } finally {
     await storage.close();
   }
@@ -400,7 +399,7 @@ test('a change waits for its person, who approves it after ticking its box', asy
   owner.expectClean();
 
   await createToken(grace, 'harbor');
-  const id = await propose();
+  await propose();
   await grace.goto('/account/approvals');
   await checkPage(grace);
   await grace.getByRole('link', { name: 'Change the label of thing 7' }).click();

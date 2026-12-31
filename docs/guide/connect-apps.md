@@ -38,6 +38,10 @@ verified, and not its name, which it chose itself; and where the answer goes. De
 **Customer data** is a separate box, never ticked for you. It is only there if you may see customer data. To change it
 later, connect the app again.
 
+**Changes to the store** are another box, never ticked for you, only there if you may propose changes. Without it the app reads
+only. With it, each change still waits for your approval on the **Approvals** page, unless an owner let the clients of that
+workspace ask: then tick it only for an app you trust.
+
 An app gets the packs and extensions you have in that workspace. When an administrator adds or takes away something, that holds for
 the app too, from its next request.
 

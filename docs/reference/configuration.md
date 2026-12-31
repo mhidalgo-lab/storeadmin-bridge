@@ -139,6 +139,11 @@ setting of the lists above stops its start, except the first three for the whole
 | `SAB_ALLOW_PRIVATE_ADDRESSES` | `true` allows stores with a private address, such as staging in your network | `false` |
 | `SAB_AUDIT_RETENTION_DAYS` | Days the audit log is kept | 90 |
 | `SAB_TEST_MODE` | `true` allows stores on this computer, with `http`. Only for trying it out | `false` |
+| `SAB_WRITES` | `true` lets workspaces and people be allowed [changes to the store](../guide/self-hosting.md#changes-to-the-store) | `false` |
+| `SAB_WRITES_EXPERIMENTAL` | `true` also for stores on the Cloud Service, unverified. Needs `SAB_WRITES` | `false` |
+| `SAB_WRITE_LIMIT` | Approved changes a day for one access | 20 |
+| `SAB_WRITE_LIMIT_SERVER` | Approved changes a day for the whole server | 200 |
+| `SAB_WRITE_PRICE_CHANGE_PCT` | A price that changes by more than this needs its own box, 1 to 50 | 20 |
 
 `SAB_CONCURRENCY` then counts for each credential, for everybody together; one person can hold all but one of them.
 
@@ -190,6 +195,7 @@ The same server on a Worker with D1: [guide](../guide/cloudflare.md). `pnpm cf:s
 | `SAB_PUBLIC_URL` | Variable | As for `serve`. Required | |
 | `SAB_PLAN` | Variable | `free` or `paid`, your Workers plan. Sets the default and the most of `SAB_CALL_BUDGET`, and how large an answer of a store may be | `free` |
 | `SAB_ALLOWED_STORE_DOMAINS`, `SAB_AUDIT_RETENTION_DAYS`, `SAB_CALL_BUDGET`, `SAB_CONCURRENCY`, `SAB_LOG_LEVEL`, `SAB_TEST_MODE` | Variable | As above. They may only lower what the plan allows | |
+| `SAB_WRITES`, `SAB_WRITES_EXPERIMENTAL`, `SAB_WRITE_LIMIT`, `SAB_WRITE_LIMIT_SERVER`, `SAB_WRITE_PRICE_CHANGE_PCT` | Variable | As above. On Free, a tool that writes and needs more than 6 requests is not offered | |
 
 `SAB_DATABASE`, `SAB_LISTEN`, `SAB_TRUSTED_PROXIES` and `SAB_ALLOW_PRIVATE_ADDRESSES` mean nothing here and stop the
 Worker, which says why.
