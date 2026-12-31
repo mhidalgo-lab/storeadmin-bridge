@@ -309,8 +309,7 @@ describe('admin of apps', () => {
   });
 });
 
-// Against a recording transport: the admin API takes these kinds only with its own schemas, and until then they are not
-// tried end to end.
+// Mostly against a recording transport, because the server would ask Adobe about `ims`.
 describe('admin of Adobe credentials', () => {
   const ADOBE = '--client-id invented-client-id --org-id ABCDEF1234567890@AdobeOrg';
   const SECRET = 'invented-client-secret';
@@ -354,6 +353,23 @@ describe('admin of Adobe credentials', () => {
     expect(add).toEqual({ code: 0, body: { storeId: 'sto_1', name: 'main', ...values } });
     const replace = await sent('credential replace', `main ${ADOBE} --secret-env ADOBE_SECRET`, kind);
     expect(replace).toEqual({ code: 0, body: values });
+  });
+
+  it('stores an Adobe app, which nobody asks Adobe about', async () => {
+    // With private addresses allowed, no name is looked up on the internet.
+    const env = { ...local('adobe.db'), ADOBE_SECRET: SECRET, SAB_ALLOW_PRIVATE_ADDRESSES: 'true' };
+    await ok(env, 'init --name Ada --email ada@example.com --token-only');
+    await ok(env, 'store add --name cloud --url https://na1.api.commerce.adobe.com/invented-tenant');
+    const add = `credential add --store cloud --kind ims-app ${ADOBE}`;
+    await ok(env, `${add} --name app --secret-env ADOBE_SECRET`);
+    expect(await json(env, 'credential show app')).toMatchObject({ authKind: 'ims-app', revision: 1 });
+    await ok(env, `credential replace app ${ADOBE} --secret-stdin`, `${SECRET}\n`);
+    const shown = await ok(env, 'credential show app');
+    expect(shown).not.toContain(SECRET);
+    expect(await json(env, 'credential show app')).toMatchObject({ revision: 2 });
+    expect((await run(env, `${add} --name second --secret-env ADOBE_SECRET`)).code).toBe(1);
+    expect((await run(env, 'credential test app')).code).toBe(1);
+    expect((await run(env, 'workspace add --slug x --name X --credential app')).code).toBe(1);
   });
 
   it('wants both ids for these kinds and none for the others', async () => {

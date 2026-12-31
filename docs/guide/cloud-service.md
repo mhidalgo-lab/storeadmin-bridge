@@ -59,7 +59,7 @@ tokens that members already have work until they end. To stop somebody at once, 
 
 | It says | What to do |
 |---|---|
-| Adobe refused the client id or the client secret | Copy both again. A refused one is not sent again until the server restarts |
+| Adobe refused the client id or the client secret | Copy both again. A refused one is not sent again: restart the command line, or on the team server replace the credential or test it again |
 | Adobe gives no token for this project | The project lacks the Commerce API or the product profile |
 | The store does not accept the token that Adobe gave | The product profile is of another tenant, or the address names another one |
 | Adobe refused this request for the organization or the role | Check the organization id, and the role in the admin of the store |

@@ -16,6 +16,12 @@ let meanwhile: (() => Promise<unknown>) | undefined;
 afterEach(() => p.close());
 
 const web = { kind: 'ims-app', clientId: APP.clientId, clientSecret: APP.secret, orgId: APP.orgId } as const;
+const server = {
+  kind: 'ims',
+  clientId: CLIENT.clientId,
+  clientSecret: CLIENT.secret,
+  orgId: CLIENT.orgId,
+} as const;
 const LOGIN = '/account/workspaces/own/login';
 const START = '/account/workspaces/own/adobe';
 const CALLBACK = '/account/adobe/callback';
@@ -210,6 +216,27 @@ describe('signing in with an Adobe ID', () => {
     expect(adobe.signIns).toHaveLength(0);
   });
 
+  it('tells a person whose account the store refuses what they can do', async () => {
+    const s = await setup();
+    const ada = await s.join();
+    const { back } = await toAdobe(ada, 'code-1');
+    meanwhile = async () => adobe.end();
+    const refused = await ada.get(back);
+    expect(refused.status).toBe(422);
+    expect(refused.text).toContain('did not accept your Adobe account');
+    expect(refused.text).not.toContain('client id');
+    expect(await s.stored(ada)).toBeUndefined();
+  });
+
+  it('spends no code on a store this server may not reach any more', async () => {
+    const s = await setup();
+    const ada = await s.join();
+    const { back } = await toAdobe(ada, 'code-1');
+    Object.assign(p.deps, { resolvesToPrivate: async () => true });
+    expect((await ada.get(back)).status).toBe(422);
+    expect(adobe.signIns).toHaveLength(0);
+  });
+
   it('stores nothing when the app goes away while Adobe answers', async () => {
     const s = await setup();
     const ada = await s.join();
@@ -271,6 +298,18 @@ describe('the credentials of a Cloud Service store', () => {
     expect(await p.seen()).not.toContain(CLIENT.secret);
   });
 
+  it('sign in beside the requests that a tool may make', async () => {
+    const s = await setup({ app: false });
+    const credentialId = await p.addCredential(s.storeId, server);
+    const person = await p.person(await p.addWorkspace('team', { storeId: s.storeId, credentialId }));
+    const stores = async () => (await p.post('team', person.token, call('list_stores'))).text();
+    const limits = p.deps.config.limits;
+    // As many as this tool makes.
+    Object.assign(p.deps.config, { limits: { ...limits, callBudget: 4 } });
+    expect(await stores()).toContain('default');
+    expect(adobe.signIns).toHaveLength(1);
+  });
+
   it('are refused when Adobe refuses them, and not stored', async () => {
     const s = await setup({ app: false });
     const owner = await p.session('owner');
@@ -303,6 +342,13 @@ describe('the credentials of a Cloud Service store', () => {
     expect(page.text).not.toContain(s.appId);
     const shared = { mode: 'shared', credentialId: s.appId ?? '', slug: 'x', name: 'x', packs: ['orders'] };
     expect((await owner.submit('/admin/workspaces', shared)).status).toBe(422);
+    const credentialId = await p.addCredential(s.storeId, server);
+    const team = await p.addWorkspace('team', { storeId: s.storeId, credentialId });
+    const moved = await owner.submit(`/admin/workspaces/${team.id}`, {
+      name: 'team',
+      credentialId: s.appId ?? '',
+    });
+    expect(moved.status).toBe(422);
     expect((await owner.submit('/admin/credentials', form(s.storeId, 'ims-app'))).status).toBe(409);
     expect((await owner.submit(`/admin/credentials/${s.appId}/test`)).status).toBe(422);
     expect(adobe.signIns).toHaveLength(0);
