@@ -124,7 +124,8 @@ export function search(rows: readonly Row[], q: URLSearchParams): FakeReply {
       tests.push((r) =>
         (held(r, field) ?? []).some((x) => {
           if (condition === 'null') return x === null || x === undefined;
-          const v = String(x);
+          // The database keeps yes and no as numbers.
+          const v = typeof x === 'boolean' ? String(Number(x)) : String(x);
           if (condition === 'in') return value.split(',').includes(v);
           if (condition === 'gteq') return v >= value;
           if (condition === 'lteq') return v <= value;
