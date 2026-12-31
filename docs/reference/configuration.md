@@ -17,6 +17,11 @@ start, so a typing mistake is never ignored.
 | `SAB_EXTENSIONS` | Extensions to turn on, separated by commas: ids of those that come with the package, or full paths of files. A path with a comma needs `SAB_CONFIG`. See [Extensions](#extensions) |
 | `SAB_CUSTOMER_DATA` | `true` shows personal data of customers. Default `false` |
 | `SAB_PLATFORM` | Not needed: the address says it. `self-managed` or `saas`; a value that does not fit the address stops the start |
+| `SAB_WRITES` | `true` offers the tools that [change something](#changes), from the packs you name. A person approves each change. Default `false` |
+| `SAB_WRITES_EXPERIMENTAL` | `true` also allows them on Adobe Commerce as a Cloud Service, where they were never checked |
+| `SAB_WRITE_EXTENSIONS` | Ids of the extensions that may change something, separated by commas |
+| `SAB_WRITE_LIMIT` | Approved changes a day, 1 to 1000. Default 20 |
+| `SAB_WRITE_PRICE_CHANGE_PCT` | A price change above this percentage needs a box of its own, 1 to 50. Default 20 |
 
 Use one kind of credential. `storeadmin-bridge doctor` checks it, and the [guide](../guide/getting-started.md) lists the
 permissions to give.
@@ -45,6 +50,19 @@ These are off until you name them, because each one makes the tool list longer a
 | `reports` | `report_catalog_quality`, `report_orders_at_risk`, `report_promotion_conflicts`, `compare_store_views` |
 
 For example `SAB_PACKS=catalog,orders,stock,diagnostics,reports,promotions`.
+
+## Changes
+
+Off by default. With `SAB_WRITES=true` (in the file: `writes: true` on a connection) these packs may be named too:
+
+| Pack | Tools |
+|---|---|
+| `order-writes` | `add_order_comment`, `create_shipment`, `add_shipment_tracking` |
+| `catalog-writes` | `update_stock`, `update_price`, `update_product` (status, name, texts) |
+
+Each call changes one record, and nothing is sent until you approve that exact change in your client. A client that cannot
+ask cannot change anything. `storeadmin-bridge doctor` names the permissions for changes that are missing. In the file,
+`writes_experimental` and `write_extensions` stand for the variables of the same name; the two limits are variables only.
 
 Clients that show prompts offer the ones your tools can answer: investigate an order, why a product is not visible, daily check, and
 reviews of promotions, catalogue and low stock. Three texts explain order states, stock figures and scopes. There is nothing to set.
