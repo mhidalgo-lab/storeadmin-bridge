@@ -10,11 +10,26 @@ import {
   openImsApp,
   openPersonal,
 } from '@storeadmin-bridge/auth';
-import { type FetchLike, type Logger, systemClock, webCryptoRandom } from '@storeadmin-bridge/core';
-import { type AppDeps, checkStores, isLoopbackHost, isPrivateAddress } from '@storeadmin-bridge/http-app';
+import {
+  type CodeExtension,
+  type FetchLike,
+  type Logger,
+  systemClock,
+  webCryptoRandom,
+} from '@storeadmin-bridge/core';
+import {
+  type AppDeps,
+  checkCodeExtensions,
+  checkStores,
+  DeploymentError,
+  isLoopbackHost,
+  isPrivateAddress,
+  recordCodeExtensions,
+} from '@storeadmin-bridge/http-app';
 import type { Storage } from '@storeadmin-bridge/storage';
 import { looseFileModes, openSqliteStorage } from '@storeadmin-bridge/storage-sqlite';
 import { ConfigError } from '../config.ts';
+import { loadCodeExtension } from '../extension/code.ts';
 import { bundledExtensionInfos } from '../extension/load.ts';
 import { clientAddress, proxyReportsHttp } from './client-address.ts';
 import { dnsCheckedFetch, type Resolver, resolveAll } from './dns-fetch.ts';
@@ -31,9 +46,25 @@ export interface OpenOptions {
   /** Test hooks: DNS and the request to a store. */
   readonly resolve?: Resolver;
   readonly fetch?: FetchLike;
-  /** `false`: what is stored is not checked, so that `admin` can open a database in order to repair it. */
+  /**
+   * `false`: what is stored is not checked, so that `admin` can open a database in order to repair it, and nothing is
+   * recorded: only a server says what is deployed.
+   */
   readonly verify?: boolean;
+  /** `false`: no code extension is loaded, for what has no use for them. */
+  readonly loadCode?: boolean;
 }
+
+/** Evaluates each module, which runs it. One that cannot be used stops the start. */
+async function loadCode(files: readonly string[]): Promise<CodeExtension[]> {
+  const loaded: CodeExtension[] = [];
+  // One after the other: the message is of the first that is wrong, in the order of the setting.
+  for (const file of files) loaded.push(await loadCodeExtension(file, '/'));
+  return loaded;
+}
+
+const asSetting = (error: unknown): unknown =>
+  error instanceof DeploymentError ? new ConfigError(error.message) : error;
 
 export async function loadKeys(config: ServeConfig): Promise<Keyring> {
   try {
@@ -129,6 +160,13 @@ async function openStorage(path: string): Promise<Storage> {
 export async function openRuntime(config: ServeConfig, options: OpenOptions): Promise<Runtime> {
   const { logger } = options;
   const keyring = await loadKeys(config);
+  // Before the database is opened: a wrong one changes nothing.
+  const codeExtensions = options.loadCode === false ? [] : await loadCode(config.codeExtensions);
+  try {
+    checkCodeExtensions(codeExtensions);
+  } catch (error) {
+    throw asSetting(error);
+  }
   const storage = await openStorage(config.database);
   try {
     const loose = looseFileModes(config.database);
@@ -153,6 +191,7 @@ export async function openRuntime(config: ServeConfig, options: OpenOptions): Pr
       random: webCryptoRandom,
       logger,
       bundledExtensions: await bundledExtensionInfos(),
+      codeExtensions,
       ...(config.app.allowPrivateAddresses
         ? {}
         : { resolvesToPrivate: privateAddressCheck(config, options.resolve) }),
@@ -173,6 +212,11 @@ export async function openRuntime(config: ServeConfig, options: OpenOptions): Pr
       throw new ConfigError(
         `The server does not start: ${problems.length} problem(s) with what is stored.\n${problems.map((p) => `  - ${p}`).join('\n')}`,
       );
+    // Last: a server that does not start says nothing about what is deployed.
+    if (options.verify !== false)
+      await recordCodeExtensions(storage, codeExtensions, deps.clock.now()).catch((error: unknown) => {
+        throw asSetting(error);
+      });
     return { deps, close: () => storage.close() };
   } catch (error) {
     await storage.close().catch(() => undefined);

@@ -3,7 +3,9 @@
 // change of a workspace names the digest it wants and the one it expects, never "latest" (ADR-0003, ADR-0016).
 import {
   builtInRegistry,
+  type CodeExtension,
   catalogueSize,
+  codeExtensionPack,
   type Extension,
   extensionPack,
   forTerminal,
@@ -11,7 +13,18 @@ import {
   parseExtension,
 } from '@storeadmin-bridge/core';
 import type { ExtensionVersionRecord, WorkspaceExtensionRecord } from '@storeadmin-bridge/storage';
+import { deployedCode } from '../code.ts';
 import { catalogueChars, type Pinned, refuseOversize } from './catalogue.ts';
+import {
+  CODE_WARNING,
+  codeCustomerFields,
+  codeInspection,
+  codePackOf,
+  declarationOf,
+  diffCode,
+  PAUSED,
+  pinnedState,
+} from './code.ts';
 import { customerFields, diffExtensions, inspection } from './diff.ts';
 import { ApiError, conflict, invalid, notFound } from './errors.ts';
 import { listBody, pageRequest, type Req, type Route } from './frame.ts';
@@ -48,6 +61,23 @@ async function load(record: ExtensionVersionRecord): Promise<Extension> {
     );
   return extension;
 }
+
+/** The deployed extension of a recorded code version: a workspace takes no other one. */
+function asDeployed(q: Req, record: ExtensionVersionRecord): CodeExtension {
+  const found = deployedCode(q.deps, record.extensionId);
+  if (found?.digest !== record.digest)
+    throw conflict(
+      'This is not what this server has deployed.',
+      'Read the extension of the workspace again: the deployment may have changed, or does not include it.',
+    );
+  return found;
+}
+
+const codeIdTaken = (id: string) =>
+  conflict(
+    `"${id}" is the id of a code extension of this server, which only a deployment changes.`,
+    'Give the manifest another id.',
+  );
 
 const pathDigest = (q: Req): string => {
   const parsed = Digest.safeParse(q.param('digest'));
@@ -86,6 +116,8 @@ async function review(q: Req): Promise<object> {
   const { extensions } = q.deps.storage;
   const { id, version, title } = extension.manifest;
   const versions = (await extensions.list({ extensionId: id, limit: 100 })).items;
+  if (deployedCode(q.deps, id) !== undefined || versions.some((v) => v.kind === 'code'))
+    throw codeIdTaken(id);
   const newest = [...versions].sort((a, b) => b.installedAt - a.installedAt)[0];
   const record = newest === undefined ? undefined : await versionOf(q, newest.digest);
   // One this server can no longer load leaves nothing to compare with.
@@ -116,6 +148,8 @@ async function install(q: Req): Promise<object> {
   const { id, version, title } = extension.manifest;
   const value = { extensionId: id, version, digest: extension.digest };
   q.note(about(value));
+  // The database refuses an id it has recorded as code; this one also before it has.
+  if (deployedCode(q.deps, id) !== undefined) throw codeIdTaken(id);
   const { manifest: _text, ...record } = await q.deps.storage.extensions.install(
     { ...value, title, manifest, installedBy: q.actor.user.id },
     q.now,
@@ -131,11 +165,39 @@ export function extensionRoutes(route: Route): void {
       ...pageRequest(f),
       ...(f.extensionId === undefined ? {} : { extensionId: f.extensionId }),
     });
-    return { body: listBody(page) };
+    const items = page.items.map((v) => {
+      if (v.kind !== 'code') return v;
+      const found = deployedCode(q.deps, v.extensionId);
+      return found?.digest === v.digest
+        ? { ...v, version: found.declaration.version, deployed: true }
+        : { ...v, deployed: false };
+    });
+    return { body: listBody({ ...page, items }) };
   });
 
   route('GET', '/extensions/:digest', {}, async (q) => {
     const record = await versionOf(q, pathDigest(q));
+    const usedIn = await q.deps.storage.workspaceExtensions.byDigest(record.digest);
+    if (record.kind === 'code') {
+      const declaration = await declarationOf(q.deps, record);
+      const found = deployedCode(q.deps, record.extensionId);
+      const deployed = found?.digest === record.digest;
+      return {
+        body: {
+          ...record,
+          ...(deployed ? { version: found.declaration.version } : {}),
+          deployed,
+          ...(declaration === undefined
+            ? { requires: [], operations: [], lookups: [], tools: [], characters: 0 }
+            : {
+                ...codeInspection(declaration),
+                characters: catalogueSize(codePackOf(declaration, record.digest).tools),
+              }),
+          warnings: [CODE_WARNING],
+          usedIn,
+        },
+      };
+    }
     const extension = await load(record);
     return {
       body: {
@@ -143,7 +205,7 @@ export function extensionRoutes(route: Route): void {
         ...inspection(extension),
         characters: catalogueSize(extensionPack(extension).tools),
         warnings: (await parseExtension(record.manifest)).warnings.map(forTerminal),
-        usedIn: await q.deps.storage.workspaceExtensions.byDigest(record.digest),
+        usedIn,
       },
     };
   });
@@ -162,6 +224,8 @@ export function extensionRoutes(route: Route): void {
     async (q) => {
       const record = await versionOf(q, pathDigest(q));
       q.note(about(record));
+      if (record.kind === 'code' && deployedCode(q.deps, record.extensionId)?.digest === record.digest)
+        throw conflict('This server has it deployed.', 'Take it out of the deployment first.');
       await q.deps.storage.extensions.uninstall(record.digest, { audit: q.audit() });
       return {};
     },
@@ -169,7 +233,16 @@ export function extensionRoutes(route: Route): void {
 
   route('GET', '/workspaces/:id/extensions', {}, async (q) => {
     const { id } = await workspaceOf(q);
-    return { body: { items: await q.deps.storage.workspaceExtensions.list(id) } };
+    const on = await q.deps.storage.workspaceExtensions.list(id);
+    const records = await q.deps.storage.extensions.byDigests(on.map((e) => e.digest));
+    const items = on.map((e) =>
+      pinnedState(
+        q.deps,
+        e,
+        records.find((r) => r.digest === e.digest),
+      ),
+    );
+    return { body: { items } };
   });
 
   // What a grant of customer data would show of each extension that is on.
@@ -180,13 +253,16 @@ export function extensionRoutes(route: Route): void {
     const items = await Promise.all(
       on.map(async ({ extensionId, digest }) => {
         const record = records.find((r) => r.digest === digest);
-        // One this server cannot load has no tools, so it shows nothing.
-        const extension = record && (await load(record).catch(() => undefined));
-        return {
-          extensionId,
-          title: record?.title ?? extensionId,
-          personalData: extension === undefined ? [] : customerFields(extension.manifest),
-        };
+        // One this server cannot load has no tools, so it shows nothing. The same for a code extension that is paused.
+        let personalData: string[] = [];
+        if (record?.kind === 'code') {
+          const found = deployedCode(q.deps, extensionId);
+          if (found?.digest === digest) personalData = codeCustomerFields(found.declaration);
+        } else if (record !== undefined) {
+          const extension = await load(record).catch(() => undefined);
+          if (extension !== undefined) personalData = customerFields(extension.manifest);
+        }
+        return { extensionId, title: record?.title ?? extensionId, personalData };
       }),
     );
     return { body: { items } };
@@ -195,16 +271,30 @@ export function extensionRoutes(route: Route): void {
   route('GET', '/workspaces/:id/extensions/preview', {}, async (q) => {
     const workspace = await workspaceOf(q);
     const record = await versionOf(q, q.query(PreviewQuery).digest);
-    const next = await load(record);
     const on = await q.deps.storage.workspaceExtensions.list(workspace.id);
     const current = on.find((e) => e.extensionId === record.extensionId);
     const from = current === undefined ? undefined : await versionOf(q, current.digest);
+    let diff: object;
+    let to = { version: record.version, digest: record.digest, title: record.title };
+    let code = {};
+    if (record.kind === 'code') {
+      const next = asDeployed(q, record).declaration;
+      const before = from === undefined ? undefined : await declarationOf(q.deps, from);
+      diff = diffCode(before, next);
+      to = { version: next.version, digest: record.digest, title: next.title };
+      // Without the accepted declaration there is nothing to compare with, and the person is told.
+      code = { code: true, ...(from !== undefined && before === undefined ? { unreadable: true } : {}) };
+    } else {
+      const next = await load(record);
+      diff = diffExtensions(from === undefined ? undefined : await load(from), next);
+    }
     return {
       body: {
         extensionId: record.extensionId,
         ...(from === undefined ? {} : { from: { version: from.version, digest: from.digest } }),
-        to: { version: record.version, digest: record.digest, title: record.title },
-        ...diffExtensions(from === undefined ? undefined : await load(from), next),
+        to,
+        ...diff,
+        ...code,
         catalogue: {
           before: await catalogueChars(q.services, workspace.packs, on),
           after: await catalogueChars(q.services, workspace.packs, withVersion(on, record)),
@@ -237,7 +327,9 @@ export function extensionRoutes(route: Route): void {
       throw conflict('The extension changed since it was read.', 'Read it again, then repeat the change.');
     if (current?.digest === record.digest)
       throw conflict('The workspace already has this version.', 'Nothing is to be done.');
-    await load(record);
+    // What was shown, and nothing else: a deployment between the look and the click is not accepted unseen.
+    if (record.kind === 'code') asDeployed(q, record);
+    else await load(record);
     const next = withVersion(on, record);
     // A version whose names clash with another extension is left out of the registry. One that was left out before does
     // not stand in the way of the others.
@@ -283,6 +375,11 @@ export function extensionRoutes(route: Route): void {
       }
       if (body.digest !== current.digest)
         throw conflict('The extension changed since it was read.', 'Read it again, then repeat the change.');
+      if (body.writes && current.writes !== true) {
+        const record = await versionOf(q, current.digest);
+        const state = pinnedState(q.deps, current, record);
+        if (state.paused !== undefined) throw conflict(PAUSED[state.paused], 'Nothing was allowed.');
+      }
       // From an admin "on" can only mean "as it is".
       if (body.writes && !q.isOwner) return { body: current };
       return {

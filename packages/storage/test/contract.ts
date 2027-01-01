@@ -473,7 +473,12 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
     describe('extensions', () => {
       it('installs immutable versions and refuses the same version with another digest', async () => {
         const v = await s.extensions.install({ ...manifest('wishlist', 1), installedBy: 'usr_owner' }, T0);
-        expect(v).toEqual({ ...manifest('wishlist', 1), installedBy: 'usr_owner', installedAt: T0 });
+        expect(v).toEqual({
+          ...manifest('wishlist', 1),
+          kind: 'manifest',
+          installedBy: 'usr_owner',
+          installedAt: T0,
+        });
         expect(await s.extensions.byDigest(digest(1))).toEqual(v);
         expect(await s.extensions.byDigest(digest(9))).toBeUndefined();
         const o = { audit: audit({ action: 'extension.install' }) };
@@ -487,6 +492,52 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
         expect((await s.audit.list()).items).toHaveLength(0);
         await s.extensions.install(manifest('reviews', 4, '1.0.1'), T0 + 1, o);
         expect((await s.audit.list()).items[0]?.action).toBe('extension.install');
+      });
+
+      it('records a deployed code extension once, and holds each version number to one declaration', async () => {
+        const code = (n: number, version: string) => manifest('stock-gap', n, version);
+        expect(await s.extensions.recordCode(code(1, '1.0.0'), T0)).toBe('recorded');
+        expect(await s.extensions.recordCode(code(1, '1.0.0'), T0 + 1)).toBe('known');
+        // The same declaration under another number adds nothing, and that number is taken all the same.
+        expect(await s.extensions.recordCode(code(1, '1.1.0'), T0 + 2)).toBe('known');
+        expect(await s.extensions.recordCode(code(2, '1.1.0'), T0 + 3)).toBe('version-changed');
+        expect(await s.extensions.recordCode(code(2, '1.0.0'), T0 + 3)).toBe('version-changed');
+        expect(await s.extensions.byDigest(digest(2))).toBeUndefined();
+        expect(await s.extensions.recordCode(code(2, '2.0.0'), T0 + 4)).toBe('recorded');
+        expect(await s.extensions.byDigest(digest(1))).toMatchObject({
+          kind: 'code',
+          version: '1.0.0',
+          installedAt: T0,
+        });
+        expect((await s.audit.list()).items.map((a) => a.action)).toEqual([
+          'extension.deploy',
+          'extension.deploy',
+        ]);
+      });
+
+      it('keeps an id either of manifests or of code, also when both arrive at once', async () => {
+        await s.extensions.recordCode(manifest('stock-gap', 1), T0);
+        const o = { audit: audit({ action: 'extension.install' }) };
+        await rejects(s.extensions.install(manifest('stock-gap', 2, '9.0.0'), T0, o), 'conflict');
+        expect((await s.audit.list()).items.map((a) => a.action)).toEqual(['extension.deploy']);
+        await install('wishlist', 3);
+        expect(await s.extensions.recordCode(manifest('wishlist', 4, '2.0.0'), T0)).toBe(
+          'manifest-installed',
+        );
+        expect(await s.extensions.byDigest(digest(4))).toBeUndefined();
+
+        const both = await Promise.allSettled([
+          s.extensions.recordCode(manifest('reviews', 5), T0),
+          s.extensions.install(manifest('reviews', 6, '2.0.0'), T0),
+        ]);
+        const kinds = (await s.extensions.list({ extensionId: 'reviews' })).items.map((v) => v.kind);
+        expect(kinds).toHaveLength(1);
+        expect(both.length).toBe(2);
+        const twice = await Promise.all([
+          s.extensions.recordCode(manifest('bulk-edit', 7, '1.0.0'), T0),
+          s.extensions.recordCode(manifest('bulk-edit', 8, '1.0.0'), T0),
+        ]);
+        expect(twice.sort()).toEqual(['recorded', 'version-changed']);
       });
 
       it('lists without manifests, filtered and paged', async () => {

@@ -213,15 +213,22 @@ export interface WorkspaceRecord {
 
 export type WriteApprovalPolicy = 'panel' | 'client';
 
-/** One installed version of an extension. Never changed: another text is another version (ADR-0003). */
+/** A manifest that an owner installed, or the declaration of a code extension that a deployment holds (ADR-0024). */
+export type ExtensionKind = 'manifest' | 'code';
+
+/** What became of recording a deployed code extension: `known` when all of it was recorded before. */
+export type RecordedCode = 'recorded' | 'known' | 'manifest-installed' | 'version-changed';
+
+/** One version of an extension. Never changed: another text is another version (ADR-0003). */
 export interface ExtensionVersionRecord {
+  readonly kind: ExtensionKind;
   readonly extensionId: string;
   /** `sha256:...` of core `parseExtension`; unique. */
   readonly digest: string;
   /** The version its author wrote. Unique per extension: the same version with another digest is refused. */
   readonly version: string;
   readonly title: string;
-  /** The manifest as it was installed. */
+  /** The manifest as it was installed; of a code extension its declaration as JSON, and no code. */
   readonly manifest: string;
   readonly installedAt: number;
   readonly installedBy?: string;
@@ -938,12 +945,24 @@ export interface Storage {
   };
   /** Installed versions, for the whole server. Installing turns nothing on. */
   readonly extensions: {
-    /** Conflict when this digest is installed, or this version of the extension with another digest. */
+    /**
+     * Of a manifest. Conflict when this digest is installed, this version of the extension with another digest, or the
+     * id is of a code extension.
+     */
     install(
-      input: Omit<ExtensionVersionRecord, 'installedAt'>,
+      input: Omit<ExtensionVersionRecord, 'installedAt' | 'kind'>,
       now: number,
       opts?: MutationOptions,
     ): Promise<ExtensionVersionRecord>;
+    /**
+     * Records what a deployment holds, at its start. Several may do so at once: a version number keeps the declaration
+     * that was recorded first, and an id is of manifests or of code, never both. Writes one audit row when it adds a
+     * declaration.
+     */
+    recordCode(
+      input: Omit<ExtensionVersionRecord, 'installedAt' | 'installedBy' | 'kind'>,
+      now: number,
+    ): Promise<RecordedCode>;
     byDigest(digest: string): Promise<ExtensionVersionRecord | undefined>;
     /** Those that are installed, in any order: at most as many as one workspace may have on. */
     byDigests(digests: readonly string[]): Promise<readonly ExtensionVersionRecord[]>;

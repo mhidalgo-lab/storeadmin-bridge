@@ -477,7 +477,14 @@ const extensions: Command[] = [
     words: 'extension list',
     usage: '',
     run: async (c) =>
-      printList(c, await all(c, '/extensions'), ['extensionId', 'version', 'digest', 'title', 'installedAt']),
+      printList(c, await all(c, '/extensions'), [
+        'extensionId',
+        'kind',
+        'version',
+        'digest',
+        'title',
+        'installedAt',
+      ]),
   },
   {
     words: 'extension install',
@@ -496,6 +503,8 @@ const extensions: Command[] = [
       const found = await installed(c, arg(c));
       const full = await call(c, 'GET', `/extensions/${String(found['digest'])}`);
       if (json(c)) return print(c, full);
+      // A declaration is not a manifest: what the server says of it is printed as it is.
+      if (full['kind'] === 'code') return print(c, full);
       describe(await parsed(String(full['manifest'])), { out: c.out, err: c.err });
       return 0;
     },
@@ -523,6 +532,13 @@ export function difference(p: Row): string {
   const list = (title: string, items: readonly string[]) => {
     if (items.length > 0) lines.push(`${title}:`, ...items.map((i) => `  ${oneLine(i)}`));
   };
+  if (d.code === true)
+    lines.push(
+      'THIS IS CODE of the deployment, with all the rights of the server. What follows is what it declares.',
+    );
+  if (d.unreadable === true)
+    lines.push('The accepted declaration cannot be read any more: everything counts as new.');
+  list('Changed of the extension itself', d.extension ?? []);
   list('Tools added', d.tools.added);
   list('Tools removed', d.tools.removed);
   list(
@@ -602,7 +618,7 @@ const workspaceExtensions: Command[] = [
     args: 1,
     async run(c) {
       const rows = await onWorkspace(c, id(await workspace(c, arg(c))));
-      return printList(c, rows, ['extensionId', 'version', 'digest', 'previousDigest', 'writes']);
+      return printList(c, rows, ['extensionId', 'version', 'digest', 'previousDigest', 'writes', 'paused']);
     },
   },
   changes('enable'),

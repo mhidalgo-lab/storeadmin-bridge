@@ -2,6 +2,7 @@
 // A person's own pending changes (ADR-0023): what the approval page reads and decides. Only in the panel, only by the
 // signed-in person who asked for the change: there is no admin API and no token that does this.
 import type { PendingWriteRecord } from '@storeadmin-bridge/storage';
+import { deployedCode } from '../code.ts';
 import { writeAuditRow, writeLimits } from '../writes.ts';
 import { ApiError, forbidden, notFound } from './errors.ts';
 import type { Req, Route } from './frame.ts';
@@ -42,8 +43,14 @@ async function own(q: Req): Promise<PendingWriteRecord> {
   return found;
 }
 
-const possible = (q: Req, p: PendingWriteRecord): boolean =>
-  q.deps.config.writes !== undefined && (!p.experimental || q.deps.config.writes.experimental === true);
+/** Whether approving it could lead anywhere: not past a switch of this server, nor with a code extension paused. */
+async function possible(q: Req, p: PendingWriteRecord): Promise<boolean> {
+  const { writes } = q.deps.config;
+  if (writes === undefined || (p.experimental && writes.experimental !== true)) return false;
+  if (p.extension === undefined) return true;
+  const record = await q.deps.storage.extensions.byDigest(p.extension.digest);
+  return record?.kind !== 'code' || deployedCode(q.deps, p.extension.id)?.digest === p.extension.digest;
+}
 
 async function view(q: Req, p: PendingWriteRecord): Promise<ApprovalView> {
   const { storage } = q.deps;
@@ -66,7 +73,7 @@ async function view(q: Req, p: PendingWriteRecord): Promise<ApprovalView> {
     ...(workspace === undefined ? {} : { workspace: { name: workspace.name, slug: workspace.slug } }),
     ...(store === undefined ? {} : { store: { name: store.name, url: store.url } }),
     ...(token === undefined ? {} : { device: token.name }),
-    possible: possible(q, p),
+    possible: await possible(q, p),
   };
 }
 
@@ -134,7 +141,7 @@ export function approvalRoutes(route: Route): void {
     browser(q);
     const p = await own(q);
     const { confirmed } = await q.body(ApprovalDecision);
-    if (!possible(q, p)) throw off();
+    if (!(await possible(q, p))) throw off();
     const boxes = p.confirmations as ApprovalView['confirmations'];
     if (boxes.some((c) => !confirmed.includes(c.key)))
       throw new ApiError(422, 'SAB_INPUT_INVALID', 'Tick every box to approve this change.', {

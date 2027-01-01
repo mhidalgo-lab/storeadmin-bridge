@@ -40,15 +40,18 @@ async function snapshot(d: SqlDriver) {
   return { tables, indexes: named('index'), triggers: Object.keys(named('trigger')) };
 }
 
-/** What steps 5 to 7 added: switches, pending writes, quotas, the address of the Admin. Left out to compare the rest. */
+/** What steps 5 to 8 added: switches, pending writes, quotas, the address of the Admin, code extensions. Left out to compare the rest. */
 const ADDED = ['writes', 'writes_experimental', 'write_approval', 'quotas', 'store_admin_url'];
-const added = (name: string): boolean => ADDED.includes(name);
-const oldRows = (rows: ReadonlyArray<Record<string, unknown>>) =>
-  rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !added(k))));
+/** `kind` is new on installed versions only: tokens had one before. */
+const added = (table: string, name: string): boolean =>
+  ADDED.includes(name) || (table === 'extension_versions' && name === 'kind');
+const oldRows = (table: string, rows: ReadonlyArray<Record<string, unknown>>) =>
+  rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !added(table, k))));
 function before5(s: Awaited<ReturnType<typeof snapshot>>) {
   const {
     pending_writes: _,
     quota_usage: _q,
+    code_extension_releases: _c,
     ...tables
   } = s.tables as Record<
     string,
@@ -59,7 +62,11 @@ function before5(s: Awaited<ReturnType<typeof snapshot>>) {
     tables: Object.fromEntries(
       Object.entries(tables).map(([name, t]) => [
         name,
-        { ...t, rows: oldRows(t.rows), columns: t.columns.filter((c) => !added(String(c['name']))) },
+        {
+          ...t,
+          rows: oldRows(name, t.rows),
+          columns: t.columns.filter((c) => !added(name, String(c['name']))),
+        },
       ]),
     ),
     indexes: Object.fromEntries(
@@ -128,12 +135,12 @@ export function describeUpgradeContract(name: string, empty: () => Promise<SqlDr
       expect(await s.migrate()).toEqual({ from: 1, to: SCHEMA_VERSION });
 
       // Step 3 adds the client of an app's device to the tokens; the rows there are stay personal tokens.
-      expect((await dump()).map(oldRows)).toEqual(
+      expect((await dump()).map((rows, i) => oldRows(tables[i] as string, rows))).toEqual(
         before.map((rows, i) =>
           tables[i] === 'tokens' ? rows.map((r) => ({ ...r, oauth_client_id: null })) : rows,
         ),
       );
-      expect(oldRows(await all('SELECT * FROM workspaces ORDER BY id'))).toEqual(
+      expect(oldRows('workspaces', await all('SELECT * FROM workspaces ORDER BY id'))).toEqual(
         workspacesBefore.map((w) => ({ ...w, mode: 'shared' })),
       );
       expect(await all('PRAGMA foreign_key_check')).toEqual([]);

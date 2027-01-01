@@ -13,7 +13,8 @@ import {
   shownName,
 } from '@storeadmin-bridge/core';
 
-const request = (op: ManifestOperation): string => ('rest' in op ? op.rest : op.graphql.replace(/\s+/g, ' '));
+export const requestOf = (op: ManifestOperation): string =>
+  'rest' in op ? op.rest : op.graphql.replace(/\s+/g, ' ');
 
 export interface ToolView {
   readonly name: string;
@@ -41,6 +42,8 @@ export interface ToolView {
     readonly body: ReadonlyArray<{ readonly path: string; readonly source: string }>;
     /** What is read and shown before the change. Absent: nothing is. */
     readonly before?: { readonly request: string; readonly compare: readonly string[] };
+    /** Of a code extension: what it may show of the present state, which nothing checks. */
+    readonly says?: readonly string[];
     readonly boxes: readonly string[];
     readonly irreversible: boolean;
   };
@@ -65,7 +68,7 @@ function writeView(m: Manifest, t: Manifest['tools'][string]): ToolView['write']
       ? {}
       : {
           before: {
-            request: request(before),
+            request: requestOf(before),
             compare: Object.entries(w.compare ?? {}).map(([path, field]) => `${path} against ${field}`),
           },
         }),
@@ -90,7 +93,7 @@ export function toolViews(m: Manifest): ToolView[] {
       title: t.title,
       description: servedDescription(m, t.description),
       operation: t.operation,
-      request: request(op),
+      request: requestOf(op),
       arguments: [...argumentPlan(op)].map(([arg, a]) => ({
         name: arg,
         required: a.required,
@@ -112,30 +115,37 @@ export function toolViews(m: Manifest): ToolView[] {
 }
 
 /** `tool.field` of what is shown only where customer data is allowed. */
-export const customerFields = (m: Manifest): string[] =>
-  toolViews(m).flatMap((t) => t.fields.filter((f) => marked(t.personalData, f)).map((f) => `${t.name}.${f}`));
+export const customerFieldsOf = (tools: readonly ToolView[]): string[] =>
+  tools.flatMap((t) => t.fields.filter((f) => marked(t.personalData, f)).map((f) => `${t.name}.${f}`));
+
+export const customerFields = (m: Manifest): string[] => customerFieldsOf(toolViews(m));
+
+export const operationViews = (operations: Readonly<Record<string, ManifestOperation>>): object[] =>
+  Object.entries(operations).map(([name, op]) => ({
+    name,
+    request: requestOf(op),
+    writes: isWrite(op),
+    ...('rest' in op && op.body !== undefined ? { body: op.body } : {}),
+    ...(op.params === undefined ? {} : { params: op.params }),
+    ...(op.answer === undefined ? {} : { answer: op.answer }),
+    ...('rest' in op && op.search !== undefined ? { search: op.search } : {}),
+    ...('rest' in op && op.sort !== undefined ? { sort: op.sort } : {}),
+  }));
 
 /** Everything of an extension, as `extension check` prints it. */
 export function inspection(extension: Extension): object {
   const { manifest: m } = extension;
   return {
     requires: m.requires?.modules ?? [],
-    operations: Object.entries(m.operations).map(([name, op]) => ({
-      name,
-      request: request(op),
-      writes: isWrite(op),
-      ...('rest' in op && op.body !== undefined ? { body: op.body } : {}),
-      ...(op.params === undefined ? {} : { params: op.params }),
-      ...(op.answer === undefined ? {} : { answer: op.answer }),
-      ...('rest' in op && op.search !== undefined ? { search: op.search } : {}),
-      ...('rest' in op && op.sort !== undefined ? { sort: op.sort } : {}),
-    })),
+    operations: operationViews(m.operations),
     lookups: Object.entries(m.lookups ?? {}).map(([field, l]) => ({ field, ...l })),
     tools: toolViews(m),
   };
 }
 
 export interface ExtensionDiff {
+  /** Of a code extension: what of the extension as a whole is different. */
+  readonly extension?: readonly string[];
   /** Changes to the store that are new, or are not made as before. */
   readonly writes: ReadonlyArray<{ readonly tool: string; readonly new: boolean; readonly what: string }>;
   readonly tools: {
@@ -161,41 +171,57 @@ export interface ExtensionDiff {
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 const without = (a: readonly string[], b: readonly string[]): string[] => a.filter((x) => !b.includes(x));
 
+/** One side of a comparison, of a manifest or of a code extension. */
+export interface Described {
+  readonly tools: readonly ToolView[];
+  readonly paths: readonly string[];
+  /** What is compared of a tool, each under the name a person reads. The same names on both sides. */
+  parts(tool: ToolView): ReadonlyArray<readonly [string, unknown]>;
+}
+
+function describedManifest({ manifest }: Extension): Described {
+  const operation = (t: ToolView) => manifest.operations[t.operation];
+  const lookups = (t: ToolView) =>
+    Object.entries(manifest.lookups ?? {})
+      .filter(([field]) => t.fields.includes(field))
+      .map(([field, l]) => [field, l, manifest.operations[l.operation]]);
+  return {
+    tools: toolViews(manifest),
+    paths: [...new Set(Object.values(manifest.operations).map(requestOf))].sort(),
+    parts: (t) => [
+      ['title', t.title],
+      ['description', t.description],
+      ['arguments', t.arguments],
+      ['fields', t.fields],
+      ['personal data', t.personalData],
+      ['store scope', t.storeScope],
+      ['request', operation(t)],
+      ['what it changes', t.write],
+      ['labels', lookups(t)],
+    ],
+  };
+}
+
 /** From what is on (nothing, when it is off) to another version. */
-export function diffExtensions(from: Extension | undefined, to: Extension): ExtensionDiff {
-  const before = from === undefined ? [] : toolViews(from.manifest);
-  const after = toolViews(to.manifest);
+export const diffExtensions = (from: Extension | undefined, to: Extension): ExtensionDiff =>
+  diffDescribed(from === undefined ? undefined : describedManifest(from), describedManifest(to));
+
+export function diffDescribed(from: Described | undefined, to: Described): ExtensionDiff {
+  const before = from?.tools ?? [];
+  const after = to.tools;
   const old = new Map(before.map((t) => [t.name, t]));
   const names = after.map((t) => t.name);
-  const paths = (e: Extension | undefined) =>
-    [...new Set(Object.values(e?.manifest.operations ?? {}).map(request))].sort();
   const fields = (tools: readonly ToolView[]) => tools.flatMap((t) => t.fields.map((f) => `${t.name}.${f}`));
   const hidden = (tools: readonly ToolView[], personal: boolean) =>
     tools.flatMap((t) =>
       t.fields.filter((f) => marked(t.personalData, f) === personal).map((f) => `${t.name}.${f}`),
     );
-  const operation = (e: Extension, t: ToolView) => e.manifest.operations[t.operation];
-  const lookups = (e: Extension, t: ToolView) =>
-    Object.entries(e.manifest.lookups ?? {})
-      .filter(([field]) => t.fields.includes(field))
-      .map(([field, l]) => [field, l, e.manifest.operations[l.operation]]);
 
   const changed = after.flatMap((t) => {
     const o = old.get(t.name);
     if (o === undefined || from === undefined) return [];
-    const what = (
-      [
-        ['title', o.title, t.title],
-        ['description', o.description, t.description],
-        ['arguments', o.arguments, t.arguments],
-        ['fields', o.fields, t.fields],
-        ['personal data', o.personalData, t.personalData],
-        ['store scope', o.storeScope, t.storeScope],
-        ['request', operation(from, o), operation(to, t)],
-        ['what it changes', o.write, t.write],
-        ['labels', lookups(from, o), lookups(to, t)],
-      ] as const
-    ).flatMap(([name, a, b]) => (same(a, b) ? [] : [name]));
+    const was = new Map(from.parts(o));
+    const what = to.parts(t).flatMap(([name, value]) => (same(was.get(name), value) ? [] : [name]));
     return what.length === 0 ? [] : [{ name: t.name, what }];
   });
   const reworded = new Set(
@@ -207,7 +233,11 @@ export function diffExtensions(from: Extension | undefined, to: Extension): Exte
     [
       `${w.request}, in ${w.appliesTo}`,
       `sends ${w.body.map((b) => `${b.path} (${b.source})`).join(', ')}`,
-      w.before === undefined ? 'shows no present state' : `shows ${w.before.request} first`,
+      w.says !== undefined
+        ? `its code says what is there now${w.says.length === 0 ? '' : `, and may show: ${w.says.join(', ')}`}`
+        : w.before === undefined
+          ? 'shows no present state'
+          : `shows ${w.before.request} first`,
       ...w.boxes.map((b) => `box: ${b}`),
       ...(w.irreversible ? ['cannot be taken back'] : []),
     ].join('; ');
@@ -224,7 +254,10 @@ export function diffExtensions(from: Extension | undefined, to: Extension): Exte
       removed: without([...old.keys()], names),
       changed,
     },
-    paths: { added: without(paths(to), paths(from)), removed: without(paths(from), paths(to)) },
+    paths: {
+      added: without(to.paths, from?.paths ?? []),
+      removed: without(from?.paths ?? [], to.paths),
+    },
     fields: {
       added: without(fields(after), fields(before)),
       removed: without(fields(before), fields(after)),

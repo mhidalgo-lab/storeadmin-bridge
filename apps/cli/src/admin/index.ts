@@ -45,14 +45,14 @@ ${SECRET_HELP}
 the four values in that order, one a line.`;
 
 /** The settings of `serve`, which need no public address here. Names of the remote target are not settings. */
-async function openDatabase(env: Env, io: Io): Promise<Runtime> {
+async function openDatabase(env: Env, io: Io, loadCode = false): Promise<Runtime> {
   const own: Record<string, string | undefined> = { ...env };
   delete own['SAB_ADMIN_URL'];
   delete own['SAB_ADMIN_TOKEN'];
   if (!present(own['SAB_PUBLIC_URL'])) own['SAB_PUBLIC_URL'] = 'http://localhost';
   const config = parseServeEnv(own);
   const logger = createLogger({ level: 'warn', sink: (line) => io.err(line) });
-  return openRuntime(config, { logger, verify: false });
+  return openRuntime(config, { logger, verify: false, loadCode });
 }
 
 const usesServerSettings = (env: Env): boolean =>
@@ -156,7 +156,8 @@ async function run(argv: readonly string[], deps: AdminDeps): Promise<number> {
   // What the database or a server says may hold anything.
   const out = (text: string) => io.out(forTerminal(text));
   const err = (text: string) => io.err(forTerminal(text));
-  const api = target(args, env) === 'remote' ? openRemote(env) : await openLocal(await openDatabase(env, io));
+  const api =
+    target(args, env) === 'remote' ? openRemote(env) : await openLocal(await openDatabase(env, io, true));
   try {
     const stdin: TtyLike | undefined = io.stdin ?? process.stdin;
     return await command.run({ args, env, stdin, api, out, err });

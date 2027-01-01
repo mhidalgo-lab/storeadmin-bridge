@@ -520,32 +520,92 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
   };
 
   // -------------------------------------------------------------------------------------------------------------
+  /** An id is of manifests or of code extensions, never both. */
+  const noneOfKind = (kind: 'manifest' | 'code', extensionId: string): Guard => ({
+    sql: 'NOT EXISTS (SELECT 1 FROM extension_versions WHERE extension_id = ? AND kind = ?)',
+    params: [extensionId, kind],
+  });
+
+  const checkVersion = (input: Omit<ExtensionVersionRecord, 'installedAt' | 'kind'>): void => {
+    need(EXTENSION_ID.test(input.extensionId) && input.extensionId.length <= 64, 'extensions.extensionId');
+    need(DIGEST.test(input.digest), 'extensions.digest');
+    need(isText(input.version, 32), 'extensions.version');
+    need(isText(input.title, 200), 'extensions.title');
+    need(input.manifest.length > 0, 'extensions.manifest');
+  };
+
+  /** In the order of `VERSION_COLS`. */
+  const versionValues = (
+    input: Omit<ExtensionVersionRecord, 'installedAt' | 'kind'>,
+    now: number,
+    kind: 'manifest' | 'code',
+  ): SqlValue[] => [
+    input.digest,
+    input.extensionId,
+    input.version,
+    input.title,
+    now,
+    input.installedBy ?? null,
+    kind,
+    input.manifest,
+  ];
+
   const extensions: Storage['extensions'] = {
     async install(input, now, opts) {
-      need(EXTENSION_ID.test(input.extensionId) && input.extensionId.length <= 64, 'extensions.extensionId');
-      need(DIGEST.test(input.digest), 'extensions.digest');
-      need(isText(input.version, 32), 'extensions.version');
-      need(isText(input.title, 200), 'extensions.title');
-      need(input.manifest.length > 0, 'extensions.manifest');
-      const values: SqlValue[] = [
-        input.digest,
-        input.extensionId,
-        input.version,
-        input.title,
-        now,
-        input.installedBy ?? null,
-        input.manifest,
-      ];
-      await write(
+      checkVersion(input);
+      const values = versionValues(input, now, 'manifest');
+      const free = noneOfKind('code', input.extensionId);
+      const [res] = await write(
         [
           {
-            sql: `INSERT INTO extension_versions (${VERSION_COLS.join(', ')}) VALUES (${marks(values)})`,
-            params: values,
+            sql: `INSERT INTO extension_versions (${VERSION_COLS.join(', ')}) SELECT ${marks(values)} WHERE ${free.sql}`,
+            params: [...values, ...free.params],
           },
         ],
-        { audit: opts?.audit },
+        { audit: opts?.audit, guard: free },
       );
+      if (!res?.changes) conflict('the id is of a code extension');
       return (await extensions.byDigest(input.digest)) as ExtensionVersionRecord;
+    },
+    async recordCode(input, now) {
+      checkVersion(input);
+      const { extensionId, version, digest } = input;
+      const values = versionValues(input, now, 'code');
+      const free = noneOfKind('manifest', extensionId);
+      // One batch: of two deployments at once, the second finds the release of the first and adds nothing.
+      const [, added] = await write([
+        {
+          sql: `INSERT INTO code_extension_releases (extension_id, version, digest, recorded_at)
+            SELECT ?, ?, ?, ? WHERE ${free.sql} ON CONFLICT (extension_id, version) DO NOTHING`,
+          params: [extensionId, version, digest, now, ...free.params],
+        },
+        {
+          sql: `INSERT INTO extension_versions (${VERSION_COLS.join(', ')}) SELECT ${marks(values)}
+            WHERE EXISTS (SELECT 1 FROM code_extension_releases WHERE extension_id = ? AND version = ? AND digest = ?)
+              AND ${free.sql} ON CONFLICT DO NOTHING`,
+          params: [...values, extensionId, version, digest, ...free.params],
+        },
+      ]);
+      const release = await driver.all({
+        sql: 'SELECT digest FROM code_extension_releases WHERE extension_id = ? AND version = ?',
+        params: [extensionId, version],
+      });
+      const kept = await extensions.byDigest(digest);
+      if (release[0] !== undefined && release[0]['digest'] !== digest) return 'version-changed';
+      if (kept?.kind !== 'code') return 'manifest-installed';
+      if (!added?.changes) return 'known';
+      await write([], {
+        audit: {
+          at: now,
+          kind: 'admin',
+          action: 'extension.deploy',
+          outcome: 'ok',
+          extensionId,
+          extensionVersion: version,
+          extensionDigest: digest,
+        },
+      });
+      return 'recorded';
     },
     byDigest: (digest) =>
       one(

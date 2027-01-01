@@ -3,8 +3,10 @@
 // requests are definitions only, never request data.
 import {
   builtInRegistry,
+  codeExtensionPack,
   type Extension,
   extensionPack,
+  type Pack,
   parseExtension,
   type ToolRegistry,
   TtlCache,
@@ -23,12 +25,19 @@ export interface Registries {
   for(extensions: readonly Pinned[]): Promise<ToolRegistry>;
 }
 
-export function createRegistries(deps: Pick<AppDeps, 'storage' | 'logger' | 'clock'>): Registries {
+export function createRegistries(
+  deps: Pick<AppDeps, 'storage' | 'logger' | 'clock' | 'codeExtensions'>,
+): Registries {
   const { storage, logger, clock } = deps;
   const forever = Number.POSITIVE_INFINITY;
   const parsed = new TtlCache<Extension>({ max: MAX_PARSED, ttlMs: forever, clock });
   const composed = new TtlCache<ToolRegistry>({ max: MAX_REGISTRIES, ttlMs: forever, clock });
   const throttle = createLineThrottle(clock);
+
+  // Those of the deployment, by digest. A workspace that accepted another one gets none: it is paused there.
+  const code = new Map(
+    (deps.codeExtensions ?? []).map((e) => [e.digest, { id: e.declaration.id, pack: codeExtensionPack(e) }]),
+  );
 
   const unusable = (id: string, why: string): undefined => {
     const held = throttle(`${id}:${why}`);
@@ -46,6 +55,8 @@ export function createRegistries(deps: Pick<AppDeps, 'storage' | 'logger' | 'clo
     if (extension === undefined) {
       const record = records.get(e.digest);
       if (record === undefined) return unusable(e.extensionId, 'its version is not installed');
+      if (record.kind === 'code')
+        return unusable(e.extensionId, 'this deployment has not the declaration that the workspace accepted');
       const read = (await parseExtension(record.manifest)).extension;
       if (read === undefined) return unusable(e.extensionId, 'its manifest is not accepted any more');
       // The stored text must be the reviewed one.
@@ -60,33 +71,42 @@ export function createRegistries(deps: Pick<AppDeps, 'storage' | 'logger' | 'clo
 
   return {
     async for(extensions) {
+      const deployed = extensions.flatMap((e) => {
+        const found = code.get(e.digest);
+        return found?.id === e.extensionId ? [{ digest: e.digest, ...found }] : [];
+      });
+      const manifests = extensions.filter((e) => !code.has(e.digest));
       // Held here: the cache may drop one while the others are read.
       const known = new Map<string, Extension>();
-      for (const { digest } of extensions) {
+      for (const { digest } of manifests) {
         const kept = parsed.get(digest);
         if (kept !== undefined) known.set(digest, kept);
       }
-      const missing = extensions.map((e) => e.digest).filter((digest) => !known.has(digest));
+      const missing = manifests.map((e) => e.digest).filter((digest) => !known.has(digest));
       const records = new Map(
         missing.length === 0
           ? []
           : (await storage.extensions.byDigests(missing)).map((r) => [r.digest, r] as const),
       );
-      const loaded = (await Promise.all(extensions.map((e) => load(e, known, records)))).filter(
+      const loaded = (await Promise.all(manifests.map((e) => load(e, known, records)))).filter(
         (e) => e !== undefined,
       );
-      loaded.sort((a, b) => (a.digest < b.digest ? -1 : 1));
-      const key = loaded.map((e) => e.digest).join();
+      const packs: Array<{ readonly digest: string; readonly id: string; readonly pack: () => Pack }> = [
+        ...loaded.map((e) => ({ digest: e.digest, id: e.manifest.id, pack: () => extensionPack(e) })),
+        ...deployed.map((e) => ({ digest: e.digest, id: e.id, pack: () => e.pack })),
+      ];
+      packs.sort((a, b) => (a.digest < b.digest ? -1 : 1));
+      const key = packs.map((e) => e.digest).join();
       const kept = composed.get(key);
       if (kept !== undefined) return kept;
       const registry = builtInRegistry();
       let complete = true;
-      for (const extension of loaded)
+      for (const { id, pack } of packs)
         try {
-          registry.registerPack(extensionPack(extension));
+          registry.registerPack(pack());
         } catch {
           complete = false;
-          unusable(extension.manifest.id, 'its tools cannot be registered');
+          unusable(id, 'its tools cannot be registered');
         }
       if (complete) composed.set(key, registry);
       return registry;

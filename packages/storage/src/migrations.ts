@@ -552,6 +552,21 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 7,
     statements: [`ALTER TABLE workspaces ADD COLUMN store_admin_url TEXT`],
   },
+  {
+    // ADR-0024: code extensions that a deployment holds, recorded beside the installed manifests. The releases say which
+    // declaration each version number had: a digest leaves the version out, so the table of versions cannot.
+    version: 8,
+    statements: [
+      `ALTER TABLE extension_versions ADD COLUMN kind TEXT NOT NULL DEFAULT 'manifest' CHECK (kind IN ('manifest','code'))`,
+      `CREATE TABLE code_extension_releases (
+        extension_id TEXT NOT NULL,
+        version TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        recorded_at INTEGER NOT NULL,
+        PRIMARY KEY (extension_id, version)
+      )`,
+    ],
+  },
 ];
 
 export const SCHEMA_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

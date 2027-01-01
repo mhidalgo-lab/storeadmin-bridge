@@ -190,6 +190,7 @@ export const VERSION_INFO_COLS = [
   'title',
   'installed_at',
   'installed_by',
+  'kind',
 ] as const;
 export const VERSION_COLS: readonly string[] = [...VERSION_INFO_COLS, 'manifest'];
 export const AUDIT_COLS = [
@@ -477,6 +478,7 @@ export function mapOAuthToken(r: R): OAuthTokenRecord {
 
 export function mapVersionInfo(r: R): Omit<ExtensionVersionRecord, 'manifest'> {
   return compact<Omit<ExtensionVersionRecord, 'manifest'>>({
+    kind: str(r, 'kind') as ExtensionVersionRecord['kind'],
     extensionId: str(r, 'extension_id'),
     digest: str(r, 'digest'),
     version: str(r, 'version'),
