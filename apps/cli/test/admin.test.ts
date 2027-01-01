@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // `admin` end to end: on a database file, and remotely against a running `serve`, in front of an invented store on a
 // loopback port. No secret is in anything that is printed, logged or audited.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -537,4 +537,39 @@ it('closes the database when the command cannot start', async () => {
   } as unknown as Runtime;
   await expect(openLocal(runtime)).rejects.toThrow('no owner yet');
   expect(closed).toBe(1);
+});
+
+describe('admin config', () => {
+  it('writes the configuration without secrets and reads it into another database', async () => {
+    const from = local('config-from.db');
+    await ok(from, 'init --name Ada --email ada@example.com');
+    await setUp(from);
+    const file = join(dir, 'config.json');
+    const said = await ok(from, `config export --out ${file}`);
+    expect(said).toContain('shop/main');
+    const text = readFileSync(file, 'utf8');
+    for (const secret of Object.values(SECRETS)) expect(text).not.toContain(secret);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect((await run(from, `config export --out ${file}`)).err).toContain('--force');
+    await ok(from, `config export --out ${file} --force`);
+    // Never over the database.
+    const over = await run(from, `config export --out ${from['SAB_DATABASE']} --force`);
+    expect(over.code).toBe(2);
+    await ok(from, 'user list');
+
+    const to = local('config-to.db');
+    await ok(to, 'init --name Ada --email ada@example.com');
+    const shown = await run(to, `config import --in ${file}`);
+    expect(shown.code, shown.err).toBe(0);
+    expect(shown.out).toContain(`store shop: new address ${shopUrl}`);
+    const plan = /--plan (sha256:[0-9a-f]{64})/.exec(shown.err)?.[1] as string;
+    expect((await run(to, `config import --in ${file} --apply`)).code).toBe(2);
+    const refused = await run(to, `config import --in ${file} --apply --plan ${plan}`);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain('--allow-wider-access');
+    expect(await json(to, 'store list')).toEqual([]);
+    await ok(to, `config import --in ${file} --apply --plan ${plan} --allow-wider-access`);
+    expect(await json(to, 'store list')).toMatchObject([{ name: 'shop', url: shopUrl }]);
+    expect((await run(to, `config import --in ${dir}`)).code).toBe(2);
+  });
 });
