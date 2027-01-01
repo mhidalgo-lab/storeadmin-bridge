@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // The text changes the pages of docs/ need to work as a site. They stay written for GitHub: nothing here is a second
-// copy of the text. Fenced blocks and code spans are never touched.
+// copy of the text. Code is never touched.
 import { posix } from 'node:path';
+import { fromMarkdown } from 'mdast-util-from-markdown';
+import { gfmFromMarkdown } from 'mdast-util-gfm';
+import { gfm } from 'micromark-extension-gfm';
 import { BASE } from './paths.ts';
 
 /** Calls `edit` for every line outside fenced code blocks. */
@@ -45,6 +48,29 @@ function spanEnd(markdown: string, at: number, width: number): number | undefine
   return undefined;
 }
 
+interface Node {
+  readonly type: string;
+  readonly position?:
+    | { start: { offset?: number | undefined }; end: { offset?: number | undefined } }
+    | undefined;
+  readonly children?: readonly Node[];
+}
+
+/**
+ * Where the code is, as offsets: fenced and indented blocks, also inside a quote or a list, and code spans, also over
+ * several lines. Asked of the parser GitHub's Markdown follows: a pattern over lines misses most of these.
+ */
+function codeRanges(markdown: string): [from: number, to: number][] {
+  const ranges: [number, number][] = [];
+  const walk = (node: Node): void => {
+    if (node.type === 'code' || node.type === 'inlineCode')
+      ranges.push([node.position?.start.offset as number, node.position?.end.offset as number]);
+    node.children?.forEach(walk);
+  };
+  walk(fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }));
+  return ranges;
+}
+
 /**
  * Removes HTML comments: the site renders with raw HTML off, where a comment would show as text. Fenced blocks and
  * code spans keep theirs, and a "<!--" that never closes is text unless it starts its line, as on GitHub.
@@ -52,11 +78,18 @@ function spanEnd(markdown: string, at: number, width: number): number | undefine
 export function stripComments(markdown: string): string {
   let out = '';
   let at = 0;
+  const code = codeRanges(markdown);
   const keep = (end: number): void => {
     out += markdown.slice(at, end);
     at = end;
   };
   while (at < markdown.length) {
+    // Indented code and fences in a quote, which the patterns below do not see.
+    const inCode = code.find(([from, to]) => at >= from && at < to);
+    if (inCode !== undefined) {
+      keep(inCode[1]);
+      continue;
+    }
     const fence = at === 0 || markdown[at - 1] === '\n' ? fenceAt(markdown, at) : undefined;
     if (fence !== undefined) {
       keep(lineEnd(markdown, at));
@@ -122,13 +155,11 @@ export function headingAnchors(markdown: string): Set<string> {
 
 /** Gives every link and image target outside code to `map`. */
 export function mapLinks(markdown: string, map: (target: string, image: boolean) => string): string {
-  return outsideFences(markdown, (line) => {
-    const spans = [...line.matchAll(/(`+)(?:(?!\1).)+\1/g)].map((m) => [m.index, m.index + m[0].length]);
-    return line.replace(/\]\(([^()\s]+)\)/g, (whole, target: string, at: number) => {
-      if (spans.some(([from = 0, to = 0]) => at >= from && at < to)) return whole;
-      const opening = line.lastIndexOf('[', at);
-      return `](${map(target, opening > 0 && line[opening - 1] === '!')})`;
-    });
+  const code = codeRanges(markdown);
+  return markdown.replace(/\]\(([^()\s]+)\)/g, (whole, target: string, at: number) => {
+    if (code.some(([from, to]) => at >= from && at < to)) return whole;
+    const opening = markdown.lastIndexOf('[', at);
+    return `](${map(target, opening > 0 && markdown[opening - 1] === '!')})`;
   });
 }
 

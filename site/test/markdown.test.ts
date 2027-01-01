@@ -47,6 +47,23 @@ describe('links of a page', () => {
     expect(stripComments('a <!-- b --> c\n<!--\nd\n--> e')).toBe('a  c\n\n\n e');
   });
 
+  it('leaves every kind of code alone: indented, fenced in a quote or a list, and spans over lines', () => {
+    for (const code of [
+      'text\n\n    [a](x.md) <!-- kept -->\n',
+      '> ```md\n> [a](x.md) <!-- kept -->\n> ```',
+      '- item\n\n  ~~~\n  [a](x.md)\n  ~~~',
+      '- item\n\n      [a](x.md)',
+      'a span `over\n[a](x.md)\nlines` end',
+      '| a |\n|-|\n| `[a](x.md)` |',
+    ]) {
+      expect(mapLinks(code, () => 'T')).toBe(code);
+      expect(stripComments(code)).toBe(code);
+    }
+    expect(mapLinks('> [a](x.md)\n\n- item\n\n    [b](y.md)', () => 'T')).toBe(
+      '> [a](T)\n\n- item\n\n    [b](T)',
+    );
+  });
+
   it('takes the title out of the text, and only the title', () => {
     expect(splitTitle('\n# A `b`\n\ntext\n```\n# c\n```', 'x')).toEqual({
       title: 'A b',

@@ -225,7 +225,9 @@ function toolPages(since: Release): Group['items'] {
     'tools/index.md',
     { title: 'Tools' },
     [
-      `The tools built into ${VERSION}, by pack. A connection switches packs on with \`SAB_PACKS\` (see`,
+      `The built-in tools, by pack. This list is made from \`main\`: a tool newer than release ${VERSION} says so on its page.`,
+      '',
+      `A connection switches packs on with \`SAB_PACKS\` (see`,
       `[Configuration](${pageUrl('reference/configuration.md')}#packs)), and a tool is listed only if the store has what it`,
       `needs. [Extensions](${pageUrl('extensions/index.md')}) add more.`,
       '',
@@ -266,9 +268,10 @@ async function extensionPages(since: Release): Promise<Group['items']> {
       `| YAML extension | A file of data: which endpoint a tool asks and what it shows. Nothing in it is executed. | [Guide](${at('guide/extensions')}), [manifest reference](${at('reference/extensions')}) |`,
       `| Code extension | A TypeScript module, for what takes several calls or some logic. Its code runs with all the rights of the server. | [Guide](${at('guide/code-extensions')}), [reference](${at('reference/code-extensions')}) |`,
       '',
-      '## Included in the package',
+      '## Bundled extensions',
       '',
-      'These are YAML extensions.',
+      `The YAML extensions in \`extensions/\` on \`main\`, which the package carries. A tool newer than release ${VERSION} says so`,
+      'on its page.',
       '',
       ...packs.flatMap((pack) => [
         `### ${pack.id}`,
@@ -336,7 +339,7 @@ function commandPages(since: Release): Group['items'] {
       'cli/index.md',
       { title: 'Command line', notices },
       [
-        `What \`storeadmin-bridge help\` prints in ${VERSION}, built from this checkout.`,
+        'What `storeadmin-bridge help` prints, built from `main`.',
         '',
         ...commands.map((c) => `- [storeadmin-bridge ${c.name}](${pageUrl(`cli/${c.name}.md`)})`),
         '',
