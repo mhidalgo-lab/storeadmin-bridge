@@ -3,8 +3,16 @@
 // customer among it. The kind of the error and the places in the stack say where to look.
 
 const NAME_RE = /^[A-Za-z_]{1,60}$/;
+/** Where the place of a frame begins, and how it ends. Two simple looks: one expression for both takes quadratic time. */
+const PLACE_RE = /(?:^at |\()(?:file:|node:|https?:|\/|[A-Za-z]:\\)/;
+const PLACE_END_RE = /:\d{1,9}:\d{1,9}\)?$/;
+const MAX_LINE = 1_000;
 /** A line of a stack that names a place in a file. */
-const FRAME_RE = /^\s+at (?:[^\n]*\()?(?:file:|node:|https?:|\/|[A-Za-z]:\\)[^\n]*:\d+:\d+\)?$/;
+function isFrame(line: string): boolean {
+  if (line.length > MAX_LINE) return false;
+  const frame = line.trimStart();
+  return frame !== line && frame.startsWith('at ') && PLACE_RE.test(frame) && PLACE_END_RE.test(frame);
+}
 const MAX_FRAMES = 10;
 
 export function describeThrown(thrown: unknown): string {
@@ -16,11 +24,7 @@ export function describeThrown(thrown: unknown): string {
     // The message stands before the frames, and may itself look like one.
     const said = String(message);
     const from = said === '' ? 0 : text.indexOf(said) + said.length;
-    const frames = text
-      .slice(Math.max(0, from))
-      .split('\n')
-      .filter((line) => FRAME_RE.test(line))
-      .slice(0, MAX_FRAMES);
+    const frames = text.slice(Math.max(0, from)).split('\n').filter(isFrame).slice(0, MAX_FRAMES);
     return [String(kind), ...frames].join('\n');
   } catch {
     return '(a value that cannot be shown)';
