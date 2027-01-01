@@ -444,7 +444,9 @@ describe('through the tools', () => {
     await t.call('list_stores');
     const first = await t.call('diagnose_product', { sku: 'MUG-1', store_view: 'default' });
     const again = await t.call('diagnose_product', { sku: 'MUG-1', store_view: 'default' });
-    expect(again.requests.map((r) => r.path)).toEqual(first.requests.map((r) => r.path));
+    // Sorted: reads made at the same time arrive in any order.
+    const asked = (r: typeof again) => r.requests.map((q) => q.path).sort();
+    expect(asked(again)).toEqual(asked(first));
     expect(again.text).not.toContain('kept since');
   });
 
