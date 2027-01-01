@@ -5,7 +5,6 @@ import {
   builtInRegistry,
   type CodeExtension,
   catalogueSize,
-  codeExtensionPack,
   type Extension,
   extensionPack,
   forTerminal,
