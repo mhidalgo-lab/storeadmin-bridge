@@ -245,6 +245,30 @@ describe('a write of a code extension', () => {
   });
 });
 
+describe('a code extension for a person limited to some stores', () => {
+  it.each([
+    ['hidden', false],
+    ['global', true],
+  ])('with the scope %s offers a reading tool: %s', async (storeScope, offered) => {
+    const made = source(plan, { write: undefined, plan: undefined, run: () => ({}), storeScope });
+    delete made.operations.save;
+    const extension = await accepted(made);
+    const { session } = fakeStore(undefined, {
+      extensions: ['acme'],
+      storeLimit: { websites: ['base'], storeViews: [] },
+    });
+    const toolset = new Toolset({
+      registry: builtInRegistry().registerPack(codeExtensionPack(extension)),
+      stores: createStores([session.connection], 'fake', {
+        fetch: () => Promise.reject(new Error()),
+        loginHint: () => '',
+      }),
+      maxCost: 20,
+    });
+    expect(toolset.offered().some((t) => t.name === 'acme_close_claim')).toBe(offered);
+  });
+});
+
 describe('a write of a code extension in its declaration', () => {
   const errors = async (tool: Json, write: Json = {}) => {
     const { parseCodeExtension } = await import('../src/index.ts');
