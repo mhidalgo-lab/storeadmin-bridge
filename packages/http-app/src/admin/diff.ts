@@ -178,6 +178,20 @@ export interface ExtensionDiff {
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 const without = (a: readonly string[], b: readonly string[]): string[] => a.filter((x) => !b.includes(x));
 
+/** One line with all a person approves of a write, so that any difference shows. */
+export const describeWrite = (w: NonNullable<ToolView['write']>): string =>
+  [
+    `${w.request}, in ${w.appliesTo}`,
+    `sends ${w.body.map((b) => `${b.path} (${b.source})`).join(', ')}`,
+    w.says !== undefined
+      ? `its code says what is there now${w.says.length === 0 ? '' : `, and may show: ${w.says.join(', ')}`}`
+      : w.before === undefined
+        ? 'shows no present state'
+        : `shows ${w.before.request} first`,
+    ...w.boxes.map((b) => `box: ${b}`),
+    ...(w.irreversible ? ['cannot be taken back'] : []),
+  ].join('; ');
+
 /** One side of a comparison, of a manifest or of a code extension. */
 export interface Described {
   readonly tools: readonly ToolView[];
@@ -234,20 +248,6 @@ export function diffDescribed(from: Described | undefined, to: Described): Exten
   const reworded = new Set(
     changed.filter((c) => c.what.includes('description') || c.what.includes('arguments')).map((c) => c.name),
   );
-
-  /** One line with all a person approves of a write, so that any difference shows. */
-  const describeWrite = (w: NonNullable<ToolView['write']>): string =>
-    [
-      `${w.request}, in ${w.appliesTo}`,
-      `sends ${w.body.map((b) => `${b.path} (${b.source})`).join(', ')}`,
-      w.says !== undefined
-        ? `its code says what is there now${w.says.length === 0 ? '' : `, and may show: ${w.says.join(', ')}`}`
-        : w.before === undefined
-          ? 'shows no present state'
-          : `shows ${w.before.request} first`,
-      ...w.boxes.map((b) => `box: ${b}`),
-      ...(w.irreversible ? ['cannot be taken back'] : []),
-    ].join('; ');
 
   return {
     writes: after.flatMap((t) => {

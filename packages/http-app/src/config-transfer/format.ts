@@ -154,18 +154,29 @@ function refuseHidden(json: string): void {
   }
 }
 
-/** Control, format (bidi, zero width) and line separator characters. A manifest may have line breaks and tabs. */
+/** Control, format (bidi, zero width) and line separator characters. */
 const UNSAFE_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
-const UNSAFE_MANIFEST_RE = /(?![\n\r\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
+/**
+ * A manifest is not held to this: its rule is the one of installing it (`manifests.ts`), which looks at what it says
+ * and lets a byte order mark or a joiner in a comment pass. What installs must also move.
+ */
 function refuseCharacters(value: unknown, key = ''): void {
   if (typeof value === 'string') {
-    if ((key === 'manifest' ? UNSAFE_MANIFEST_RE : UNSAFE_RE).test(value))
+    if (key !== 'manifest' && UNSAFE_RE.test(value))
       bad('the file', 'has a text with control or direction characters');
     return;
   }
   if (value === null || typeof value !== 'object') return;
   for (const [k, v] of Object.entries(value)) refuseCharacters(v, Array.isArray(value) ? key : k);
+}
+
+/** The extension a place in the file is about, when its id is one: ids are safe to repeat. */
+function namedExtension(value: unknown, path: ReadonlyArray<PropertyKey>): string {
+  const [list, at] = path;
+  if (list !== 'extensions' || typeof at !== 'number') return '';
+  const id = (value as { extensions?: Array<{ id?: unknown }> }).extensions?.[at]?.id;
+  return extensionId.safeParse(id).success ? ` (extension "${String(id)}")` : '';
 }
 
 const KNOWN = new Set(
@@ -286,7 +297,7 @@ export function parseConfigFile(file: string): ConfigDocument {
         : issue.code === 'unrecognized_keys'
           ? 'has unknown fields'
           : issue.message;
-    return bad(place(issue?.path ?? []), what);
+    return bad(`${place(issue?.path ?? [])}${namedExtension(value, issue?.path ?? [])}`, what);
   }
   references(result.data);
   return result.data;

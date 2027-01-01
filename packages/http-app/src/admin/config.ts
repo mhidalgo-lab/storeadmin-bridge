@@ -67,7 +67,7 @@ export function configRoutes(route: Route): void {
   route('POST', '/config/export', { action: 'config.export', ownerOnly: true }, async (q) => {
     await q.body(Empty);
     try {
-      const result = exportConfig(await q.deps.storage.config.read(), codeExtensions(q.deps), q.now);
+      const result = await exportConfig(await q.deps.storage.config.read(), codeExtensions(q.deps), q.now);
       // Before anything leaves: no row, no file.
       await q.deps.storage.audit.append(q.audit());
       return { body: result };

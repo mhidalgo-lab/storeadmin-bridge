@@ -12,6 +12,7 @@ import {
   ConfigFileError,
   parseConfigFile,
 } from './format.ts';
+import { installable } from './review.ts';
 
 /** Said with every export, so that nobody takes the file for a backup. */
 export const NOT_INCLUDED: readonly string[] = [
@@ -33,8 +34,6 @@ export interface ExportedConfig {
   readonly notIncluded: readonly string[];
 }
 
-const erased = (u: { id: string; email: string }): boolean => u.email === `erased-${u.id}@invalid`;
-
 /** Order follows names, so that two exports of one configuration compare. */
 const sorted = <T>(list: T[], key: (item: T) => string): T[] =>
   list.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
@@ -51,16 +50,23 @@ export function refuseFull(state: ConfigState): void {
     );
 }
 
-export function exportConfig(state: ConfigState, code: CodeExtensions, now: number): ExportedConfig {
+export async function exportConfig(
+  state: ConfigState,
+  code: CodeExtensions,
+  now: number,
+): Promise<ExportedConfig> {
   refuseFull(state);
   const stores = new Map(state.stores.map((s) => [s.id, s.name]));
   const credentials = new Map(state.credentials.map((c) => [c.id, c.name]));
-  const people = new Map(state.users.filter((u) => !erased(u)).map((u) => [u.id, u]));
+  const people = new Map(state.users.map((u) => [u.id, u]));
   const versions = new Map(state.versions.map((v) => [v.digest, v]));
   const pinsOf = new Map<string, ConfigState['pins'][number][]>();
   for (const p of state.pins) pinsOf.set(p.workspaceId, [...(pinsOf.get(p.workspaceId) ?? []), p]);
   const workspaces = new Map(state.workspaces.map((w) => [w.id, w]));
   const manifests = [...new Set(state.pins.map((p) => p.digest))].filter((d) => !code.isCode(d));
+  // The rule of installing, which an import applies: one that no longer passes is named here.
+  for (const d of manifests)
+    await installable(versions.get(d)?.extensionId as string, state.manifests.get(d) as string);
   const document = {
     format: CONFIG_FILE_FORMAT,
     version: CONFIG_FILE_VERSION,

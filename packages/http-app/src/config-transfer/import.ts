@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Merges a configuration file into this server (ADR-0031): first a plan, which changes nothing, then the same plan in
-// one batch. Records are matched by name, and what the file does not name is left alone. An account, the address of a
-// store and what a workspace connects to are never changed. Whatever gives more than there is now is listed, and is
-// applied only with the flag for it.
+// one batch. Records are matched by name, and what the file does not name is left alone. A record the file names is
+// described in full: a value it leaves out is unset. An account, the address of a store and what a workspace connects
+// to are never changed. Whatever gives more than there is now is listed, and is applied only with the flag for it.
 import {
   BUILT_IN_PACKS,
   builtInRegistry,
   catalogueSize,
-  type Extension,
   extensionPack,
+  forTerminal,
   normaliseAdminUrl,
   normaliseStoreUrl,
   parseExtension,
 } from '@storeadmin-bridge/core';
 import {
+  CONFIG_STATE_MAX,
   type ConfigChanges,
   type ConfigState,
   effectiveQuotas,
@@ -27,13 +28,21 @@ import {
   type WorkspaceRecord,
 } from '@storeadmin-bridge/storage';
 import { refuseOversize } from '../admin/catalogue.ts';
-import { accepted } from '../admin/extensions.ts';
+import { toolViews } from '../admin/diff.ts';
 import type { AuditNote } from '../admin/frame.ts';
 import { storeProblems } from '../boot.ts';
 import type { AppDeps } from '../deps.ts';
+import { plainAscii, shownAddress, skeleton } from './addresses.ts';
 import type { CodeExtensions } from './code.ts';
 import { refuseFull } from './export.ts';
-import { type ConfigDocument, ConfigFileError, type FileGrant, type FileWorkspace } from './format.ts';
+import {
+  CONFIG_FILE_MAX,
+  type ConfigDocument,
+  ConfigFileError,
+  type FileGrant,
+  type FileWorkspace,
+} from './format.ts';
+import { changeLines, installable, type Reviewed, reviewLines, risks } from './review.ts';
 
 export interface PlanItem {
   readonly kind: 'person' | 'store' | 'credential' | 'extension' | 'workspace' | 'grant';
@@ -52,6 +61,8 @@ export interface ImportPlan {
   readonly wider: readonly string[];
   /** What the file names and this server does not have: nothing of it is switched on. */
   readonly missing: readonly string[];
+  /** What a person should look at twice; it needs no flag of its own. */
+  readonly warnings: readonly string[];
 }
 
 type Draft<T> = { -readonly [K in keyof T]: T[K] extends ReadonlyArray<infer E> ? E[] : T[K] };
@@ -73,9 +84,10 @@ export interface PlanInput {
 }
 
 const words = (v: unknown): string => {
-  if (v === undefined) return 'none';
+  // Not words that a value can be: `none` is a store view code.
+  if (v === undefined) return '(not set)';
   if (typeof v === 'boolean') return v ? 'on' : 'off';
-  if (Array.isArray(v)) return v.length === 0 ? 'none' : [...v].sort().join(', ');
+  if (Array.isArray(v)) return v.length === 0 ? '(none)' : [...v].sort().join(', ');
   return String(v);
 };
 const limitWords = (l: StoreLimitRecord | undefined): string =>
@@ -128,7 +140,8 @@ interface Outcome {
   readonly id: string;
   readonly isNew: boolean;
   readonly packs: readonly string[];
-  readonly extensions: readonly string[];
+  /** The version of each extension that is on, by id. */
+  readonly digests: ReadonlyMap<string, string>;
   readonly before: QuotaSettings;
   readonly quotas: QuotaSettings;
 }
@@ -139,6 +152,66 @@ interface Pin {
   readonly writes: boolean;
 }
 
+/** Every address of the file, before anything is planned: also of what will be skipped. */
+async function checkAddresses(deps: AppDeps, doc: ConfigDocument, state: ConfigState): Promise<void> {
+  // The checks of an address that is typed in. One that is here as it stands passed them, or was put there by hand.
+  for (const s of doc.stores) {
+    if (state.stores.some((x) => x.name === s.name && x.url === s.url)) continue;
+    const url = normaliseStoreUrl(s.url);
+    const problem = 'problem' in url ? url.problem : (await storeProblems(deps, url.url))[0];
+    if (problem !== undefined) throw new ConfigFileError(`Store "${s.name}": ${problem}.`);
+    if ('url' in url && url.url !== s.url)
+      throw new ConfigFileError(`Store "${s.name}": the address is not in its normalised form.`);
+  }
+  // The address people click on is held to what a store address is.
+  for (const w of doc.workspaces) {
+    const url = w.storeAdminUrl;
+    if (url === undefined || state.workspaces.some((x) => x.slug === w.slug && x.storeAdminUrl === url))
+      continue;
+    const got = normaliseAdminUrl(url);
+    const problem =
+      'problem' in got
+        ? got.problem
+        : !deps.config.testMode && !got.url.startsWith('https:')
+          ? 'must start with https://'
+          : got.url === url
+            ? undefined
+            : 'is not in its normalised form';
+    if (problem !== undefined)
+      throw new ConfigFileError(`Workspace "${w.slug}": the address of the Admin ${problem}.`);
+  }
+}
+
+/** A server over the caps could neither export nor import any more. */
+function refuseOverCaps(state: ConfigState, changes: Draft<ConfigChanges>, code: CodeExtensions): void {
+  const pins = new Map(
+    [...state.pins, ...changes.pins].map((p) => [`${p.workspaceId} ${p.extensionId}`, p.digest]),
+  );
+  const after = {
+    people: state.users.length + changes.users.length,
+    stores: state.stores.length + changes.stores.length,
+    workspaces: state.workspaces.length + changes.workspaces.length,
+    grants: state.grants.length + changes.grants.length,
+    'extension versions': state.versions.length + changes.versions.length,
+    'extensions on workspaces': pins.size,
+    'extension versions in use': [...new Set(pins.values())].filter((d) => !code.isCode(d)).length,
+  };
+  const max: typeof after = {
+    people: CONFIG_STATE_MAX.users,
+    stores: CONFIG_STATE_MAX.stores,
+    workspaces: CONFIG_STATE_MAX.workspaces,
+    grants: CONFIG_STATE_MAX.grants,
+    'extension versions': CONFIG_STATE_MAX.versions,
+    'extensions on workspaces': CONFIG_STATE_MAX.pins,
+    'extension versions in use': CONFIG_FILE_MAX.extensions,
+  };
+  const over = (Object.keys(after) as (keyof typeof after)[]).filter((k) => after[k] > max[k]);
+  if (over.length > 0)
+    throw new ConfigFileError(
+      `After this import the server would hold more ${over.map((k) => `${k} (at most ${max[k]})`).join(', ')} than a configuration file holds.`,
+    );
+}
+
 export async function planImport(input: PlanInput): Promise<Planned> {
   const { deps, doc, state, code, update, now } = input;
   refuseFull(state);
@@ -146,6 +219,7 @@ export async function planImport(input: PlanInput): Promise<Planned> {
   const switches: string[] = [];
   const wider: string[] = [];
   const missing: string[] = [];
+  const warnings: string[] = [];
   const changes: Draft<ConfigChanges> = {
     audit: [input.audit({})],
     users: [],
@@ -168,11 +242,28 @@ export async function planImport(input: PlanInput): Promise<Planned> {
     items.push({ kind, name, action, details, ...(reason === undefined ? {} : { reason }) });
   };
 
+  await checkAddresses(deps, doc, state);
+
   // ---- people: created, never changed (roles end sessions and tokens, and one owner must stay) ----------------
   const users = new Map<string, string>(state.users.map((u) => [u.email, u.id]));
   const byEmail = new Map(state.users.map((u) => [u.email, u]));
+  const alike = new Map<string, string[]>();
+  for (const address of new Set([...byEmail.keys(), ...doc.people.map((p) => p.email)])) {
+    const key = skeleton(address);
+    alike.set(key, [...(alike.get(key) ?? []), address]);
+  }
+  const lookAt = (address: string): void => {
+    const name = shownAddress(address);
+    if (!plainAscii(address)) warnings.push(`new address ${name} has characters that are not ASCII`);
+    for (const other of alike.get(skeleton(address)) ?? [])
+      if (other !== address)
+        warnings.push(
+          `new address ${name} looks like ${shownAddress(other)}, which ${byEmail.has(other) ? 'has an account here' : 'the file also names'}`,
+        );
+  };
   for (const p of doc.people) {
     const current = byEmail.get(p.email);
+    const address = shownAddress(p.email);
     if (current === undefined) {
       const id = fresh('usr');
       users.set(p.email, id);
@@ -184,8 +275,9 @@ export async function planImport(input: PlanInput): Promise<Planned> {
         ...(p.disabled ? { disabledAt: now } : {}),
       });
       changes.audit.push(input.audit({ action: 'user.create', targetId: id }));
-      wider.push(`person ${p.email}: new, as ${p.role}${p.disabled ? ', disabled' : ''}`);
-      item('person', p.email, 'create', [
+      wider.push(`person ${address}: new, as ${p.role}${p.disabled ? ', disabled' : ''}`);
+      lookAt(p.email);
+      item('person', address, 'create', [
         `name: ${p.name}`,
         `role: ${p.role}`,
         ...(p.disabled ? ['disabled'] : []),
@@ -199,8 +291,8 @@ export async function planImport(input: PlanInput): Promise<Planned> {
         ? []
         : [`disabled: ${words(!p.disabled)} -> ${words(p.disabled)}`]),
     ];
-    if (differs.length === 0) item('person', p.email, 'unchanged');
-    else item('person', p.email, 'skip', differs, 'an import changes no account: change it yourself');
+    if (differs.length === 0) item('person', address, 'unchanged');
+    else item('person', address, 'skip', differs, 'an import changes no account: change it yourself');
   }
 
   // ---- stores: created or left alone, never moved (stored credentials are sent to their address) --------------
@@ -211,7 +303,8 @@ export async function planImport(input: PlanInput): Promise<Planned> {
       if (current.url === s.url) {
         stores.set(s.name, current.id);
         item('store', s.name, 'unchanged');
-      } else
+      } else {
+        missing.push(`store ${s.name}: has another address here, so nothing that uses it is imported`);
         item(
           'store',
           s.name,
@@ -219,14 +312,9 @@ export async function planImport(input: PlanInput): Promise<Planned> {
           [`address: ${current.url} -> ${s.url}`],
           'an import never changes the address of a store; what depends on it is skipped',
         );
+      }
       continue;
     }
-    // The checks of an address that is typed in.
-    const url = normaliseStoreUrl(s.url);
-    const problem = 'problem' in url ? url.problem : (await storeProblems(deps, url.url))[0];
-    if (problem !== undefined) throw new ConfigFileError(`Store "${s.name}": ${problem}.`);
-    if ('url' in url && url.url !== s.url)
-      throw new ConfigFileError(`Store "${s.name}": the address is not in its normalised form.`);
     const id = fresh('sto');
     stores.set(s.name, id);
     changes.stores.push({ id, name: s.name, url: s.url });
@@ -241,17 +329,10 @@ export async function planImport(input: PlanInput): Promise<Planned> {
     const name = `${c.store}/${c.name}`;
     const storeId = stores.get(c.store);
     const current = state.credentials.find((x) => x.storeId === storeId && x.name === c.name);
-    if (current === undefined) {
+    if (storeId === undefined) item('credential', name, 'skip', [], 'its store is skipped');
+    else if (current === undefined) {
       missing.push(`credential ${name} (${c.authKind}): enter it again`);
-      item(
-        'credential',
-        name,
-        'skip',
-        [],
-        storeId === undefined
-          ? 'its store is skipped'
-          : 'not here: add it (admin credential add), then import again',
-      );
+      item('credential', name, 'skip', [], 'not here: add it (admin credential add), then import again');
     } else if (current.authKind !== c.authKind)
       item(
         'credential',
@@ -269,17 +350,20 @@ export async function planImport(input: PlanInput): Promise<Planned> {
   // ---- manifest extensions: installed, never replaced ---------------------------------------------------------
   /** Versions that this server has after the import, by digest. */
   const installed = new Set(state.versions.map((v) => v.digest));
-  const parsed = new Map<string, Extension>();
+  const parsed = new Map<string, Reviewed>();
+  /** Versions that this import installs. */
+  const installedNow = new Set<string>();
   for (const e of doc.extensions) {
     const name = `${e.id} ${e.version}`;
-    const { extension } = await accepted(e.manifest);
+    const reviewed = await installable(e.id, e.manifest);
+    const { extension } = reviewed;
     if (
       extension.digest !== e.digest ||
       extension.manifest.id !== e.id ||
       extension.manifest.version !== e.version
     )
       throw new ConfigFileError(`Extension "${e.id}": the manifest is not the one the file names.`);
-    parsed.set(e.digest, extension);
+    parsed.set(e.digest, reviewed);
     if (installed.has(e.digest)) item('extension', name, 'unchanged');
     else if (code.has(e.id))
       item('extension', name, 'skip', [], 'a code extension of this server has this id');
@@ -297,11 +381,26 @@ export async function planImport(input: PlanInput): Promise<Planned> {
         ...installer(),
       });
       changes.audit.push(input.audit({ action: 'extension.install', ...about(e.id, e.version, e.digest) }));
+      installedNow.add(e.digest);
       wider.push(`extension ${name}: installed`);
-      item('extension', name, 'create', [`title: ${title}`, e.digest]);
+      needsFlags(`extension ${name}`, risks(undefined, reviewed));
+      item('extension', name, 'create', [`title: ${title}`, e.digest, ...reviewLines(reviewed)]);
     }
   }
 
+  function needsFlags(what: string, found: ReturnType<typeof risks>): void {
+    if (found.writes.length > 0)
+      switches.push(`${what}: has tools that change the store (${found.writes.join(', ')})`);
+    for (const p of found.personal) wider.push(`${what}: personal data nobody marked: ${p}`);
+  }
+  /** A version of the file, or one that a workspace runs here. Undefined: one that cannot be loaded. */
+  async function reviewed(digest: string): Promise<Reviewed | undefined> {
+    const known = parsed.get(digest);
+    const text = state.manifests.get(digest);
+    if (known !== undefined || text === undefined || code.isCode(digest)) return known;
+    const { extension, warnings: said } = await parseExtension(text);
+    return extension === undefined ? undefined : { extension, warnings: said.map(forTerminal) };
+  }
   function installer(): { installedBy?: string } {
     const { userId } = input.audit({});
     return userId === undefined ? {} : { installedBy: userId };
@@ -314,7 +413,8 @@ export async function planImport(input: PlanInput): Promise<Planned> {
     };
   }
   const versionOf = (digest: string): string | undefined =>
-    state.versions.find((v) => v.digest === digest)?.version ?? parsed.get(digest)?.manifest.version;
+    state.versions.find((v) => v.digest === digest)?.version ??
+    parsed.get(digest)?.extension.manifest.version;
 
   /** The extensions of the file that can be on here, code among them. */
   function usable(w: FileWorkspace): Pin[] {
@@ -346,9 +446,7 @@ export async function planImport(input: PlanInput): Promise<Planned> {
       );
       for (const digest of ordered) {
         if (code.isCode(digest)) continue;
-        const text = state.manifests.get(digest);
-        const extension =
-          parsed.get(digest) ?? (text === undefined ? undefined : (await parseExtension(text)).extension);
+        const extension = (await reviewed(digest))?.extension;
         if (extension === undefined) continue;
         try {
           registry.registerPack(extensionPack(extension));
@@ -371,22 +469,6 @@ export async function planImport(input: PlanInput): Promise<Planned> {
     refuseOversize(await size(before), await size(after));
   }
 
-  /** The address people click on, held to what a store address is. */
-  function adminAddress(w: FileWorkspace): void {
-    if (w.storeAdminUrl === undefined) return;
-    const got = normaliseAdminUrl(w.storeAdminUrl);
-    const problem =
-      'problem' in got
-        ? got.problem
-        : !deps.config.testMode && !got.url.startsWith('https:')
-          ? 'must start with https://'
-          : got.url === w.storeAdminUrl
-            ? undefined
-            : 'is not in its normalised form';
-    if (problem !== undefined)
-      throw new ConfigFileError(`Workspace "${w.slug}": the address of the Admin ${problem}.`);
-  }
-
   // ---- workspaces ---------------------------------------------------------------------------------------------
   const outcomes = new Map<string, Outcome>();
   const SWITCHES = [
@@ -395,14 +477,22 @@ export async function planImport(input: PlanInput): Promise<Planned> {
     ['writesExperimental', 'changes on the Cloud Service'],
   ] as const;
 
-  function pinChange(
+  const emails = new Map(state.users.map((u) => [u.id, shownAddress(u.email)]));
+  const holders = (workspaceId: string, holds: (g: GrantRecord) => boolean): string[] =>
+    state.grants
+      .filter((g) => g.workspaceId === workspaceId && holds(g))
+      .map((g) => emails.get(g.userId) ?? g.userId);
+
+  /** Returns what the item of the workspace shows of the version. */
+  async function pinChange(
     workspaceId: string,
     slug: string,
     pin: Pin,
     was: ConfigState['pins'][number] | undefined,
-  ): void {
+  ): Promise<string[]> {
     const version = versionOf(pin.digest);
     const moved = was?.digest !== pin.digest;
+    let lines: string[] = [];
     changes.pins.push({ workspaceId, extensionId: pin.id, digest: pin.digest, writes: pin.writes });
     if (moved) {
       changes.audit.push(
@@ -417,6 +507,23 @@ export async function planImport(input: PlanInput): Promise<Planned> {
       wider.push(
         `workspace ${slug}: extension ${pin.id} ${was === undefined ? 'switched on' : 'changed to another version'} (${version})`,
       );
+      const to = await reviewed(pin.digest);
+      if (to !== undefined) {
+        const from = was === undefined ? undefined : await reviewed(was.digest);
+        // A version that this import installs has been shown with its install.
+        if (from !== undefined) lines = changeLines(from, to);
+        else if (!installedNow.has(pin.digest)) lines = reviewLines(to);
+        needsFlags(`workspace ${slug}: extension ${pin.id}`, risks(from, to));
+        const before = new Set(
+          from === undefined ? [] : toolViews(from.extension.manifest).map((t) => t.name),
+        );
+        const gained = toolViews(to.extension.manifest)
+          .map((t) => t.name)
+          .filter((n) => !before.has(n));
+        if (gained.length > 0)
+          for (const who of holders(workspaceId, (g) => g.extensions.includes(pin.id)))
+            wider.push(`grant ${who} on ${slug}: gets new tools of ${pin.id} (${gained.join(', ')})`);
+      }
     }
     if (pin.writes && (moved || was?.writes !== true))
       switches.push(`workspace ${slug}: changes of extension ${pin.id} on`);
@@ -429,6 +536,7 @@ export async function planImport(input: PlanInput): Promise<Planned> {
           ...about(pin.id, version, pin.digest),
         }),
       );
+    return lines;
   }
 
   for (const w of doc.workspaces) {
@@ -442,29 +550,24 @@ export async function planImport(input: PlanInput): Promise<Planned> {
     const current = state.workspaces.find((x) => x.slug === w.slug);
     const wanted = usable(w);
     const quotas = storedQuotas<QuotaSettings>(w.quotas, 'unlimited');
-    const record = (id: string): Omit<WorkspaceRecord, 'createdAt'> => {
-      const storeView = w.storeView ?? current?.storeView;
-      const storeAdminUrl = w.storeAdminUrl ?? current?.storeAdminUrl;
-      return {
-        id,
-        slug: w.slug,
-        name: w.name,
-        storeId,
-        mode: w.mode,
-        ...(credentialId === undefined ? {} : { credentialId }),
-        ...(storeView === undefined ? {} : { storeView }),
-        ...(storeAdminUrl === undefined ? {} : { storeAdminUrl }),
-        packs: w.packs,
-        customerData: w.customerData,
-        writes: w.writes,
-        writesExperimental: w.writesExperimental,
-        writeApproval: w.writeApproval,
-        ...(quotas === undefined ? {} : { quotas }),
-      };
-    };
+    const record = (id: string): Omit<WorkspaceRecord, 'createdAt'> => ({
+      id,
+      slug: w.slug,
+      name: w.name,
+      storeId,
+      mode: w.mode,
+      ...(credentialId === undefined ? {} : { credentialId }),
+      ...(w.storeView === undefined ? {} : { storeView: w.storeView }),
+      ...(w.storeAdminUrl === undefined ? {} : { storeAdminUrl: w.storeAdminUrl }),
+      packs: w.packs,
+      customerData: w.customerData,
+      writes: w.writes,
+      writesExperimental: w.writesExperimental,
+      writeApproval: w.writeApproval,
+      ...(quotas === undefined ? {} : { quotas }),
+    });
 
     if (current === undefined) {
-      adminAddress(w);
       if (wanted.length > 50) throw new ConfigFileError(`Workspace "${w.slug}": too many extensions.`);
       await fits(
         w.slug,
@@ -480,13 +583,18 @@ export async function planImport(input: PlanInput): Promise<Planned> {
         wider.push(`workspace ${w.slug}: new, on the credential ${w.store}/${w.credential} of this server`);
       if (w.storeAdminUrl !== undefined)
         wider.push(`workspace ${w.slug}: address of the Admin ${w.storeAdminUrl}`);
-      for (const pin of wanted) pinChange(id, w.slug, pin, undefined);
+      const shown: string[] = [];
+      for (const pin of wanted)
+        shown.push(
+          `extension ${pin.id} ${versionOf(pin.digest)}, changes ${words(pin.writes)}`,
+          ...(await pinChange(id, w.slug, pin, undefined)),
+        );
       const q = quotas ?? {};
       outcomes.set(w.slug, {
         id,
         isNew: true,
         packs: w.packs,
-        extensions: wanted.map((p) => p.id),
+        digests: new Map(wanted.map((p) => [p.id, p.digest])),
         before: q,
         quotas: q,
       });
@@ -502,7 +610,7 @@ export async function planImport(input: PlanInput): Promise<Planned> {
         `changes on the Cloud Service: ${words(w.writesExperimental)}`,
         `approval: ${w.writeApproval}`,
         ...quotaLines(undefined, quotas, 'no limit'),
-        ...wanted.map((p) => `extension ${p.id} ${versionOf(p.digest)}, changes ${words(p.writes)}`),
+        ...shown,
       ]);
       continue;
     }
@@ -521,14 +629,13 @@ export async function planImport(input: PlanInput): Promise<Planned> {
       const was = on.find((x) => x.extensionId === p.id);
       return was?.digest !== p.digest || was.writes !== p.writes;
     });
+    // The values are compared, not the words for them.
     const diff = (label: string, a: unknown, b: unknown): string[] =>
-      words(a) === words(b) ? [] : [`${label}: ${words(a)} -> ${words(b)}`];
+      a === b ? [] : [`${label}: ${words(a)} -> ${words(b)}`];
     const differences = [
       ...diff('name', current.name, w.name),
-      ...(w.storeView === undefined ? [] : diff('store view', current.storeView, w.storeView)),
-      ...(w.storeAdminUrl === undefined
-        ? []
-        : diff('address of the Admin', current.storeAdminUrl, w.storeAdminUrl)),
+      ...diff('store view', current.storeView, w.storeView),
+      ...diff('address of the Admin', current.storeAdminUrl, w.storeAdminUrl),
       ...(sameList(current.packs, w.packs) ? [] : [`packs: ${words(current.packs)} -> ${words(w.packs)}`]),
       ...SWITCHES.flatMap(([key, label]) => diff(label, current[key] === true, w[key])),
       ...diff('approval', current.writeApproval ?? 'panel', w.writeApproval),
@@ -543,7 +650,7 @@ export async function planImport(input: PlanInput): Promise<Planned> {
       id: current.id,
       isNew: false,
       packs: current.packs,
-      extensions: on.map((p) => p.extensionId),
+      digests: new Map(on.map((p) => [p.extensionId, p.digest])),
       before: current.quotas ?? {},
       quotas: current.quotas ?? {},
     };
@@ -556,12 +663,15 @@ export async function planImport(input: PlanInput): Promise<Planned> {
       item('workspace', w.slug, 'skip', differences, 'it exists and differs (use --update)');
       continue;
     }
-    if (w.storeAdminUrl !== undefined && w.storeAdminUrl !== current.storeAdminUrl) {
-      adminAddress(w);
+    if (w.storeAdminUrl !== undefined && w.storeAdminUrl !== current.storeAdminUrl)
       wider.push(`workspace ${w.slug}: address of the Admin ${w.storeAdminUrl}`);
-    }
     const packsAdded = added(current.packs, w.packs);
-    if (packsAdded.length > 0) wider.push(`workspace ${w.slug}: more packs (${words(packsAdded)})`);
+    if (packsAdded.length > 0) {
+      const reached = holders(current.id, (g) => g.packs.some((p) => packsAdded.includes(p)));
+      wider.push(
+        `workspace ${w.slug}: more packs (${words(packsAdded)})${reached.length === 0 ? '' : `, which reaches ${words(reached)}, who hold one of them already`}`,
+      );
+    }
     const limits = raised(current.quotas ?? {}, quotas ?? {});
     if (limits.length > 0) wider.push(`workspace ${w.slug}: quota raised or removed (${limits.join(', ')})`);
     for (const [key, label] of SWITCHES)
@@ -582,20 +692,23 @@ export async function planImport(input: PlanInput): Promise<Planned> {
     changes.audit.push(
       input.audit({ action: 'workspace.update', targetId: current.id, workspaceId: current.id }),
     );
+    const shown: string[] = [];
     for (const pin of pinned)
-      pinChange(
-        current.id,
-        w.slug,
-        pin,
-        on.find((x) => x.extensionId === pin.id),
+      shown.push(
+        ...(await pinChange(
+          current.id,
+          w.slug,
+          pin,
+          on.find((x) => x.extensionId === pin.id),
+        )),
       );
     outcomes.set(w.slug, {
       ...asItIs,
       packs: w.packs,
-      extensions: [...new Set([...asItIs.extensions, ...wanted.map((p) => p.id)])],
+      digests: new Map([...asItIs.digests, ...wanted.map((p) => [p.id, p.digest] as const)]),
       quotas: quotas ?? {},
     });
-    item('workspace', w.slug, 'update', differences);
+    item('workspace', w.slug, 'update', [...differences, ...shown]);
   }
 
   // ---- grants -------------------------------------------------------------------------------------------------
@@ -604,8 +717,9 @@ export async function planImport(input: PlanInput): Promise<Planned> {
     if (g.writes && now?.writes !== true) switches.push(`grant ${name}: changes on`);
   }
 
+  const files = new Map(doc.workspaces.map((w) => [w.slug, w]));
   for (const g of doc.grants) {
-    const name = `${g.email} on ${g.workspace}`;
+    const name = `${shownAddress(g.email)} on ${g.workspace}`;
     const workspace = outcomes.get(g.workspace);
     const userId = users.get(g.email);
     if (workspace === undefined || userId === undefined) {
@@ -617,11 +731,31 @@ export async function planImport(input: PlanInput): Promise<Planned> {
       : state.grants.find((x) => x.workspaceId === workspace.id && x.userId === userId);
     const storeLimit = sortedLimit(g.storeLimit);
     const quotas = storedQuotas<GrantQuotaSettings>(g.quotas, 'workspace');
-    const packs = g.packs.filter((p) => workspace.packs.includes(p));
-    const extensions = g.extensions.filter((e) => workspace.extensions.includes(e)).sort();
-    for (const e of g.extensions)
-      if (!workspace.extensions.includes(e))
-        missing.push(`grant ${name}: extension ${e} is not on in the workspace, so not granted`);
+    // A pack the workspace does not have stays on the grant, as when a workspace loses one: said, because switching
+    // it on there later reaches this person.
+    const { packs } = g;
+    const latent = packs.filter((p) => !workspace.packs.includes(p));
+    const kept =
+      latent.length === 0
+        ? []
+        : [
+            `packs the workspace does not have: ${words(latent)} (kept: switched on there later, they reach this person)`,
+          ];
+    const named = files.get(g.workspace);
+    const extensions = g.extensions
+      .filter((e) => {
+        if (current?.extensions.includes(e)) return true;
+        const here = workspace.digests.get(e);
+        const wanted = [...(named?.extensions ?? []), ...(named?.codeExtensions ?? [])].find(
+          (x) => x.id === e,
+        );
+        if (here !== undefined && here === wanted?.digest) return true;
+        missing.push(
+          `grant ${name}: extension ${e} ${here === undefined ? 'is not on in the workspace' : 'has another version or content there'}, so not granted`,
+        );
+        return false;
+      })
+      .sort();
     const record = (id: string): Omit<GrantRecord, 'createdAt'> => ({
       id,
       workspaceId: workspace.id,
@@ -647,14 +781,13 @@ export async function planImport(input: PlanInput): Promise<Planned> {
         `changes: ${words(g.writes)}`,
         `store limit: ${limitWords(storeLimit)}`,
         ...quotaLines(undefined, quotas, "the workspace's"),
+        ...kept,
       ]);
       continue;
     }
 
-    const samePacks = sameList(current.packs, g.packs) || sameList(current.packs, packs);
-    // One that this server cannot have yet is no difference, and the file takes none away with it.
     const differences = [
-      ...(samePacks ? [] : [`packs: ${words(current.packs)} -> ${words(packs)}`]),
+      ...(sameList(current.packs, packs) ? [] : [`packs: ${words(current.packs)} -> ${words(packs)}`]),
       ...(sameList(current.extensions, extensions)
         ? []
         : [`extensions: ${words(current.extensions)} -> ${words(extensions)}`]),
@@ -690,12 +823,17 @@ export async function planImport(input: PlanInput): Promise<Planned> {
     );
     if (limits.length > 0) wider.push(`grant ${name}: quota raised or removed (${limits.join(', ')})`);
     grantSwitches(name, g, current);
-    changes.grantUpdates.push({ ...record(current.id), ...(samePacks ? { packs: current.packs } : {}) });
+    changes.grantUpdates.push(record(current.id));
     changes.audit.push(
       input.audit({ action: 'grant.update', targetId: current.id, workspaceId: workspace.id }),
     );
-    item('grant', name, 'update', differences);
+    item('grant', name, 'update', [...differences, ...kept]);
   }
 
-  return { plan: { items, switches, wider, missing: [...new Set(missing)] }, changes };
+  refuseOverCaps(state, changes, code);
+
+  return {
+    plan: { items, switches, wider, missing: [...new Set(missing)], warnings: [...new Set(warnings)] },
+    changes,
+  };
 }
