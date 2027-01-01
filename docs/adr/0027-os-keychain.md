@@ -35,7 +35,10 @@ piped, or read from named variables; never an argument, never printed.
 **Reference.** Where a local configuration expects a secret (the seven `SAB_*` secrets; the same keys in a `SAB_CONFIG`
 file, written there or held in a referenced variable), `keychain:<name>` takes it from the item. For an integration each of
 the four settings names the item and takes its own part. The secrets are handed out only when the connection names the same
-address, kind and user. A configuration without a reference starts no process. An item is read once for a start.
+address, kind and user. A configuration without a reference starts no process.
+
+No stored secret is released while `NODE_TLS_REJECT_UNAUTHORIZED=0`: without certificate checks the address says nothing
+about who reads the request. On Windows, PowerShell is started only when `SystemRoot` is `<drive>:\Windows`. An item is read once for a start.
 
 `serve` and the Worker refuse a reference: they have their own sealed storage and no desktop keychain. `admin` and
 `keychain store` refuse a reference given as a secret.
@@ -46,9 +49,13 @@ each time would not do.
 
 ## Consequences
 
-- Editing a configuration file cannot send a stored secret to another server. It is no defence against code running as the
-  same user: such code can ask the store itself (macOS trusts the `security` tool that made the item; Windows and an
-  unlocked Secret Service give any process of the user its items).
+- The binding holds for the address: editing the address of the store, the kind or the user does not get a stored secret
+  to another server. It does not cover who edits the command or the environment of the server process, in the file of an
+  MCP client for example: `NODE_OPTIONS` runs code in it, and a proxy with a certificate authority of its own
+  (`NODE_USE_ENV_PROXY`, `HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`) reads what it sends. Proxies have good uses, so they are
+  not refused; `doctor --clients` names these variables.
+- It is no defence against code running as the same user: such code can ask the store itself (macOS trusts the `security`
+  tool that made the item; Windows and an unlocked Secret Service give any process of the user its items).
 - Headless Linux, containers and most WSL setups have no Secret Service; they keep using variables.
 - Restricted PowerShell (constrained language mode) blocks the Windows path.
 - A locked store may show a prompt while the client waits for the server to start. On Windows a start with references takes

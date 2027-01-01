@@ -160,6 +160,8 @@ interface Draft {
 
 /** Reads each item once: on some systems starting the tool takes a second. */
 interface References {
+  /** NODE_TLS_REJECT_UNAUTHORIZED=0: whoever is in the way of the connection could read what is sent. */
+  readonly unverified: boolean;
   readonly keychain: Keychain;
   readonly items: Map<string, StoredSignIn | undefined>;
   readonly used: { where: string; name: string }[];
@@ -176,6 +178,10 @@ function fromKeychain(d: Draft, url: string, refs: References): Draft {
     if (!value?.trim().startsWith(KEYCHAIN_PREFIX)) return value;
     const name = value.trim().slice(KEYCHAIN_PREFIX.length);
     const expected = binding();
+    if (refs.unverified)
+      throw new ConfigError(
+        `${d.at(part)}: a stored secret is not used while NODE_TLS_REJECT_UNAUTHORIZED=0 turns certificate checks off. Remove it; for a certificate of your own, use NODE_EXTRA_CA_CERTS.`,
+      );
     try {
       if (!refs.items.has(name)) refs.items.set(name, refs.keychain.read(name));
       const secrets = releaseFor(name, refs.keychain.label, refs.items.get(name), expected);
@@ -218,6 +224,16 @@ function fromKeychain(d: Draft, url: string, refs: References): Draft {
   };
 }
 
+export function checkStoreView(where: string, code: string | undefined): void {
+  if (code !== undefined && !STORE_VIEW_RE.test(code))
+    throw new ConfigError(`${where} must be the code of a store view, such as "default".`);
+}
+
+export function checkWriteExtensions(where: string, ids: readonly string[] | undefined): void {
+  if (ids?.some((e) => !BUNDLED_RE.test(e)))
+    throw new ConfigError(`${where} must be a list of the ids of extensions, such as "acme-tickets".`);
+}
+
 function connectionFrom(d: Draft, refs: References): Connection {
   if (!CONNECTION_NAME_RE.test(d.name))
     throw new ConfigError(
@@ -232,8 +248,7 @@ function connectionFrom(d: Draft, refs: References): Connection {
     throw new ConfigError(
       `${d.at('platform')} does not fit the address, which is ${platform === 'saas' ? 'one' : 'not one'} of Adobe Commerce as a Cloud Service (https://<server>.api.commerce.adobe.com/<tenant id>).`,
     );
-  if (d.storeView !== undefined && !STORE_VIEW_RE.test(d.storeView))
-    throw new ConfigError(`${d.at('store_view')} must be the code of a store view, such as "default".`);
+  checkStoreView(d.at('store_view'), d.storeView);
   if (d.packs?.some((p) => !PACK_NAME_RE.test(p)))
     throw new ConfigError(`${d.at('packs')} must be a list of pack names, such as "catalog".`);
   const packs = BUILT_IN_PACKS.map((p) => p.id);
@@ -268,10 +283,7 @@ function connectionFrom(d: Draft, refs: References): Connection {
 
 /** The switches for changes. One that would do nothing is a mistake somebody must see. */
 function writesFrom(d: Draft, platform: Connection['platform']): Pick<Connection, 'writes'> {
-  if (d.writeExtensions?.some((e) => !BUNDLED_RE.test(e)))
-    throw new ConfigError(
-      `${d.at('write_extensions')} must be a list of the ids of extensions, such as "acme-tickets".`,
-    );
+  checkWriteExtensions(d.at('write_extensions'), d.writeExtensions);
   if (!d.writes) {
     const pack = d.packs?.find((p) => p.endsWith('-writes'));
     if (pack !== undefined)
@@ -431,6 +443,13 @@ function extensionRef(where: string, written: string, base: string | undefined):
   return { name, file: base === undefined ? name : resolve(base, name), ...pin };
 }
 
+/** The extensions that `SAB_EXTENSIONS` names. */
+export const extensionsFromEnv = (written: string): ExtensionRef[] =>
+  written
+    .split(',')
+    .filter((e) => e.trim() !== '')
+    .map((e) => extensionRef('SAB_EXTENSIONS', e.trim(), undefined));
+
 type Fields = Readonly<Record<string, unknown>>;
 
 function object(where: string, v: unknown, keys?: readonly string[]): Fields {
@@ -587,7 +606,8 @@ export const writeLimitsFrom = (env: Env): Config['writeLimits'] => ({
 
 export function loadConfig(env: Env, keychain: Keychain = new Keychain()): Config {
   const used = new Set<string>();
-  const refs: References = { keychain, items: new Map(), used: [] };
+  const unverified = env['NODE_TLS_REJECT_UNAUTHORIZED'] === '0';
+  const refs: References = { unverified, keychain, items: new Map(), used: [] };
   const path = env['SAB_CONFIG'];
   let stores: Pick<Config, 'connections' | 'defaultConnection' | 'extensions'>;
   if (present(path)) {
@@ -598,12 +618,7 @@ export function loadConfig(env: Env, keychain: Keychain = new Keychain()): Confi
       throw new ConfigError(`With SAB_CONFIG, the connections are in the file. Remove ${clash.join(', ')}.`);
   } else {
     const connections = fromEnv(env, refs);
-    const extensions = present(env['SAB_EXTENSIONS'])
-      ? env['SAB_EXTENSIONS']
-          .split(',')
-          .filter((e) => e.trim() !== '')
-          .map((e) => extensionRef('SAB_EXTENSIONS', e.trim(), undefined))
-      : [];
+    const extensions = present(env['SAB_EXTENSIONS']) ? extensionsFromEnv(env['SAB_EXTENSIONS']) : [];
     stores = { connections, extensions, defaultConnection: connections[0]?.name };
   }
   const known = new Set<string>([...ENV_KEYS, ...used]);

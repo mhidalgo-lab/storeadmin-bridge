@@ -37,7 +37,8 @@ storeadmin-bridge keychain store shop --url https://store.example.com
 It asks for the four values of an integration without showing them (`--kind bearer`, `admin --username <user>` or
 `ims --client-id <id>` for the other sign-ins). Then write `keychain:shop` where a secret goes: in the four `SAB_*` settings
 of an integration (each takes its own value), in `SAB_BEARER_TOKEN`, `SAB_ADMIN_PASSWORD` or `SAB_IMS_CLIENT_SECRET`, or
-in the same keys of a `SAB_CONFIG` file. The item is used only for the address, kind and user it was stored for.
+in the same keys of a `SAB_CONFIG` file. The item is used only for the address, kind and user it was stored for, and not
+while `NODE_TLS_REJECT_UNAUTHORIZED=0`. Who can edit the command or the environment of the server can still get at it.
 
 `keychain check shop` says what it was stored for and `keychain delete shop` removes it. macOS, Windows and Linux with a
 Secret Service (`secret-tool`; servers, containers and WSL usually have none). The team server and the Worker refuse a

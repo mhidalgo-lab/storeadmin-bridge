@@ -237,7 +237,7 @@ describe('platform errors', () => {
   });
 
   it('Windows: a constant script, the standard PowerShell, and Windows errors by number', () => {
-    const fake = fakeKeychain('win32', { env: { ...PARENT_ENV, SystemRoot: '\\\\host\\share' } });
+    const fake = fakeKeychain('win32', { env: { ...PARENT_ENV, SystemRoot: undefined } });
     fake.keychain.write('shop', oauth, OAUTH);
     const call = fake.calls[0];
     expect(call?.file).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
@@ -246,6 +246,26 @@ describe('platform errors', () => {
     expect(read('win32', 3, 'win32=1312')).toMatch(/logon session/);
     expect(read('win32', 3, 'win32=1783')).toMatch(/Windows error 1783/);
     expect(read('win32', 1, 'Cannot add type')).toMatch(/constrained language mode/);
+  });
+
+  it('Windows: starts PowerShell only from <drive>:\\Windows', () => {
+    for (const root of [
+      '\\\\host\\share',
+      'C:\\Temp',
+      'C:\\Users',
+      'C:\\Windows\\..\\Temp',
+      'D:\\x\\Windows',
+    ]) {
+      const fake = fakeKeychain('win32', { env: { ...PARENT_ENV, SystemRoot: root } });
+      expect(
+        failure(() => fake.keychain.read('shop')),
+        root,
+      ).toMatch(/SystemRoot is not <drive>:/);
+      expect(fake.calls).toHaveLength(0);
+    }
+    const fake = fakeKeychain('win32', { env: { ...PARENT_ENV, SystemRoot: 'd:\\WINDOWS' } });
+    fake.keychain.read('shop');
+    expect(fake.calls[0]?.file).toBe('d:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
   });
 
   it('refuses other systems', () => {
@@ -308,6 +328,14 @@ describe('a stored sign-in is bound to where it was stored for', () => {
     const message = failure(() => loadConfig(env(url), stored().keychain));
     expect(message).toMatch(/another store address|must start with https|must not contain a user name/);
     expect(leaks(message)).toBe(false);
+  });
+
+  it('is not released while certificate checks are off, and the keychain is not asked', () => {
+    const fake = stored();
+    expect(() => loadConfig({ ...env(URL_), NODE_TLS_REJECT_UNAUTHORIZED: '0' }, fake.keychain)).toThrow(
+      /not used while NODE_TLS_REJECT_UNAUTHORIZED=0/,
+    );
+    expect(fake.calls).toHaveLength(0);
   });
 
   it('is not released as another kind of credential', () => {
@@ -472,6 +500,28 @@ describe('storeadmin-bridge keychain', () => {
     expect((await run(fake, ['delete', 'shop'])).code).toBe(1);
     expect((await run(fake, ['check', 'shop'])).code).toBe(1);
     expect(leaks([stored, again, admin, checked].map((r) => r.text).join('\n'))).toBe(false);
+  });
+
+  it('does nothing but explain when --help is there, and takes no option of admin', async () => {
+    const fake = fakeKeychain('linux');
+    fake.keychain.write('shop', oauth, OAUTH);
+    fake.calls.length = 0;
+    for (const args of [
+      ['delete', 'shop', '--help'],
+      ['delete', '--help', 'shop'],
+      ['delete', 'shop', '--help=true'],
+      ['check', 'shop', '--help'],
+      ['store', 'shop', '--url', URL_, '--help'],
+    ]) {
+      const r = await run(fake, args);
+      expect(r.code, args.join(' ')).toBe(0);
+      expect(r.text).toContain('Usage:');
+    }
+    for (const option of ['--json', '--local', '--remote', '--no-json', '--no-help'])
+      for (const verb of ['delete', 'check'])
+        expect((await run(fake, [verb, 'shop', option])).code, `${verb} ${option}`).toBe(2);
+    expect(fake.calls).toHaveLength(0);
+    expect(fake.items.has('shop')).toBe(true);
   });
 
   it('refuses bad input before touching the keychain', async () => {

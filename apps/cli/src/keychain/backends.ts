@@ -196,9 +196,12 @@ function windows(options: BackendOptions): Backend {
     'APPDATA',
     'LOCALAPPDATA',
   ]);
-  // Only a plain `X:\Folder` is taken from the environment; anything else falls back to the standard place.
-  const given = options.env['SystemRoot'] ?? '';
-  const root = /^[A-Za-z]:\\[A-Za-z0-9_ .-]+$/.test(given) ? given : 'C:\\Windows';
+  // The variable decides which program is started and gets the secrets: only the folder Windows installs into.
+  const root = options.env['SystemRoot'] || 'C:\\Windows';
+  if (!/^[A-Za-z]:\\Windows$/i.test(root))
+    throw new KeychainError(
+      'SystemRoot is not <drive>:\\Windows, so Windows PowerShell is not started from it. Windows Credential Manager cannot be used here.',
+    );
   env['SystemRoot'] = root;
   const file = `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
   const args = [

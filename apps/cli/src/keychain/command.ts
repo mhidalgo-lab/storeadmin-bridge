@@ -48,7 +48,15 @@ async function run(args: readonly string[], io: KeychainIo, keychain: Keychain):
   }
   const verb = VERBS.find((v) => v === word);
   if (verb === undefined) throw new UsageError(KEYCHAIN_USAGE);
+  // Asking for help never does anything else, wherever it stands.
+  if (rest.some((a) => a === '--help' || a.startsWith('--help='))) {
+    io.out(KEYCHAIN_USAGE);
+    return 0;
+  }
   const { flags, positionals } = parseFlags(rest, verb === 'store' ? STORE_FLAGS : {});
+  // The parser also knows the options of `admin`, which mean nothing here.
+  if (['json', 'local', 'remote', 'help'].some((f) => Object.hasOwn(flags, f)))
+    throw new UsageError(`Unknown option.\n${KEYCHAIN_USAGE}`);
   // The message never repeats the arguments: an extra one may be a secret.
   if (positionals.length !== 1) throw new UsageError(`keychain ${verb} takes one name.\n${KEYCHAIN_USAGE}`);
   const name = itemName(positionals[0] as string);
