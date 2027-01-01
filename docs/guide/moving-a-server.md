@@ -23,7 +23,10 @@ and stores, so keep it private. The command lists the credentials you will have 
 
 ## 2. Prepare the new server
 
-Set it up and make the first owner. Deploy the same [code extensions](code-extensions.md): the file only names them.
+Set it up and make the first owner. **Deploy the same [code extensions](code-extensions.md) before you import**: the file only
+names them, by id, version and digest. One that is missing, or declares something else, stays off, with its grants, and the plan
+says so; deploy it and import again. When you import on the database itself, name them in `SAB_CODE_EXTENSIONS` for the command
+too.
 
 ## 3. Import
 

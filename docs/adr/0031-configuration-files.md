@@ -25,8 +25,21 @@ none of them. Also left out: devices, identities, approved apps, audit, usage, c
 server, versions of extensions that no workspace runs, and the version to go back to. The export says which credentials have to
 be entered again.
 
-**Code extensions** (ADR-0024) are named by id and digest, never carried. An import that names one which is not deployed says so
-and switches nothing of it on.
+**Code extensions** (ADR-0024) are named by id, version and digest, never carried. Deploy them first, then import. An import
+installs no code and records no deployment.
+
+- It switches one on only where the same declaration is deployed and recorded. Otherwise the plan says why, and neither the
+  workspaces nor their grants get it. Beside the database, "deployed" is what `SAB_CODE_EXTENSIONS` names for the command.
+- The plan shows its requests, fields, personal data and changes from the declaration, and that code is not contained. Switching
+  it on needs `--allow-wider-access`, its tools that change the store `--allow-switches`.
+- An import never moves a workspace to another declaration, so it ends no pause and accepts nothing: that is done where the
+  difference is shown. Changes are switched on only for the declaration that is deployed.
+- A manifest with the id of a code extension, or of one that once was code, is refused, and so is the reverse.
+- The names and the size of the tools of code extensions count, paused ones included.
+
+**Quotas that come back.** A grant made again takes the own quotas and counts of the removed one (ADR-0028), also when an
+import makes it. The plan shows what the person then gets, and where that is more than the file says, or than they had, it needs
+`--allow-wider-access`.
 
 **Import.**
 
@@ -66,7 +79,7 @@ the extension. No message
 repeats a value of the file, except names that passed these checks.
 
 **Limits.** 1000 people (erased ones do not count, disabled ones do), 100 stores, 500 credentials, 200 workspaces, 2000
-grants, 100 extension versions that workspaces run. A server with more moves its database instead; an admin who adds members
+grants, 100 manifest versions that workspaces run, 500 extension versions and 500 ids of code extensions. A server with more moves its database instead; an admin who adds members
 over the limit blocks export and import until an owner erases some. An import that would take the server over a limit is
 refused in the plan. An import stays under 45 calls to D1 (a test on workerd checks it), with one batch for all writes (a batch is one call, and no
 statement nears 100 parameters), so it fits the subrequests of Free. Its CPU time on Free was not measured.
@@ -83,6 +96,6 @@ statement nears 100 parameters), so it fits the subrequests of Free. Its CPU tim
 
 ## Consequences
 
-- No migration. A new storage part, `config` (read, apply), on both adapters.
+- No migration. A new storage part, `config` (read, removed grants, apply), on both adapters.
 - `storeadmin-bridge-config` version 1 is a public contract.
 - A change anywhere in the configuration between dry run and apply stops the apply, also one that would not matter.
