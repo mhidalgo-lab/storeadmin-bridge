@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it, vi } from 'vitest';
-import { cleanStructured, cleanText, envelope, formatRows, htmlToText, redact } from '../src/index.ts';
+import {
+  cleanStructured,
+  cleanText,
+  envelope,
+  formatRows,
+  htmlToText,
+  redact,
+  redactValue,
+} from '../src/index.ts';
 import { neutralise } from '../src/output/envelope.ts';
 
 describe('envelope', () => {
@@ -176,4 +184,10 @@ describe('cleanStructured', () => {
     expect(out.items[49_999]?.title).toBe('t49999');
     expect(Date.now() - t0).toBeLessThan(2000);
   });
+});
+
+it('redacts every header of the telemetry setting, not only those that look like keys', () => {
+  const out = redact('SAB_OTEL_HEADERS=x-team=SENTINEL-one,x-auth-thing=SENTINEL-two and more');
+  expect(out).not.toContain('SENTINEL');
+  expect(redactValue({ SAB_OTEL_HEADERS: 'x=SENTINEL' })).toEqual({ SAB_OTEL_HEADERS: '[REDACTED]' });
 });

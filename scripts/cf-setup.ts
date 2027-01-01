@@ -20,6 +20,7 @@ const USAGE = `Usage: pnpm cf:setup [options]
   --finish-rotation         only take the old key away, once every credential is sealed with the new one
   --replace-dns             do not ask before the DNS records of a new --public-url are replaced
   --adopt                   take over the Worker and database of these names when no configuration is here
+With SAB_OTEL_HEADERS set in the environment, it is stored as a secret of the Worker.
 Safe to run again: it keeps the names and settings of the last run, the database and the master key.`;
 
 async function main(): Promise<number> {
@@ -60,6 +61,8 @@ async function main(): Promise<number> {
       finishRotation: values['finish-rotation'],
       replaceDns: values['replace-dns'],
       adopt: values.adopt,
+      // From the environment, never the command line: it usually holds an API key.
+      otelHeaders: process.env['SAB_OTEL_HEADERS'],
     },
     {
       wrangler: localWrangler(),

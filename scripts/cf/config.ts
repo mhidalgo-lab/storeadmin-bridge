@@ -62,7 +62,7 @@ export const varsOf = (config: Json | undefined): Record<string, string | undefi
   (config?.['vars'] as Record<string, string> | undefined) ?? {};
 
 /** Secrets of the Worker: setup rewrites the file, and none may be in it. */
-const SECRET_VAR = /^SAB_(?:[A-Z]+_CLIENT_SECRET|MASTER_KEY(?:_PREVIOUS)?)$/;
+const SECRET_VAR = /^SAB_(?:[A-Z]+_CLIENT_SECRET|MASTER_KEY(?:_PREVIOUS)?|OTEL_HEADERS)$/;
 
 export function refuseSecretVars(config: Json | undefined): void {
   // Names only, never a value.

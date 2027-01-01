@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import type { Ask } from '../../apps/cli/src/prompt.ts';
 import { generateMasterKey } from '../../packages/auth/src/keyring.ts';
 import { hashToken, newToken } from '../../packages/auth/src/tokens.ts';
+import { parseTelemetrySettings, TelemetryConfigError } from '../../packages/core/src/telemetry/settings.ts';
 import { email as emailRules, userName as nameRules } from '../../packages/http-app/src/admin/schemas.ts';
 import { newId } from '../../packages/storage/src/ids.ts';
 import {
@@ -62,6 +63,8 @@ export interface SetupOptions {
   readonly finishRotation?: boolean | undefined;
   /** Without a configuration here: take over the Worker and the database that have these names. */
   readonly adopt?: boolean | undefined;
+  /** `SAB_OTEL_HEADERS` of this process: stored as a secret of the Worker, never printed or written to a file. */
+  readonly otelHeaders?: string | undefined;
   /** Let Cloudflare replace the DNS records of the host in `publicUrl`. */
   readonly replaceDns?: boolean | undefined;
   /** Where the configurations are; tests use a folder of their own. */
@@ -94,6 +97,21 @@ function json<T>(what: string, r: WranglerResult): T {
     return JSON.parse(r.stdout.slice(start ?? 0)) as T;
   } catch {
     throw new SetupError(`${what} failed: wrangler did not answer with JSON.`);
+  }
+}
+
+/** Refused before anything changes, with a message that names the setting only. */
+function checkOtelHeaders(value: string): void {
+  try {
+    // The endpoint is a stand-in: only the headers are looked at here.
+    parseTelemetrySettings({
+      SAB_OTEL: 'true',
+      SAB_OTEL_ENDPOINT: 'https://collector.invalid',
+      SAB_OTEL_HEADERS: value,
+    });
+  } catch (error) {
+    if (error instanceof TelemetryConfigError) throw new SetupError(error.message);
+    throw error;
   }
 }
 
@@ -225,6 +243,10 @@ function vault(wrangler: Wrangler, db: D1, config: string) {
       const r = await wrangler(['secret', 'put', 'SAB_MASTER_KEY', '--config', config], key);
       done('Storing SAB_MASTER_KEY', r);
     },
+    async putOtelHeaders(value: string): Promise<void> {
+      const r = await wrangler(['secret', 'put', 'SAB_OTEL_HEADERS', '--config', config], value);
+      done('Storing SAB_OTEL_HEADERS', r);
+    },
     async upload(keys: { current: string; previous: string }): Promise<void> {
       const both = JSON.stringify({ SAB_MASTER_KEY: keys.current, SAB_MASTER_KEY_PREVIOUS: keys.previous });
       done('Storing the two keys', await wrangler(['secret', 'bulk', '--config', config], both));
@@ -310,6 +332,9 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
     name: options.ownerName === undefined ? undefined : ownerName(options.ownerName),
     email: options.ownerEmail === undefined ? undefined : ownerEmail(options.ownerEmail),
   };
+
+  const otelHeaders = options.otelHeaders?.trim() || undefined;
+  if (otelHeaders !== undefined) checkOtelHeaders(otelHeaders);
 
   const who = await wrangler(['whoami']);
   if (who.code !== 0 || /not authenticated/i.test(who.stdout + who.stderr))
@@ -417,7 +442,12 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
 
   // 3. and 4.
   const db = d1(wrangler, database, configPath);
-  await masterKey(vault(wrangler, db, configPath), keyFile, out);
+  const secrets = vault(wrangler, db, configPath);
+  await masterKey(secrets, keyFile, out);
+  if (otelHeaders !== undefined) {
+    await secrets.putOtelHeaders(otelHeaders);
+    out('SAB_OTEL_HEADERS is stored as a secret of the Worker.');
+  }
   out(`Waiting for ${publicUrl}/healthz.`);
   if (!(await healthy(publicUrl, deps)))
     throw new SetupError(

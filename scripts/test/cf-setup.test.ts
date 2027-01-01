@@ -340,7 +340,12 @@ describe('run again', () => {
     expect(config().vars).toMatchObject(signIn);
     expect(printed()).toContain('wrangler secret put SAB_GOOGLE_CLIENT_SECRET');
 
-    for (const name of ['SAB_GOOGLE_CLIENT_SECRET', 'SAB_GITHUB_CLIENT_SECRET', 'SAB_OIDC_CLIENT_SECRET']) {
+    for (const name of [
+      'SAB_GOOGLE_CLIENT_SECRET',
+      'SAB_GITHUB_CLIENT_SECRET',
+      'SAB_OIDC_CLIENT_SECRET',
+      'SAB_OTEL_HEADERS',
+    ]) {
       const added = JSON.stringify({ ...config(), vars: { ...config().vars, [name]: 'invented-secret-7' } });
       writeFileSync(path, added);
       const before = account.calls.length;
@@ -354,6 +359,26 @@ describe('run again', () => {
       const { [name]: _gone, ...vars } = config().vars;
       writeFileSync(path, JSON.stringify({ ...config(), vars }));
     }
+  });
+
+  it('stores the telemetry headers of its environment as a secret, on standard input only', async () => {
+    const otelHeaders = 'x-api-key=invented-otlp-key';
+    await setup({ otelHeaders });
+    expect(account.secrets.get('SAB_OTEL_HEADERS')).toBe(otelHeaders);
+    expect(JSON.stringify(account.calls.map((c) => c.args))).not.toContain('invented-otlp-key');
+    expect(printed()).not.toContain('invented-otlp-key');
+    expect(readFileSync(join(dir, 'wrangler.deploy.jsonc'), 'utf8')).not.toContain('invented-otlp-key');
+    // A later run without it leaves the secret there is.
+    await setup();
+    expect(account.secrets.get('SAB_OTEL_HEADERS')).toBe(otelHeaders);
+  });
+
+  it('refuses telemetry headers it cannot read, before anything changes and without repeating them', async () => {
+    const refused = await setup({ otelHeaders: 'invented-otlp-key' }).catch((e: Error) => e);
+    expect(refused).toBeInstanceOf(SetupError);
+    expect((refused as Error).message).toContain('SAB_OTEL_HEADERS');
+    expect((refused as Error).message).not.toContain('invented-otlp-key');
+    expect(account.calls).toEqual([]);
   });
 
   it('keeps addresses and headers of requests out of the logs of Cloudflare, also after an upgrade', async () => {

@@ -7,6 +7,8 @@ export const REDACTED = '[REDACTED]';
 const VALUE_PATTERNS: ReadonlyArray<[RegExp, (match: string, ...groups: string[]) => string]> = [
   // Bearer credentials in headers or messages.
   [/\b(Bearer)\s+[A-Za-z0-9._~+/=:-]{8,}/gi, (_m, scheme) => `${scheme} ${REDACTED}`],
+  // The headers of the telemetry exporter: a list, so everything to the end of the value goes.
+  [/(OTEL_HEADERS)("?\s*[:=]\s*"?)([^\r\n"]+)/gi, (_m, name, sep) => `${name}${sep}${REDACTED}`],
   // key/value assignments: x-api-key: v, apiKey=v, SAB_API_KEY=v, private_key=v, x-gw-signature: v.
   [
     /([A-Za-z0-9_.-]{0,40}?(?:api[_-]?key|private[_-]?key|passw(?:or)?d|secret|token|credentials?|signature|cookie))("?\s*(?:[:=]|%3[DdAa])\s*"?)([^\s",;}&]+)/gi,
@@ -48,7 +50,7 @@ export function redact(text: string, known: readonly string[] = []): string {
 }
 
 const SECRET_KEY_RE =
-  /api[_-]?key|private[_-]?key|passw(?:or)?d|secret|token|authorization|signature|cookie/i;
+  /api[_-]?key|private[_-]?key|passw(?:or)?d|secret|token|authorization|signature|cookie|otel[_-]?headers/i;
 
 /** Redacts a structured value: secret-looking keys lose their value, strings are redacted, depth is bounded. */
 export function redactValue(value: unknown, depth = 0): unknown {

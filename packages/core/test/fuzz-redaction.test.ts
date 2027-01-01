@@ -53,6 +53,8 @@ describe('fuzz: secrets in logs', () => {
         'signature',
         'SAB_MASTER_KEY_SECRET',
         'private_key',
+        'SAB_OTEL_HEADERS',
+        'otelHeaders',
       );
       fc.assert(
         fc.property(
