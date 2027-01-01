@@ -11,7 +11,7 @@ import type { Pack } from '../registry.ts';
 import { defineStoreTool, LIMIT_COST, type StoreCall } from '../store-tool.ts';
 import { together } from '../together.ts';
 import type { Access } from './access.ts';
-import { inWebsites, product, products, readProduct } from './catalog.ts';
+import { hiddenCategory, inWebsites, product, products, readProduct } from './catalog.ts';
 import { orders } from './orders.ts';
 import { priceRules } from './promotions.ts';
 import { type ActiveRule, activeRule, ruleConflicts } from './rule-conflicts.ts';
@@ -127,9 +127,9 @@ const reportCatalogQuality = defineStoreTool({
   pack: 'reports',
   task: true,
   storeScope: 'filter',
-  // The last one finds the website of the store view. With a limit it is known already.
+  // The last one finds the website of the store view. With a limit that is known, and it looks at the category.
   cost: QUALITY.length + 2,
-  limitedCost: QUALITY.length + 1 + LIMIT_COST,
+  limitedCost: QUALITY.length + 2 + LIMIT_COST,
   needs: [products, storeViews],
   input: {
     category_id: z.number().int().positive().optional().describe('Only products assigned to this category'),
@@ -149,12 +149,12 @@ const reportCatalogQuality = defineStoreTool({
     ];
     const fields = ['sku', 'name', ...(sites === undefined ? [] : ['extension_attributes.website_ids'])];
     const inside = (r: Row) => sites === undefined || inWebsites(r, sites);
-    const [all, ...parts] = await together([
-      count(call, products, { fields, filters: base }, inside),
-      ...QUALITY.map((q) =>
-        attempt(count(call, products, { fields, filters: [...base, ...q.filters] }, inside)),
-      ),
-    ]);
+    const nothing = await hiddenCategory(call, args.category_id);
+    const counted = async (filters: readonly Filter[]): Promise<Found> =>
+      nothing
+        ? { count: 0, complete: true, rows: [] }
+        : count(call, products, { fields, filters: [...base, ...filters] }, inside);
+    const [all, ...parts] = await together([counted([]), ...QUALITY.map((q) => attempt(counted(q.filters)))]);
     const failed: string[] = [];
     const gaps: Row[] = [];
     const examples: Row[] = [];

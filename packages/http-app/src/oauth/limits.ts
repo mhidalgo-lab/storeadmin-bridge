@@ -40,6 +40,19 @@ export async function overLimit(
   return hit.allowed ? undefined : retryAfterSeconds(hit.resetAt, now);
 }
 
+/** The same for a request that needs no account: it cannot use up what the host may write. */
+export async function overOpenLimit(
+  { deps, services }: OAuthKit,
+  ns: string,
+  value: string,
+  limit: number,
+  windowMs: number,
+  exact?: boolean,
+): Promise<number | undefined> {
+  const hit = await services.failures.hit(await limitKeyFor(deps.keyring, ns, value), limit, windowMs, exact);
+  return hit.allowed ? undefined : retryAfterSeconds(hit.resetAt, deps.clock.now());
+}
+
 export interface Client {
   /** As the host reports it: what failed sign-ins are counted by. */
   readonly address: string | undefined;

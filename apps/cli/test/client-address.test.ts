@@ -2,7 +2,12 @@
 // SAB_TRUSTED_PROXIES: which address the app throttles on: behind a proxy, one bad client must not lock everyone out.
 import { describe, expect, it } from 'vitest';
 import { ConfigError } from '../src/config.ts';
-import { clientAddress, parseTrustedProxies, proxyReportsHttp } from '../src/serve/client-address.ts';
+import {
+  clientAddress,
+  looksLikeUnknownProxy,
+  parseTrustedProxies,
+  proxyReportsHttp,
+} from '../src/serve/client-address.ts';
 import { parseServeEnv } from '../src/serve/env.ts';
 
 const proxies = parseTrustedProxies(['10.0.0.0/8', '192.0.2.7', 'fd00::/8', '2001:db8:ffff::1']);
@@ -117,5 +122,16 @@ describe('proxyReportsHttp', () => {
       expect(proxyReportsHttp('10.0.0.2', header, proxies), header).toBe(true);
     for (const header of [null, undefined, '', 'https', 'https, https', 'http/1.1', 'ws', ',,'])
       expect(proxyReportsHttp('10.0.0.2', header, proxies), String(header)).toBe(false);
+  });
+});
+
+describe('looksLikeUnknownProxy', () => {
+  it('is only about a forwarded request whose own address counts for everybody', () => {
+    expect(looksLikeUnknownProxy('8.8.4.4', '9.9.9.9', none)).toBe(true);
+    expect(looksLikeUnknownProxy('192.168.1.5', '9.9.9.9', proxies)).toBe(true);
+    // Never counted, or a proxy that is configured, or nothing forwarded.
+    expect(looksLikeUnknownProxy('10.0.0.2', '9.9.9.9', none)).toBe(false);
+    expect(looksLikeUnknownProxy('10.0.0.2', '9.9.9.9', proxies)).toBe(false);
+    expect(looksLikeUnknownProxy('8.8.4.4', null, none)).toBe(false);
   });
 });

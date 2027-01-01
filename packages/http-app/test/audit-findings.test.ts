@@ -83,6 +83,19 @@ describe('a request that holds its body back', () => {
     expect(t.requests).toEqual([]);
   });
 
+  it('brings no token back with a person who is enabled again', async () => {
+    t = await adminApp();
+    const p = await t.person('harbor');
+    const admin = await t.signedIn('admin');
+    const list = () => t.post('harbor', p.token, ORDER).then((r) => r.status);
+    expect(await list()).toBe(200);
+    for (const id of [p.userId, admin.userId])
+      for (const disabled of [true, false])
+        expect((await t.api(t.owner, 'PATCH', `/users/${id}`, { disabled })).status).toBe(200);
+    expect(await list()).toBe(401);
+    expect((await t.api(admin, 'GET', '/users')).status).toBe(401);
+  });
+
   it('changes nothing after the time limit', async () => {
     t = await adminApp({ config: { requestTimeoutMs: 50 } });
     const h = held('/admin/api/v1/users', t.owner.token, 'POST', { name: 'Eve', email: 'eve@example.com' });

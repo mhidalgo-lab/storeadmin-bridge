@@ -53,6 +53,14 @@ function read(op: WriteOperation, got: Received): Sent {
         ? new SabError(ErrorCode.NotSupported, 'This store does not have the endpoint this change needs.')
         : noSuchRecord(),
     );
+  if (status === 400 && op.inPieces === true)
+    return unclear(
+      new SabError(
+        ErrorCode.UpstreamRejected,
+        'The store stopped with an error and may have saved a part of this change.',
+        upstreamDetails(body),
+      ),
+    );
   if (status === 400)
     return refused(
       new SabError(ErrorCode.UpstreamRejected, 'The store refused the change.', {

@@ -109,6 +109,21 @@ export function clientAddress(
 }
 
 /**
+ * Whether a request looks as if it came through a proxy that is not configured: then everybody behind it has the
+ * proxy's address, and one of them can get it refused for all. A client can send the header too, so this is a hint.
+ */
+export const looksLikeUnknownProxy = (
+  socketAddress: string | undefined,
+  forwardedFor: string | null | undefined,
+  trusted: readonly Cidr[],
+): boolean => {
+  const socket = socketAddress === undefined ? undefined : ipBytes(socketAddress);
+  if (socket === undefined || forwardedFor === null || forwardedFor === undefined) return false;
+  if (trusted.some((t) => inCidr(socket, t))) return false;
+  return clientAddress(socketAddress, forwardedFor, trusted) !== undefined;
+};
+
+/**
  * Whether a trusted proxy says the client used plain http. Read only when the socket is a configured proxy. The header
  * may hold several values (repeated, or a chain that appends): `http` anywhere counts, because which one a chain means
  * is not known, and a client that adds its own only gets its own request refused.

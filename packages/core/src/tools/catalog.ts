@@ -11,7 +11,7 @@ import { defineOperation, type Operation } from '../extensions/manifest.ts';
 import { shapeResult } from '../output/result.ts';
 import { CACHE_MODEL } from '../query-cache.ts';
 import type { Pack } from '../registry.ts';
-import { defineStoreTool, type StoreCall } from '../store-tool.ts';
+import { defineStoreTool, LIMIT_COST, type StoreCall } from '../store-tool.ts';
 import type { ToolDefinition } from '../tool.ts';
 import {
   attempt,
@@ -137,6 +137,17 @@ export async function categoriesUnder(
   const inside = rows.filter((r) => roots.some((root) => underRoot(r['path'], root))).map((r) => r['id']);
   return ids.filter((id) => oneOf(asked, id) && inside.some((x) => String(x) === String(id)));
 }
+
+/**
+ * Whether this caller may not know of the category: then a search in it finds nothing, as with an id that does not
+ * exist, or it would say which of their products are also in a category of another website. One request with a limit,
+ * none without.
+ */
+export async function hiddenCategory(call: StoreCall, id: number | undefined): Promise<boolean> {
+  if (call.visible === undefined || id === undefined) return false;
+  return (await categoriesUnder(call, [id], call.visible.rootCategoryIds)).length === 0;
+}
+
 export const attribute: Operation = defineOperation(
   'catalog.attribute',
   { rest: 'GET /V1/products/attributes/{code}', params: { code: { type: 'string' } } },
@@ -152,6 +163,8 @@ const searchProducts = defineStoreTool({
   pack: 'catalog',
   storeScope: 'filter',
   cost: 1,
+  // One more for the category.
+  limitedCost: 2 + LIMIT_COST,
   needs: [products],
   input: {
     name: z.string().min(1).max(100).optional().describe('Part of the name'),
@@ -172,8 +185,9 @@ const searchProducts = defineStoreTool({
     updated_to: DATE,
     ...PAGE,
   },
-  handler: (args, call) => {
+  async handler(args, call) {
     const sites = call.visible?.websiteIds;
+    const nothing = await hiddenCategory(call, args.category_id);
     const values = {
       website_ids: sites,
       ...args,
@@ -188,6 +202,7 @@ const searchProducts = defineStoreTool({
       noun: 'products',
       op: products,
       args,
+      nothing,
       input: {
         fields: [
           'sku',

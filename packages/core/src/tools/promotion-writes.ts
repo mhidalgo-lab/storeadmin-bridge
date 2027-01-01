@@ -38,6 +38,8 @@ export const createCouponOperation: WriteOperation = defineWriteOperation({
 export const generateCouponsOperation: WriteOperation = defineWriteOperation({
   id: 'promotions.coupons.generate',
   write: 'POST /V1/coupons/generate',
+  // Codes are saved one by one.
+  inPieces: true,
   body: z.strictObject({
     couponSpec: z.strictObject({
       rule_id: z.number().int().positive(),

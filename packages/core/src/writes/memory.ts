@@ -178,7 +178,7 @@ export class MemoryWriteApprovals implements WriteApprovals {
     if (p === undefined || p.status !== 'approved') return 'not_approved';
     if (p.expiresAt <= now) return 'expired';
     if (p.fingerprint !== fingerprint) return 'mismatch';
-    // Intent is recorded before the claim takes effect: no record, no request.
+    // Intent is noted before the request is sent. A log that cannot be written does not stop it.
     this.#audit('write.intent', p);
     this.#pending.set(id, { ...p, status: 'executing' });
     return 'claimed';

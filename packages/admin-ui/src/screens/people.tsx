@@ -372,7 +372,7 @@ export function userDetailPage(props: UserDetailProps): string {
               action={base}
               csrf={csrf}
               id="disable"
-              warning="Disable this person. Their sessions end and their tokens stop working."
+              warning="Disable this person. Their sessions end, and their tokens and connected apps are revoked for good."
               submit="Disable"
             >
               <input type="hidden" name="disabled" value="true" />

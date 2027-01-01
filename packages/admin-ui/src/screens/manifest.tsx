@@ -51,7 +51,7 @@ export interface Inspection {
 }
 
 export interface ExtensionDiff {
-  /** Of a code extension: what of the extension as a whole is different. */
+  /** What of the extension as a whole is different. */
   readonly extension?: readonly string[];
   /** Of a code extension: what is different in full, as it was accepted and as it is deployed. */
   readonly values?: ReadonlyArray<{

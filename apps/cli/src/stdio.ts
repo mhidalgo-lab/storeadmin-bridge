@@ -85,12 +85,13 @@ export function createHost(given: Config, env: Env, logger: Logger, options: Hos
     available: options.extensions?.available ?? [],
     maxCost: limits.callBudget,
   });
-  // One person and one process: approved in the client, counted here, and noted in the log.
+  // One person and one process: approved in the client, counted here, and noted in the log. It is the only record of a
+  // change, so SAB_LOG_LEVEL does not silence it.
   const writes = config.connections.some((c) => c.writes !== undefined)
     ? new MemoryWriteApprovals({
         clock: systemClock,
         random: webCryptoRandom,
-        logger,
+        logger: logger.child({}, 'info'),
         dailyLimit: config.writeLimits.perDay,
         priceChangePct: config.writeLimits.priceChangePct,
       })
