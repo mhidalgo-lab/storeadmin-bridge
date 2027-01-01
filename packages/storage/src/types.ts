@@ -901,7 +901,7 @@ export interface Storage {
   readonly workspaces: {
     /** Refused (conflict) when the credential belongs to another store, or does not fit the mode. */
     create(
-      input: Omit<WorkspaceRecord, 'id' | 'createdAt'> & { quotas?: QuotaPatch<QuotaSettings> },
+      input: Omit<WorkspaceRecord, 'id' | 'createdAt'>,
       now: number,
       opts?: MutationOptions,
     ): Promise<WorkspaceRecord>;
@@ -924,6 +924,8 @@ export interface Storage {
         >
       > & {
         storeView?: string | null;
+        /** Field by field: absent keeps, `null` removes. */
+        quotas?: QuotaPatch<QuotaSettings>;
       },
       opts?: MutationOptions,
     ): Promise<WorkspaceRecord>;
