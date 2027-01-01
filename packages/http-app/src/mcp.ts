@@ -59,6 +59,7 @@ import { auditQuotaRefusal, openQuota, type QuotaGate } from './quotas.ts';
 import { LEFT_OUT } from './registries.ts';
 import { capResponse, failureBucket, parsePublicUrl } from './security.ts';
 import { type AppServices, WINDOW_MS } from './services.ts';
+import { taskAuditRow, taskView } from './tasks.ts';
 import { storageWriteApprovals } from './writes.ts';
 
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
@@ -221,6 +222,38 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
     return undefined;
   };
 
+  const writeSettings =
+    config.writes === undefined ? undefined : { experimental: config.writes.experimental === true };
+
+  /**
+   * The access behind a running task, read again as a request of its person would read it (ADR-0030). Undefined: it
+   * ended. Throws when it cannot be read.
+   */
+  const viewAgain = async (first: AccessRow, slug: string, caller: string) => {
+    const at = clock.now();
+    // By the token's own record: the access token of an app changes while its device stays.
+    const row = await storage.access(first.token.hash, slug, at);
+    if (row === undefined || row.token.id !== first.token.id || row.grant.id !== first.grant.id)
+      return undefined;
+    let access: ResolvedAccess;
+    try {
+      access = await resolveAccess(row, deps.keyring, at, writeSettings);
+    } catch (error) {
+      if (error instanceof ResolveError) return undefined;
+      throw error;
+    }
+    const { connection } = access;
+    if (storeUrlProblems(connection.url, config).length > 0) return undefined;
+    const toolset = new Toolset({
+      registry: await services.registries.for(
+        row.extensions.filter((e) => connection.extensions?.includes(e.extensionId)),
+      ),
+      stores: services.access.storesFor(connection, caller),
+      maxCost: config.limits.callBudget,
+    });
+    return taskView(row, access, toolset);
+  };
+
   return async (c: Context<{ Variables: AppVariables }>): Promise<Response> => {
     const req = c.req.raw;
     const slug = c.req.param('slug') ?? '';
@@ -327,12 +360,7 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
     let registry: ToolRegistry;
     let leftOut: Array<{ id: string; reason: string }>;
     try {
-      access = await resolveAccess(
-        row,
-        deps.keyring,
-        now,
-        config.writes === undefined ? undefined : { experimental: config.writes.experimental === true },
-      );
+      access = await resolveAccess(row, deps.keyring, now, writeSettings);
       if (storeUrlProblems(access.connection.url, config).length > 0)
         throw new ResolveError('invalid-connection', 'The store is outside this server’s policy.');
       const composed = await services.registries.compose(
@@ -435,6 +463,38 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
         : appendAudit(storage, logger, audit);
     };
     const telemetry = called === undefined ? undefined : deps.telemetry?.scope();
+    /** After the calls of this request: an export never delays one. A host that must wait for it is told so. */
+    const exportTelemetry = (): void => {
+      const exporting = telemetry?.done();
+      if (exporting === undefined) return;
+      try {
+        c.executionCtx.waitUntil(exporting);
+      } catch {
+        // no execution context
+      }
+    };
+    // Tasks (ADR-0030): bound to this person, token, grant, workspace and what they can reach now. What the work of one
+    // records is written when it ends, after this request.
+    let taskEnded: ToolCallEvent | undefined;
+    const who = row;
+    const tasks = deps.tasks?.forRequest({
+      person: access.userId,
+      key: JSON.stringify([access.userId, access.tokenId, access.workspaceId, row.grant.id]),
+      ...(await taskView(row, access, toolset)),
+      recheck: () => viewAgain(who, slug, callerKey),
+      onCreate: (work) =>
+        appendAudit(
+          storage,
+          logger,
+          taskAuditRow('create', work.tool, access, clock.now(), work.requestId, work.argNames),
+        ),
+      onCancel: (tool) =>
+        appendAudit(storage, logger, taskAuditRow('cancel', tool, access, clock.now(), requestId)),
+      onEnd: async () => {
+        if (taskEnded !== undefined) await endOfCall(taskEnded);
+        exportTelemetry();
+      },
+    });
     const handler = createMcpHandler(
       () =>
         buildMcpServer({
@@ -465,8 +525,11 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
             ...(quota?.allowed === true ? { quota: quota.status } : {}),
             ...services.access.callExtras(),
           }),
+          ...(tasks === undefined ? {} : { tasks: tasks.hosting }),
           onToolCall: (event) => {
-            pending.push(endOfCall(event));
+            // A task answers before its work ends: the event is written then, and not with this request.
+            if (tasks?.started() === true) taskEnded = event;
+            else pending.push(endOfCall(event));
           },
           ...(telemetry === undefined ? {} : { telemetry: telemetry.observer }),
           ...(quota?.allowed === false ? { callRefusal: { error: quota.error, requestId } } : {}),
@@ -515,16 +578,12 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
     } finally {
       // Every call has finished by now (its answer is read to the end): wait for its audit rows.
       await Promise.allSettled(pending);
-      // A message the SDK answered without running the tool reserved requests that nobody will make.
-      if (quota?.allowed === true) await quota.release();
-      // After the call: an export never delays it. A host that must wait for it is told so.
-      const exporting = telemetry?.done();
-      if (exporting !== undefined)
-        try {
-          c.executionCtx.waitUntil(exporting);
-        } catch {
-          // no execution context
-        }
+      // A task keeps its reservation and its telemetry until its work ends.
+      if (tasks?.started() !== true) {
+        // A message the SDK answered without running the tool reserved requests that nobody will make.
+        if (quota?.allowed === true) await quota.release();
+        exportTelemetry();
+      }
     }
     // A look at the store may go on after the answer.
     try {

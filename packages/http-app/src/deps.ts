@@ -12,6 +12,7 @@ import type {
   Logger,
   Random,
   SharedCacheTier,
+  TaskHost,
   TelemetrySource,
 } from '@storeadmin-bridge/core';
 import type { Storage } from '@storeadmin-bridge/storage';
@@ -127,6 +128,11 @@ export interface AppDeps {
   readonly sharedCache?: SharedCacheTier;
   /** The host is closing: stops looks at a store that no request waits for. */
   readonly stopping?: AbortSignal;
+  /**
+   * MCP Tasks (ADR-0030, experimental): only for a host whose process outlives a request (`serve` with `SAB_TASKS`).
+   * The host closes it. Absent: tasks are not offered.
+   */
+  readonly tasks?: TaskHost;
   /** Self-monitoring of the host (ADR-0029). Absent: nothing is recorded. */
   readonly telemetry?: TelemetrySource;
   /** A trusted proxy says the client used plain http. */

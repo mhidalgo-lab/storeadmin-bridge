@@ -1,0 +1,377 @@
+// SPDX-License-Identifier: Apache-2.0
+// MCP Tasks on the team server (ADR-0030): off unless the host gives a task host, bound to person, token and workspace,
+// ended with the access, charged and recorded when the work ends.
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { TasksClientExtension } from '@modelcontextprotocol/client/ext/tasks';
+import {
+  createLogger,
+  createTaskHost,
+  type FetchLike,
+  silentLogger,
+  systemClock,
+  type TaskHost,
+  type TaskLimits,
+  type TelemetrySource,
+} from '@storeadmin-bridge/core';
+import { afterEach, describe, expect, it } from 'vitest';
+import { CLAIMS } from '../../core/test/harness/extension.ts';
+import { shopData, shopHandler } from '../../core/test/harness/shop.ts';
+import { call, type Person, PUBLIC_URL, type TestApp, type TestOptions, testApp } from './helpers.ts';
+import { connectApp, SLUG, scene } from './oauth-harness.ts';
+
+const REPORT = { name: 'report_orders_at_risk', arguments: {} };
+const PACKS = ['orders', 'reports'];
+
+/** The invented shop, whose order searches wait while `held`, until they are released or their signal fires. */
+function heldShop() {
+  const answer = shopHandler(shopData());
+  const state = { held: false, waiting: 0, aborted: 0, release: () => {} };
+  let gate = new Promise<void>((resolve) => {
+    state.release = resolve;
+  });
+  const fetch: FetchLike = async (url, init) => {
+    const u = new URL(url);
+    if (state.held && u.pathname.endsWith('/orders')) {
+      state.waiting++;
+      await Promise.race([
+        gate,
+        new Promise((_, reject) =>
+          init.signal?.addEventListener('abort', () => {
+            state.aborted++;
+            reject(new DOMException('aborted', 'AbortError'));
+          }),
+        ),
+      ]);
+    }
+    const [status, body] = answer({
+      url,
+      method: init.method ?? 'GET',
+      path: u.pathname,
+      query: u.searchParams,
+      headers: new Headers(init.headers),
+      body: init.body === undefined ? undefined : JSON.parse(String(init.body)),
+    }) ?? [404, { message: 'Request does not match any route.' }];
+    return new Response(JSON.stringify(body), { status });
+  };
+  const again = () => {
+    state.release();
+    gate = new Promise<void>((resolve) => {
+      state.release = resolve;
+    });
+  };
+  return { state, fetch, again };
+}
+
+const opened: Array<{ t: TestApp; tasks?: TaskHost }> = [];
+afterEach(async () => {
+  for (const { t, tasks } of opened.splice(0)) {
+    await tasks?.close();
+    await t.close();
+  }
+});
+
+const host = (limits: Partial<TaskLimits> = {}) =>
+  createTaskHost({ logger: silentLogger, clock: systemClock, limits });
+
+async function app(options: TestOptions & { tasks?: TaskHost | false } = {}) {
+  const shop = heldShop();
+  const tasks = options.tasks === false ? undefined : (options.tasks ?? host());
+  const t = await testApp({
+    ...options,
+    deps: { fetch: shop.fetch, ...(tasks === undefined ? {} : { tasks }), ...options.deps },
+  });
+  opened.push({ t, ...(tasks === undefined ? {} : { tasks }) });
+  const person = async (slug = 'harbor') => {
+    const workspace = await t.addWorkspace(slug, { packs: PACKS });
+    return t.person(workspace, { packs: PACKS });
+  };
+  return { t, shop, tasks: tasks as TaskHost, person };
+}
+
+async function connect(t: TestApp, slug: string, token: string) {
+  const tasks = new TasksClientExtension();
+  const client = new Client(
+    { name: 'test', version: '0.0.0' },
+    { versionNegotiation: { mode: 'auto' }, extensions: [tasks] },
+  );
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`${PUBLIC_URL}/w/${slug}/mcp`), {
+      fetch: async (url, init) => t.app.request(String(url), init),
+      requestInit: { headers: { authorization: `Bearer ${token}` } },
+    }),
+  );
+  const start = async () => {
+    const outcome = await tasks.callTool(REPORT);
+    if (outcome.kind !== 'task') throw new Error(`expected a task: ${JSON.stringify(outcome)}`);
+    return outcome.task.taskId;
+  };
+  const done = async (id: string) =>
+    (await tasks.waitFor(id, { pollIntervalMs: 5 })) as unknown as {
+      status: string;
+      statusMessage: string;
+      result?: { isError?: boolean; content: Array<{ text: string }> };
+    };
+  return { client, tasks, start, done };
+}
+
+const of = (t: TestApp, me: Person, slug = me.workspace.slug) => connect(t, slug, me.token);
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until(ok: () => boolean | Promise<boolean>): Promise<void> {
+  for (let i = 0; i < 400 && !(await ok()); i++) await pause(5);
+  expect(await ok()).toBe(true);
+}
+const rows = async (t: TestApp) => (await t.audit()).filter((r) => r.kind === 'tool').reverse();
+const actions = async (t: TestApp) => (await rows(t)).map((r) => `${r.action}:${r.outcome}`);
+const usage = async (t: TestApp, me: Person) =>
+  (await t.storage.quotas.usage([me.grant.id], t.deps.clock.now())).get(me.grant.id);
+
+describe('without a task host', () => {
+  it('announces nothing and answers a client that could follow a task as before', async () => {
+    const a = await app({ tasks: false });
+    const me = await a.person();
+    const c = await of(a.t, me);
+    expect(c.client.getServerCapabilities()?.extensions).toBeUndefined();
+    expect((await c.tasks.callTool(REPORT)).kind).toBe('result');
+    await expect(c.tasks.get(crypto.randomUUID())).rejects.toThrow(/Method not found/i);
+    expect(await actions(a.t)).toEqual(['report_orders_at_risk:ok']);
+  });
+});
+
+describe('with a task host', () => {
+  it('records the start, and the call with its quota and telemetry once when the work ends', async () => {
+    let exported = 0;
+    const calls: string[] = [];
+    const telemetry: TelemetrySource = {
+      scope: () => ({
+        observer: { toolCall: (r) => void calls.push(r.tool) },
+        done: () => {
+          exported++;
+          return undefined;
+        },
+      }),
+    };
+    const a = await app({ deps: { telemetry } });
+    const me = await a.person();
+    await a.t.storage.workspaces.update(me.workspace.id, { quotas: { upstreamPerDay: 100 } });
+    const c = await of(a.t, me);
+    expect(c.client.getServerCapabilities()?.extensions).toHaveProperty('io.modelcontextprotocol/tasks');
+    a.shop.state.held = true;
+    const id = await c.start();
+    await until(() => a.shop.state.waiting > 0);
+    // Reserved, and nothing of the call written yet.
+    expect(await usage(a.t, me)).toMatchObject({ upstreamDay: 6 });
+    expect(await actions(a.t)).toEqual(['tasks.create.report_orders_at_risk:ok']);
+    expect([calls.length, exported]).toEqual([0, 0]);
+    a.shop.state.held = false;
+    a.shop.again();
+    const done = await c.done(id);
+    expect(done).toMatchObject({ status: 'completed' });
+    expect(done.result?.content[0]?.text).toContain('order(s) at risk');
+    await until(() => exported === 1);
+    expect(await actions(a.t)).toEqual(['tasks.create.report_orders_at_risk:ok', 'report_orders_at_risk:ok']);
+    const ended = (await rows(a.t))[1];
+    expect(ended?.upstreamRequests).toBeGreaterThan(0);
+    expect(await usage(a.t, me)).toMatchObject({ callsDay: 1, upstreamDay: ended?.upstreamRequests });
+    expect(calls).toEqual(['report_orders_at_risk']);
+  });
+
+  it('shows a task to its person, token and workspace only', async () => {
+    const a = await app();
+    const me = await a.person();
+    const mine = await of(a.t, me);
+    const id = await mine.start();
+    await mine.done(id);
+    const phone = await a.t.addToken(me.userId, me.workspace.id);
+    const other = await a.t.person(me.workspace, { packs: PACKS });
+    const cove = await a.t.addWorkspace('cove', { packs: PACKS });
+    await a.t.addGrant(cove.id, me.userId, { packs: PACKS });
+    const there = await a.t.addToken(me.userId, cove.id);
+    for (const c of [
+      await connect(a.t, 'harbor', phone.token),
+      await of(a.t, other),
+      await connect(a.t, 'cove', there.token),
+    ]) {
+      await expect(c.tasks.get(id)).rejects.toThrow(/Task not found/);
+      await expect(c.tasks.cancel(id)).rejects.toThrow(/Task not found/);
+    }
+    expect((await mine.tasks.get(id)).status).toBe('completed');
+  });
+
+  it('gives no result after an extension is taken from the grant', async () => {
+    const a = await app();
+    const me = await a.person();
+    await a.t.enableExtension(me.workspace.id, await a.t.addExtension(CLAIMS));
+    await a.t.storage.grants.update(me.grant.id, { extensions: ['acme-warranty'] });
+    const c = await of(a.t, me);
+    const id = await c.start();
+    await c.done(id);
+    expect((await c.tasks.get(id)).status).toBe('completed');
+    await a.t.storage.grants.update(me.grant.id, { extensions: [] });
+    await expect(c.tasks.get(id)).rejects.toThrow(/Task not found/);
+  });
+
+  it.each<[string, (t: TestApp, me: Person) => Promise<unknown>]>([
+    [
+      'a store limit',
+      (t, me) => t.storage.grants.update(me.grant.id, { storeLimit: { websites: ['base'], storeViews: [] } }),
+    ],
+    ['other packs of the grant', (t, me) => t.storage.grants.update(me.grant.id, { packs: ['orders'] })],
+    [
+      'customer data switched on',
+      async (t, me) => {
+        await t.storage.workspaces.update(me.workspace.id, { customerData: true });
+        await t.storage.grants.update(me.grant.id, { customerData: true });
+      },
+    ],
+    [
+      'another credential',
+      async (t, me) =>
+        t.storage.workspaces.update(me.workspace.id, {
+          credentialId: await t.addCredential(me.workspace.storeId),
+        }),
+    ],
+  ])('gives no result after %s', async (_name, change) => {
+    const a = await app();
+    const me = await a.person();
+    const c = await of(a.t, me);
+    const id = await c.start();
+    await c.done(id);
+    await change(a.t, me);
+    await expect(c.tasks.get(id)).rejects.toThrow(/Task not found/);
+  });
+
+  it('gives no result to a revoked token or a removed grant', async () => {
+    for (const end of [
+      (t: TestApp, me: Person) => t.storage.tokens.revoke(me.tokenId, t.deps.clock.now()),
+      (t: TestApp, me: Person) => t.storage.grants.delete(me.grant.id, t.deps.clock.now()),
+    ]) {
+      const a = await app();
+      const me = await a.person();
+      const c = await of(a.t, me);
+      const id = await c.start();
+      await c.done(id);
+      await end(a.t, me);
+      await expect(c.tasks.get(id)).rejects.toThrow();
+    }
+  });
+
+  it.each<[string, (t: TestApp, me: Person) => Promise<unknown>]>([
+    ['the token is revoked', (t, me) => t.storage.tokens.revoke(me.tokenId, t.deps.clock.now())],
+    ['the grant is removed', (t, me) => t.storage.grants.delete(me.grant.id, t.deps.clock.now())],
+    ['the person is disabled', (t, me) => t.storage.users.update(me.userId, { disabledAt: 1 })],
+    ['the packs change', (t, me) => t.storage.grants.update(me.grant.id, { packs: ['orders'] })],
+  ])('stops running work when %s, and records it', async (_name, change) => {
+    const a = await app({ tasks: host({ recheckMs: 10 }) });
+    const me = await a.person();
+    const c = await of(a.t, me);
+    a.shop.state.held = true;
+    await c.start();
+    await until(() => a.shop.state.waiting > 0);
+    await change(a.t, me);
+    await until(async () => (await actions(a.t)).includes('report_orders_at_risk:error'));
+    expect(a.shop.state.aborted).toBeGreaterThan(0);
+  });
+
+  it('cancels the requests to the store, and records the cancel and the call', async () => {
+    const a = await app();
+    const me = await a.person();
+    await a.t.storage.workspaces.update(me.workspace.id, { quotas: { upstreamPerDay: 100 } });
+    const c = await of(a.t, me);
+    a.shop.state.held = true;
+    const id = await c.start();
+    await until(() => a.shop.state.waiting > 0);
+    await c.tasks.cancel(id);
+    await until(async () => (await rows(a.t)).length === 3);
+    expect(a.shop.state.aborted).toBe(a.shop.state.waiting);
+    expect((await actions(a.t)).sort()).toEqual([
+      'report_orders_at_risk:error',
+      'tasks.cancel.report_orders_at_risk:ok',
+      'tasks.create.report_orders_at_risk:ok',
+    ]);
+    const ended = (await rows(a.t)).find((r) => r.action === 'report_orders_at_risk');
+    expect(await usage(a.t, me)).toMatchObject({ upstreamDay: ended?.upstreamRequests });
+  });
+
+  it('records and settles running work when the host closes', async () => {
+    const a = await app();
+    const me = await a.person();
+    await a.t.storage.workspaces.update(me.workspace.id, { quotas: { upstreamPerDay: 100 } });
+    const c = await of(a.t, me);
+    a.shop.state.held = true;
+    await c.start();
+    await until(() => a.shop.state.waiting > 0);
+    await a.tasks.close();
+    expect(await actions(a.t)).toEqual([
+      'tasks.create.report_orders_at_risk:ok',
+      'report_orders_at_risk:error',
+    ]);
+    expect((await usage(a.t, me))?.upstreamDay).toBe((await rows(a.t))[1]?.upstreamRequests);
+  });
+
+  it('refuses over the limit as a call that ran nothing', async () => {
+    const a = await app({ tasks: host({ runningPerPerson: 1 }) });
+    const me = await a.person();
+    await a.t.storage.workspaces.update(me.workspace.id, { quotas: { upstreamPerDay: 100 } });
+    const c = await of(a.t, me);
+    a.shop.state.held = true;
+    await c.start();
+    await until(() => a.shop.state.waiting > 0);
+    const refused = await c.tasks.callTool(REPORT);
+    expect(JSON.stringify(refused)).toContain('SAB_RATE_LIMITED');
+    expect(await actions(a.t)).toContain('report_orders_at_risk:refused');
+    // The first still holds its reservation, the refused one gave its own back.
+    expect(await usage(a.t, me)).toMatchObject({ upstreamDay: 6 });
+  });
+
+  it('writes no result to the database or the log', async () => {
+    const a = await app();
+    const me = await a.person();
+    const c = await of(a.t, me);
+    const done = await c.done(await c.start());
+    expect(done.result?.content[0]?.text).toContain('000000001');
+    const seen = JSON.stringify(await a.t.audit()) + a.t.logs.join('\n');
+    expect(seen).not.toContain('000000001');
+  });
+
+  it('does not make a task of a call that a quota refused', async () => {
+    const a = await app();
+    const me = await a.person();
+    await a.t.storage.workspaces.update(me.workspace.id, { quotas: { upstreamPerDay: 1 } });
+    const c = await of(a.t, me);
+    expect(JSON.stringify(await c.tasks.callTool(REPORT))).toContain('SAB_QUOTA_EXCEEDED');
+    expect(await actions(a.t)).toEqual(['report_orders_at_risk:refused']);
+  });
+
+  it('answers a client without the extension, and one of 2025, as before', async () => {
+    const a = await app();
+    const me = await a.person();
+    const res = await a.t.post('harbor', me.token, call(REPORT.name));
+    expect(await res.text()).toContain('order(s) at risk');
+    expect(await actions(a.t)).toEqual(['report_orders_at_risk:ok']);
+  });
+});
+
+describe('a task of an app', () => {
+  it('goes on when the access token it started with ends, because the device is what is checked', async () => {
+    const shop = heldShop();
+    const logger = createLogger({ sink: () => {} });
+    const tasks = createTaskHost({ logger, limits: { recheckMs: 10 } });
+    const s = await scene({ deps: { fetch: shop.fetch, tasks } });
+    opened.push({ t: s.p, tasks });
+    await s.p.storage.workspaces.update(s.workspace.id, { packs: PACKS });
+    const [grant] = (await s.p.storage.grants.list({ userId: s.userId, limit: 1 })).items;
+    await s.p.storage.grants.update(grant?.id ?? '', { packs: PACKS });
+    const first = await connectApp(s);
+    const c = await connect(s.p, SLUG, first.access);
+    shop.state.held = true;
+    const id = await c.start();
+    await until(() => shop.state.waiting > 0);
+    s.p.advance(3_600_001);
+    await pause(50);
+    expect(shop.state.aborted).toBe(0);
+    shop.state.held = false;
+    shop.again();
+    await until(async () => (await actions(s.p)).includes('report_orders_at_risk:ok'));
+    await expect(c.tasks.get(id)).rejects.toThrow();
+  });
+});
