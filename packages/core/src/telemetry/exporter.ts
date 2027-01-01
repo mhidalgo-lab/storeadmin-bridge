@@ -49,6 +49,8 @@ export interface OtlpExporter {
   flush(): Promise<void>;
   /** Something was recorded since the last export started. */
   pending(): boolean;
+  /** Ends the export in progress and sends nothing more: for a process that stops and cannot wait. */
+  abort(): void;
 }
 
 export const MAX_QUEUED_SPANS = 2_000;
@@ -146,6 +148,8 @@ export function createOtlpExporter(options: OtlpExporterOptions): OtlpExporter {
   let dirty = false;
   let since = clock.now();
   let sending: Promise<void> | undefined;
+  let stopped = false;
+  const inFlight = new Set<AbortController>();
 
   function observe(instrument: Instrument, attributes: Attributes, value: number): void {
     const key = `${instrument.name}|${attributes.map(([, v]) => v).join('|')}`;
@@ -318,9 +322,14 @@ export function createOtlpExporter(options: OtlpExporterOptions): OtlpExporter {
   async function send(signal: TelemetrySignal, document: unknown, items: number, drops = 0): Promise<void> {
     // Cumulative points that are lost go out again with the next export; spans and log records do not.
     const lost = signal === 'metrics' && !delta ? 0 : items;
+    if (stopped) {
+      tally.dropped += lost;
+      return;
+    }
     let problem: number | string;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), settings.timeoutMs);
+    inFlight.add(controller);
     try {
       const body = JSON.stringify(document);
       if (new TextEncoder().encode(body).byteLength > MAX_EXPORT_BYTES) problem = 'too large';
@@ -347,6 +356,7 @@ export function createOtlpExporter(options: OtlpExporterOptions): OtlpExporter {
       problem = controller.signal.aborted ? 'timeout' : 'network';
     } finally {
       clearTimeout(timer);
+      inFlight.delete(controller);
     }
     tally.dropped += lost;
     tally.reported -= drops;
@@ -408,6 +418,10 @@ export function createOtlpExporter(options: OtlpExporterOptions): OtlpExporter {
       },
     },
     pending: () => spans.length > 0 || logs.length > 0 || dirty,
+    abort() {
+      stopped = true;
+      for (const controller of inFlight) controller.abort();
+    },
     flush() {
       if (sending !== undefined) return sending;
       sending = drain()

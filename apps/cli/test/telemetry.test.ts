@@ -9,13 +9,14 @@ import { fileURLToPath } from 'node:url';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { generateMasterKey } from '@storeadmin-bridge/auth';
-import { createLogger } from '@storeadmin-bridge/core';
+import { createLogger, parseTelemetrySettings, type TelemetrySettings } from '@storeadmin-bridge/core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { shopData, shopHandler } from '../../../packages/core/test/harness/shop.ts';
 import { ConfigError, loadConfig } from '../src/config.ts';
 import { main } from '../src/main.ts';
 import { parseServeEnv } from '../src/serve/env.ts';
 import { startServe } from '../src/serve/index.ts';
+import { startProcessTelemetry } from '../src/telemetry.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sab-otel-'));
 let shop: Server;
@@ -119,6 +120,68 @@ describe('telemetry settings of the CLI', () => {
         expect(start).toThrow(ConfigError);
         expect(start).not.toThrow(/SENTINEL/);
       }
+  });
+
+  it('refuse headers that a proxy of the environment would read', () => {
+    const on = { SAB_OTEL: 'true', SAB_OTEL_ENDPOINT: 'http://127.0.0.1:4318' };
+    const keyed = { ...on, SAB_OTEL_HEADERS: 'x-api-key=SENTINEL' };
+    const proxy = { NODE_USE_ENV_PROXY: '1', HTTP_PROXY: 'http://proxy.example.test:3128' };
+    for (const start of [
+      () => loadConfig({ ...base, ...keyed, ...proxy }),
+      () => parseServeEnv({ ...serveBase, ...keyed, ...proxy }),
+    ]) {
+      expect(start).toThrow(/NO_PROXY/);
+      expect(start).toThrow(ConfigError);
+      expect(start).not.toThrow(/SENTINEL/);
+    }
+    for (const fine of [
+      { ...on, ...proxy },
+      { ...keyed, ...proxy, NO_PROXY: '127.0.0.1' },
+      { ...keyed, HTTP_PROXY: proxy.HTTP_PROXY },
+      { ...keyed, ...proxy, SAB_OTEL_ENDPOINT: 'https://collector.example.test' },
+    ])
+      expect(loadConfig({ ...base, ...fine })).toHaveProperty('telemetry');
+  });
+
+  it('gives up on a hung collector for good when the process stops', async () => {
+    const settings = parseTelemetrySettings({
+      SAB_OTEL: 'true',
+      SAB_OTEL_ENDPOINT: 'https://collector.example.test',
+      SAB_OTEL_SIGNALS: 'traces',
+      SAB_OTEL_TIMEOUT_MS: '100',
+    });
+    let sent = 0;
+    let aborted = 0;
+    // Answers nothing, until the request is given up.
+    const hung = (_url: string, init: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        sent++;
+        init.signal?.addEventListener('abort', () => {
+          aborted++;
+          reject(new Error('aborted'));
+        });
+      });
+    const telemetry = startProcessTelemetry(settings as TelemetrySettings, {
+      host: 'serve',
+      logger: createLogger({ sink: () => {} }),
+      fetch: hung,
+    });
+    // Five batches.
+    for (let i = 0; i < 1000; i++)
+      telemetry.observer.toolCall({
+        tool: 'whoami',
+        pack: 'core',
+        outcome: 'ok',
+        errorCode: null,
+        startedAt: 0,
+        endedAt: 1,
+        budgetUsed: 0,
+        budgetLimit: 1,
+        upstream: [],
+      });
+    await telemetry.shutdown();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect([sent, aborted]).toEqual([1, 1]);
   });
 
   it('are never printed by doctor', async () => {

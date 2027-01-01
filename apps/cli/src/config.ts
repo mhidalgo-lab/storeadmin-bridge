@@ -33,6 +33,7 @@ import {
 } from '@storeadmin-bridge/core';
 import { parseDocument, visit } from 'yaml';
 import { type Binding, Keychain, KeychainError, releaseFor, type StoredSignIn } from './keychain/keychain.ts';
+import { proxied } from './proxy.ts';
 
 export class ConfigError extends Error {
   constructor(message: string) {
@@ -609,7 +610,12 @@ function fromFile(
 /** Absent: telemetry is off. The messages name the setting, never its value. */
 export function telemetryFrom(env: Env): TelemetrySettings | undefined {
   try {
-    return parseTelemetrySettings(env);
+    const settings = parseTelemetrySettings(env);
+    if (settings !== undefined && settings.headers.length > 0 && proxied(settings.endpoint, env))
+      throw new ConfigError(
+        'A proxy of the environment would get SAB_OTEL_HEADERS in clear text. Use an https SAB_OTEL_ENDPOINT, or name its host in NO_PROXY.',
+      );
+    return settings;
   } catch (error) {
     if (error instanceof TelemetryConfigError) throw new ConfigError(error.message);
     throw error;

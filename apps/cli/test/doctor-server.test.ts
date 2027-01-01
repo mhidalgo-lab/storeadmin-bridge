@@ -17,7 +17,8 @@ import { createLogger, webCryptoRandom } from '@storeadmin-bridge/core';
 import { newId } from '@storeadmin-bridge/storage';
 import { openSqliteStorage } from '@storeadmin-bridge/storage-sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { checkServer, parseServerAddress, proxied } from '../src/checks/server.ts';
+import { checkServer, parseServerAddress } from '../src/checks/server.ts';
+import { proxied } from '../src/proxy.ts';
 import { type ServeHandle, startServe } from '../src/serve/index.ts';
 import { cli } from './cli-run.ts';
 

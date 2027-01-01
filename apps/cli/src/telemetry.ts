@@ -49,7 +49,11 @@ export function startProcessTelemetry(
           // The second export takes what arrived while the first one ran.
           exporter.flush().then(() => (exporter.pending() ? exporter.flush() : undefined)),
           new Promise<void>((resolve) => {
-            deadline = setTimeout(resolve, settings.timeoutMs);
+            deadline = setTimeout(() => {
+              // Without this a hung collector holds the process for one time limit per batch.
+              exporter.abort();
+              resolve();
+            }, settings.timeoutMs);
           }),
         ]);
         clearTimeout(deadline);

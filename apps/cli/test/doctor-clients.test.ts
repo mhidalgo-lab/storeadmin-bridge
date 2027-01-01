@@ -384,6 +384,37 @@ describe('entries and places', () => {
     expect(entryKind({ url: 'https://mcp.example.com/mcp' })).toBeUndefined();
   });
 
+  it('checks the telemetry settings as the server does, and warns about headers in the file', () => {
+    const base = { SAB_URL: URL_, SAB_BEARER_TOKEN: 'keychain:a' };
+    const said = (env: Record<string, string>) =>
+      checkEntry(local({ ...base, ...env }), 'local server', 'cursor', []);
+    const on = { SAB_OTEL: 'true', SAB_OTEL_ENDPOINT: 'https://collector.example.test' };
+
+    const literal = said({ ...on, SAB_OTEL_HEADERS: 'x-api-key=SENTINEL' });
+    expect(literal).toEqual([expect.objectContaining({ level: 'warning' })]);
+    expect(literal[0]?.message).toContain('SAB_OTEL_HEADERS');
+    expect(JSON.stringify(literal)).not.toMatch(/SENTINEL|keychain:/);
+    expect(said({ ...on, SAB_OTEL_HEADERS: 'keychain:otel' })).toEqual([
+      expect.objectContaining({ level: 'problem' }),
+    ]);
+    expect(said({ ...on, SAB_OTEL_HEADERS: ref('env:OTEL') })).toEqual([]);
+    expect(said({ SAB_OTEL: 'true', SAB_OTEL_ENDPOINT: ref('env:COLLECTOR') })).toEqual([]);
+
+    for (const [env, name] of [
+      [{ SAB_OTEL: 'SENTINEL' }, 'SAB_OTEL'],
+      [{ SAB_OTEL: 'true' }, 'SAB_OTEL_ENDPOINT'],
+      [{ ...on, SAB_OTEL_ENDPOINT: 'http://SENTINEL.example.test' }, 'SAB_OTEL_ENDPOINT'],
+      [{ ...on, SAB_OTEL_SIGNALS: 'SENTINEL' }, 'SAB_OTEL_SIGNALS'],
+      [{ ...on, SAB_OTEL_TIMEOUT_MS: '1' }, 'SAB_OTEL_TIMEOUT_MS'],
+      [{ ...on, SAB_OTEL_SERVICE_NAME: 'SENTINEL name' }, 'SAB_OTEL_SERVICE_NAME'],
+    ] as const) {
+      const found = said(env);
+      expect(found, name).toEqual([expect.objectContaining({ level: 'problem' })]);
+      expect(found[0]?.message).toContain(name);
+      expect(found[0]?.message).not.toContain('SENTINEL');
+    }
+  });
+
   it('lists deprecated settings from the data it is given', () => {
     const entry = local({ SAB_URL: URL_, SAB_BEARER_TOKEN: 'keychain:a', SAB_OLD: '1' });
     expect(checkEntry(entry, 'local server', 'cursor', [{ name: 'SAB_OLD', instead: 'SAB_NEW' }])).toEqual([
