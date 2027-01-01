@@ -969,7 +969,11 @@ export interface Storage {
     recordCode(
       inputs: ReadonlyArray<Omit<ExtensionVersionRecord, 'installedAt' | 'installedBy' | 'kind'>>,
       now: number,
+      /** `restore`: writes back what was removed, and leaves the number that a record shows. */
+      opts?: { readonly restore?: boolean },
     ): Promise<RecordedCode>;
+    /** Whether the id was ever recorded as code, also when no record of it is left. */
+    wasCode(extensionId: string): Promise<boolean>;
     byDigest(digest: string): Promise<ExtensionVersionRecord | undefined>;
     /** Those that are installed, in any order: at most as many as one workspace may have on. */
     byDigests(digests: readonly string[]): Promise<readonly ExtensionVersionRecord[]>;

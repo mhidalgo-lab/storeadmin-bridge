@@ -565,7 +565,14 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
       if (!res?.changes) conflict('the id is of a code extension');
       return (await extensions.byDigest(input.digest)) as ExtensionVersionRecord;
     },
-    async recordCode(inputs, now) {
+    async wasCode(extensionId) {
+      const rows = await driver.all({
+        sql: 'SELECT 1 FROM code_extension_releases WHERE extension_id = ? LIMIT 1',
+        params: [extensionId],
+      });
+      return rows.length > 0;
+    },
+    async recordCode(inputs, now, opts) {
       if (inputs.length === 0) return 'known';
       for (const input of inputs) checkVersion(input);
       const all = JSON.stringify(
@@ -595,9 +602,11 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
             return { ...at, problem: 'version-changed' as const };
         }
         // Also a record that still shows another number of the same declaration: it shows the last one deployed.
+        // Not when restoring: an older instance would set the number back.
         return inputs.filter((i) => {
-          const version = rows.find((r) => r['what'] === 'code' && r['digest'] === i.digest);
-          return !has('release', i, 'version') || version?.['version'] !== i.version;
+          const version = rows.find((r) => r['what'] === 'code' && r['digest'] === i.digest)?.['version'];
+          const stale = opts?.restore === true ? version === undefined : version !== i.version;
+          return !has('release', i, 'version') || stale;
         });
       };
       const missing = await look();
@@ -641,10 +650,14 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
               },
               added,
             ),
-            {
-              sql: `UPDATE extension_versions SET version = ? WHERE digest = ? AND kind = 'code' AND ${fits.sql}`,
-              params: [i.version, i.digest, ...fits.params],
-            },
+            ...(opts?.restore === true
+              ? []
+              : [
+                  {
+                    sql: `UPDATE extension_versions SET version = ? WHERE digest = ? AND kind = 'code' AND ${fits.sql}`,
+                    params: [i.version, i.digest, ...fits.params],
+                  },
+                ]),
           ];
         }),
       );

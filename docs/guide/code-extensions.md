@@ -138,6 +138,8 @@ the declaration needs a new version number, or the start stops. A change of code
 `admin` on the database loads the modules only for the `extension` commands, so a broken one does not stop you from revoking a
 token. Without `SAB_CODE_EXTENSIONS` there it cannot say what the server has deployed.
 
+An id that was once a code extension stays code for good: no manifest can take it, also after its record was removed.
+
 While an old and a new deployment run side by side, each serves only what it has and the workspace accepted, so a workspace may
 lose the tools on one of them for a moment.
 
