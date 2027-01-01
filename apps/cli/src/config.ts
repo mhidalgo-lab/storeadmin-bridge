@@ -473,6 +473,12 @@ export const CODE_FILE_RE = /\.[mc]?[jt]s$/;
 const ONLY_FILE_RE = /\.(?:[mc]?ts|[mc]js)$/;
 /** An npm package, or a path inside one. */
 export const PACKAGE_RE = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*(?:\/[\w.-]+)*$/;
+/**
+ * A path that means the same wherever the server is started. On Windows `\x\y` is absolute for Node, and is on the
+ * drive of the working folder.
+ */
+export const isFullPath = (path: string, platform: NodeJS.Platform = process.platform): boolean =>
+  platform === 'win32' ? /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(path) : isAbsolute(path);
 const isPath = (name: string): boolean => /^\.{1,2}(?:[\\/]|$)/.test(name) || isAbsolute(name);
 
 /** Whether a name can only mean a file. */
@@ -502,7 +508,7 @@ export const codeExtensionsFromEnv = (written: string): string[] =>
     .map((e) => e.trim())
     .filter((e) => e !== '')
     .map((e) => {
-      if (!isAbsolute(e) || !CODE_FILE_RE.test(e))
+      if (!isFullPath(e) || !CODE_FILE_RE.test(e))
         throw new ConfigError(
           'SAB_CODE_EXTENSIONS takes full paths of .ts or .js files only: anything else would be looked up in the folder the server is started in, which can be a project that somebody else wrote. A relative path or a package goes in code_extensions of a SAB_CONFIG file.',
         );
@@ -583,7 +589,7 @@ function fromFile(path: string, env: Env, used: Set<string>, refs: References): 
     'connections',
   ]);
   // The same folder that a client starts the server in would say where the code is.
-  if (root['code_extensions'] !== undefined && !isAbsolute(path))
+  if (root['code_extensions'] !== undefined && !isFullPath(path))
     throw new ConfigError('With code_extensions, SAB_CONFIG must be a full path.');
   const codeBase = dirname(resolve(path));
   const codeExtensions = (

@@ -12,7 +12,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { checkEntry } from '../src/checks/entries.ts';
-import { ConfigError, loadConfig } from '../src/config.ts';
+import { ConfigError, isFullPath, loadConfig } from '../src/config.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sab-code-'));
 const write = (name: string, text: string): string => {
@@ -135,6 +135,14 @@ describe('the setting', () => {
     },
   );
 
+  it('counts a Windows path as full only with its drive or server', () => {
+    for (const path of ['C:\\x\\a.ts', 'c:/x/a.ts', '\\\\server\\share\\a.ts'])
+      expect(isFullPath(path, 'win32')).toBe(true);
+    // All of these are on the drive, or in the folder, that the server is started in.
+    for (const path of ['\\x\\a.ts', '/x/a.ts', 'C:a.ts', 'a.ts'])
+      expect(isFullPath(path, 'win32')).toBe(false);
+  });
+
   const a = 'connections:\n  a: { url: https://a.example.com, admin: { username: jane } }\n';
 
   it('takes packages from the file, also those that end in .js', () => {
@@ -197,6 +205,21 @@ describe('a code extension over stdio', () => {
     expect(lines.length).toBeGreaterThan(0);
     for (const line of lines) expect(JSON.parse(line)).toHaveProperty('jsonrpc', '2.0');
     expect(raw.stderr).toContain('SAID-ON-LOAD');
+  });
+
+  it('ends without the words of an error that nobody caught', () => {
+    const thrower = write(
+      'thrower.ts',
+      source(
+        'acme-thrower',
+        "setTimeout(() => { throw new TypeError(['jane', 'example.com'].join('@')); }, 0);",
+      ),
+    );
+    const r = start({ SAB_CODE_EXTENSIONS: thrower });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('TypeError');
+    expect(r.stderr).toContain('thrower.ts');
+    expect(r.stderr).not.toContain('jane@example.com');
   });
 
   it('comes from a package, found from the folder of the configuration', async () => {

@@ -63,6 +63,13 @@ function prepare(): void {
   process.on('unhandledRejection', (reason) => {
     logger.error('a promise was rejected and nobody waited for it', { reason: describeThrown(reason) });
   });
+  // Thrown from a timer, say. Node would print its words, which may be a customer's, and end: here it only ends.
+  process.on('uncaughtException', (error) => {
+    // Our own messages about a wrong setting hold no data.
+    const reason = error instanceof ConfigError ? error.message : describeThrown(error);
+    logger.error('an error that nobody caught ended the server', { reason });
+    process.exit(1);
+  });
 }
 
 /** The kind of an error, without its words: they could hold anything of the environment. */
