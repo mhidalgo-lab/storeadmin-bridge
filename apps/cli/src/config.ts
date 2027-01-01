@@ -469,14 +469,19 @@ export const extensionsFromEnv = (written: string): ExtensionRef[] =>
 
 /** A file of code, by how it ends. A manifest never ends like this. */
 export const CODE_FILE_RE = /\.[mc]?[jt]s$/;
+/** Also without `./` this is a file: no package is named like this. One that ends in `.js` can be (`chart.js`). */
+const ONLY_FILE_RE = /\.(?:[mc]?ts|[mc]js)$/;
 /** An npm package, or a path inside one. */
-const PACKAGE_RE = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*(?:\/[\w.-]+)*$/;
+export const PACKAGE_RE = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*(?:\/[\w.-]+)*$/;
 const isPath = (name: string): boolean => /^\.{1,2}(?:[\\/]|$)/.test(name) || isAbsolute(name);
 
-/** The path of a file, or the name of a package: the loader tells them apart the same way. */
+/** Whether a name can only mean a file. */
+export const isCodePath = (name: string): boolean => isPath(name) || ONLY_FILE_RE.test(name);
+
+/** An entry of `code_extensions`: the full path of a file, looked up from `base`, or the name of a package. */
 export function codeExtensionRef(where: string, written: string, base: string): string {
   const name = written.trim();
-  if (isPath(name) || CODE_FILE_RE.test(name)) {
+  if (isCodePath(name)) {
     if (!CODE_FILE_RE.test(name)) throw new ConfigError(`${where}: name the file itself, such as ./acme.ts.`);
     return resolve(base, name);
   }
@@ -486,6 +491,23 @@ export function codeExtensionRef(where: string, written: string, base: string): 
     throw new ConfigError(`${where} must hold paths of .ts or .js files, or names of packages.`);
   return name;
 }
+
+/**
+ * The files that `SAB_CODE_EXTENSIONS` names. Full paths only: many clients start the server in the folder of the project
+ * that is open, and a relative path or a name of a package would let that project say which code runs.
+ */
+export const codeExtensionsFromEnv = (written: string): string[] =>
+  written
+    .split(',')
+    .map((e) => e.trim())
+    .filter((e) => e !== '')
+    .map((e) => {
+      if (!isAbsolute(e) || !CODE_FILE_RE.test(e))
+        throw new ConfigError(
+          'SAB_CODE_EXTENSIONS takes full paths of .ts or .js files only: anything else would be looked up in the folder the server is started in, which can be a project that somebody else wrote. A relative path or a package goes in code_extensions of a SAB_CONFIG file.',
+        );
+      return resolve(e);
+    });
 
 type Fields = Readonly<Record<string, unknown>>;
 
@@ -560,6 +582,9 @@ function fromFile(path: string, env: Env, used: Set<string>, refs: References): 
     'code_extensions',
     'connections',
   ]);
+  // The same folder that a client starts the server in would say where the code is.
+  if (root['code_extensions'] !== undefined && !isAbsolute(path))
+    throw new ConfigError('With code_extensions, SAB_CONFIG must be a full path.');
   const codeBase = dirname(resolve(path));
   const codeExtensions = (
     names('code_extensions', root['code_extensions'], 'paths of files or names of packages') ?? []
@@ -682,12 +707,9 @@ export function loadConfig(env: Env, keychain: Keychain = new Keychain()): Confi
   } else {
     const connections = fromEnv(env, refs);
     const extensions = present(env['SAB_EXTENSIONS']) ? extensionsFromEnv(env['SAB_EXTENSIONS']) : [];
-    // The folder that the server is started in.
-    const codeBase = resolve('.');
-    const codeExtensions = (env['SAB_CODE_EXTENSIONS'] ?? '')
-      .split(',')
-      .filter((e) => e.trim() !== '')
-      .map((e) => codeExtensionRef('SAB_CODE_EXTENSIONS', e, codeBase));
+    const codeExtensions = codeExtensionsFromEnv(env['SAB_CODE_EXTENSIONS'] ?? '');
+    // Nothing is looked up from it: every entry is a full path.
+    const codeBase = resolve('/');
     stores = { connections, extensions, codeExtensions, codeBase, defaultConnection: connections[0]?.name };
   }
   const known = new Set<string>([...ENV_KEYS, ...used]);

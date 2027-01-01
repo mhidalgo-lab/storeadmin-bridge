@@ -4,10 +4,16 @@
 import { Console } from 'node:console';
 import { existsSync } from 'node:fs';
 import { registerHooks, syncBuiltinESMExports } from 'node:module';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { type CodeCheck, createLogger, parseCodeExtension, redact } from '@storeadmin-bridge/core';
-import { CODE_FILE_RE, ConfigError } from '../config.ts';
+import {
+  type CodeCheck,
+  createLogger,
+  describeThrown,
+  parseCodeExtension,
+  redact,
+} from '@storeadmin-bridge/core';
+import { ConfigError } from '../config.ts';
 
 const SDK = 'storeadmin-bridge/sdk';
 const PACKAGE = 'sab-code-package:';
@@ -55,13 +61,7 @@ function prepare(): void {
   // A promise that an extension leaves behind must not end the server.
   const logger = createLogger({ level: 'error' });
   process.on('unhandledRejection', (reason) => {
-    let what = '(a value that cannot be shown)';
-    try {
-      what = String(reason).slice(0, 500);
-    } catch {
-      // Anything can be thrown.
-    }
-    logger.error('a promise was rejected and nobody waited for it', { reason: what });
+    logger.error('a promise was rejected and nobody waited for it', { reason: describeThrown(reason) });
   });
 }
 
@@ -85,12 +85,19 @@ export type OpenedCode =
       /** Why it could not be loaded: its kind, and for a person at a terminal its words. */
       readonly kind: string;
       readonly detail: string;
+      /** What to do, in our words. */
+      readonly hint?: string;
     };
+
+const COMMONJS_RE = /^(?:Cannot use import statement outside a module|Unexpected token 'export')/;
+const COMMONJS_HINT =
+  'Node read it as CommonJS: name it .mts (or .mjs), or put "type": "module" in the package.json next to it.';
 
 /** Evaluates a module, which runs it, and checks its default export. `ref`: a full path or the name of a package. */
 export async function openCode(ref: string, base: string): Promise<OpenedCode> {
   prepare();
-  const isFile = CODE_FILE_RE.test(ref);
+  // A file has its full path by now; anything else is the name of a package.
+  const isFile = isAbsolute(ref);
   let specifier: string;
   if (isFile) specifier = pathToFileURL(ref).href;
   else {
@@ -107,7 +114,8 @@ export async function openCode(ref: string, base: string): Promise<OpenedCode> {
     } catch {
       // Its kind is said all the same.
     }
-    return { kind: kindOf(error), detail };
+    const commonjs = error instanceof SyntaxError && COMMONJS_RE.test(detail);
+    return { kind: kindOf(error), detail, ...(commonjs ? { hint: COMMONJS_HINT } : {}) };
   }
   const url = isFile ? specifier : packages.get(specifier)?.url;
   const file = url?.startsWith('file:') ? fileURLToPath(url) : ref;
@@ -120,7 +128,7 @@ export async function loadCodeExtension(ref: string, base: string) {
   const opened = await openCode(ref, base);
   if ('kind' in opened)
     throw new ConfigError(
-      `${where} cannot be loaded (${opened.kind}). "storeadmin-bridge extension check <it> --run-code" shows why.`,
+      `${where} cannot be loaded (${opened.kind}). ${opened.hint ?? '"storeadmin-bridge extension check <it> --run-code" shows why.'}`,
     );
   const { extension, errors } = opened;
   if (extension === undefined)

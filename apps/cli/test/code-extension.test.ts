@@ -6,11 +6,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { checkEntry } from '../src/checks/entries.ts';
 import { ConfigError, loadConfig } from '../src/config.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sab-code-'));
@@ -122,41 +123,62 @@ const text = (r: { content: unknown }) =>
 describe('the setting', () => {
   const base = { SAB_URL: 'https://store.example.com', SAB_BEARER_TOKEN: 't' };
 
-  it('takes files from the working folder and names of packages', () => {
-    const c = loadConfig({ ...base, SAB_CODE_EXTENSIONS: './a.ts, /x/b.mjs, sab-acme, @acme/sab/notes' });
-    expect(c.codeExtensions).toEqual([
-      join(process.cwd(), 'a.ts'),
-      '/x/b.mjs',
+  it('takes full paths of files from the environment', () => {
+    const c = loadConfig({ ...base, SAB_CODE_EXTENSIONS: ` ${join(dir, 'a.ts')}, ${join(dir, 'b.mjs')}` });
+    expect(c.codeExtensions).toEqual([join(dir, 'a.ts'), join(dir, 'b.mjs')]);
+  });
+
+  it.each(['./a.ts', '../a.ts', 'a.ts', 'sab-acme', '@acme/sab', join(dir, 'folder'), join(dir, 'a.yaml')])(
+    'refuses %s in the environment, and points to SAB_CONFIG',
+    (value) => {
+      expect(() => loadConfig({ ...base, SAB_CODE_EXTENSIONS: value })).toThrow(/full paths.*SAB_CONFIG/);
+    },
+  );
+
+  const a = 'connections:\n  a: { url: https://a.example.com, admin: { username: jane } }\n';
+
+  it('takes packages from the file, also those that end in .js', () => {
+    const file = write(
+      'names/sab.yaml',
+      `code_extensions: [chart.js, "@acme/sab.js", sab-acme, ./a.js, b.mjs]\n${a}`,
+    );
+    expect(loadConfig({ SAB_CONFIG: file }).codeExtensions).toEqual([
+      'chart.js',
+      '@acme/sab.js',
       'sab-acme',
-      '@acme/sab/notes',
+      join(dir, 'names', 'a.js'),
+      join(dir, 'names', 'b.mjs'),
     ]);
   });
 
-  it('takes files from the folder of the file of SAB_CONFIG', () => {
-    const file = write(
-      'conf/sab.yaml',
-      'code_extensions: [../own.ts]\nconnections:\n  a: { url: https://a.example.com, admin: { username: jane } }\n',
-    );
-    const c = loadConfig({ SAB_CONFIG: file });
-    expect(c.codeExtensions).toEqual([own]);
-    expect(c.codeBase).toBe(join(dir, 'conf'));
+  it('wants a full path of the file of SAB_CONFIG when it names code', () => {
+    // Under the working folder: on Windows the temporary folder can be on another drive, with no relative path to it.
+    const here = mkdtempSync(join(process.cwd(), '.sab-code-'));
+    try {
+      const file = join(here, 'sab.yaml');
+      writeFileSync(file, `code_extensions: [./a.ts]\n${a}`);
+      expect(() => loadConfig({ SAB_CONFIG: relative(process.cwd(), file) })).toThrow(/must be a full path/);
+    } finally {
+      rmSync(here, { recursive: true, force: true });
+    }
   });
 
   it.each(['./folder', './a.yaml', 'a.yaml', 'https://example.com/a', 'not a package', '#x'])(
-    'refuses %s',
+    'refuses %s in the file',
     (value) => {
-      expect(() => loadConfig({ ...base, SAB_CODE_EXTENSIONS: value })).toThrow(ConfigError);
+      const file = write('bad/sab.yaml', `code_extensions: ["${value}"]\n${a}`);
+      expect(() => loadConfig({ SAB_CONFIG: file })).toThrow(ConfigError);
     },
   );
 
   it('is not a connection of its own', () => {
-    expect(loadConfig({ SAB_CODE_EXTENSIONS: './a.ts' }).connections).toEqual([]);
+    expect(loadConfig({ SAB_CODE_EXTENSIONS: join(dir, 'a.ts') }).connections).toEqual([]);
   });
 });
 
 describe('a code extension over stdio', () => {
   it('serves its tool, and what it writes with console does not reach stdout', async () => {
-    const c = await connect({ SAB_CODE_EXTENSIONS: './own.ts' });
+    const c = await connect({ SAB_CODE_EXTENSIONS: own });
     try {
       expect((await c.client.listTools()).tools.map((t) => t.name)).toContain('acme_notes_list_notes');
       const r = await c.client.callTool({ name: 'acme_notes_list_notes', arguments: {} });
@@ -170,7 +192,7 @@ describe('a code extension over stdio', () => {
     for (const said of ['SAID-ON-LOAD', 'AND-INFO', 'SAID-BY-RUN']) expect(c.log()).toContain(said);
     expect(c.log()).toMatch(/"id":"acme-notes".*"code":true/);
 
-    const raw = start({ SAB_CODE_EXTENSIONS: './own.ts' });
+    const raw = start({ SAB_CODE_EXTENSIONS: own });
     const lines = raw.stdout.split('\n').filter((l) => l !== '');
     expect(lines.length).toBeGreaterThan(0);
     for (const line of lines) expect(JSON.parse(line)).toHaveProperty('jsonrpc', '2.0');
@@ -186,7 +208,11 @@ describe('a code extension over stdio', () => {
       'node_modules/sab-acme/index.js',
       source('acme-package').replace('const note: string', 'const note'),
     );
-    const c = await connect({ SAB_CODE_EXTENSIONS: 'sab-acme' });
+    const file = write(
+      'conf2/sab.yaml',
+      `code_extensions: [sab-acme]\nconnections:\n  default: { url: ${ENV['SAB_URL']}, integration: { bearer_token: "\${SAB_BEARER_TOKEN}" }, extensions: [acme-package] }\n`,
+    );
+    const c = await connect({ SAB_CONFIG: file, SAB_URL: '' });
     try {
       expect((await c.client.listTools()).tools.map((t) => t.name)).toContain('acme_package_list_notes');
     } finally {
@@ -199,11 +225,12 @@ describe('a code extension over stdio', () => {
       'leaves.ts',
       source('acme-leaves', "setTimeout(() => void Promise.reject(new Error('left behind')), 50);"),
     );
-    const c = await connect({ SAB_CODE_EXTENSIONS: './leaves.ts' });
+    const c = await connect({ SAB_CODE_EXTENSIONS: join(dir, 'leaves.ts') });
     try {
       await new Promise((done) => setTimeout(done, 300));
       expect((await c.client.listTools()).tools.length).toBeGreaterThan(0);
-      expect(c.log()).toContain('left behind');
+      expect(c.log()).toContain('nobody waited for it');
+      expect(c.log()).not.toContain('left behind');
     } finally {
       await c.client.close();
     }
@@ -218,7 +245,7 @@ describe('a code extension over stdio', () => {
     ['a module that is not there', "import 'sab-nothing';", /cannot be loaded \(ERR_MODULE_NOT_FOUND\)/],
   ])('stops the start with %s, and says nothing of the environment', (_name, top, message) => {
     write('broken.ts', source('acme-broken', top));
-    const r = start({ SAB_CODE_EXTENSIONS: './broken.ts' });
+    const r = start({ SAB_CODE_EXTENSIONS: join(dir, 'broken.ts') });
     expect(r.status).not.toBe(0);
     expect(r.stdout).toBe('');
     expect(r.stderr).toMatch(message);
@@ -235,14 +262,14 @@ describe('a code extension over stdio', () => {
     ['no default export', 'export const a = 1;', /cannot be used/],
   ])('stops the start with %s', (_name, code, message) => {
     write('wrong.ts', code);
-    const r = start({ SAB_CODE_EXTENSIONS: './wrong.ts' });
+    const r = start({ SAB_CODE_EXTENSIONS: join(dir, 'wrong.ts') });
     expect(r.status).not.toBe(0);
     expect(r.stderr).toMatch(message);
   });
 
   it('refuses two with one id, a manifest included', () => {
     write('twin.ts', source('acme-notes'));
-    const r = start({ SAB_CODE_EXTENSIONS: './own.ts,./twin.ts' });
+    const r = start({ SAB_CODE_EXTENSIONS: `${own},${join(dir, 'twin.ts')}` });
     expect(r.status).not.toBe(0);
     expect(r.stderr).toContain('cannot be used');
   });
@@ -274,7 +301,7 @@ describe('extension check and test of code', () => {
   it('is shown as code by doctor, which asks the store', async () => {
     // Not spawnSync: the shop runs here and has to answer.
     const child = spawn(process.execPath, [...entry('extension-entry.ts'), 'doctor'], {
-      env: { ...ENV, SAB_CODE_EXTENSIONS: './own.ts' },
+      env: { ...ENV, SAB_CODE_EXTENSIONS: own },
       cwd: dir,
       stdio: ['ignore', 'pipe', 'ignore'],
     });
@@ -296,8 +323,55 @@ describe('extension check and test of code', () => {
   it('pass for the reference extension of the repository', () => {
     const file = fileURLToPath(new URL('../../../examples/out-of-stock/extension.ts', import.meta.url));
     const r = command('test', file, '--run-code');
-    expect(r.text).toContain('4 of 4 cases passed.');
+    expect(r.text).toContain('5 of 5 cases passed.');
     expect(r.text).not.toMatch(/^(?:fail|warning {2}\w+ is not)/m);
     expect(r.code).toBe(0);
+  });
+});
+
+describe('what else the program says of code', () => {
+  it('doctor --clients accepts the setting alone, and checks its value', () => {
+    const said = (value: string) =>
+      checkEntry(
+        { command: 'npx', args: ['-y', 'storeadmin-bridge'], env: { SAB_CODE_EXTENSIONS: value } },
+        'local server',
+        'claude-code',
+      )
+        .map((f) => f.message)
+        .join('\n');
+    expect(said(join(dir, 'own.ts'))).not.toContain('SAB_URL');
+    expect(said('./own.ts')).toContain('full paths');
+    expect(said('./own.ts')).not.toContain('./own.ts');
+  });
+
+  it.each(['@acme/sab', 'sab-nothing', 'chart.js'])('check asks for --run-code for %s', (name) => {
+    const r = command('check', name);
+    expect(r.code).toBe(1);
+    expect(r.text).toContain('--run-code');
+  });
+
+  it('says what to do with a module that Node reads as CommonJS', () => {
+    write('cjs/package.json', '{ "type": "commonjs" }');
+    const file = write('cjs/ext.ts', source('acme-cjs'));
+    expect(start({ SAB_CODE_EXTENSIONS: file }).stderr).toContain('name it .mts');
+    expect(command('check', './cjs/ext.ts', '--run-code').text).toContain('name it .mts');
+  });
+
+  it('doctor names one that no connection turns on', async () => {
+    const file = write(
+      'off/sab.yaml',
+      `code_extensions: [../own.ts]\nconnections:\n  default: { url: ${ENV['SAB_URL']}, integration: { bearer_token: "\${SAB_BEARER_TOKEN}" } }\n`,
+    );
+    const child = spawn(process.execPath, [...entry('extension-entry.ts'), 'doctor'], {
+      env: { ...ENV, SAB_URL: '', SAB_CONFIG: file },
+      cwd: dir,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    let out = '';
+    child.stdout.on('data', (chunk) => {
+      out += String(chunk);
+    });
+    await once(child, 'close');
+    expect(out).toContain('no connection turns it on');
   });
 });
