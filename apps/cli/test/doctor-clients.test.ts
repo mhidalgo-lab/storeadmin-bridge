@@ -375,7 +375,12 @@ describe('npx and the open folder', () => {
     [{ command: 'npx -y storeadmin-bridge' }, true],
     [{ command: 'cmd', args: ['/c', 'npx', '-y', 'storeadmin-bridge@0.10.0'] }, true],
     [{ command: 'C:\\nodejs\\npx.cmd', args: ['--prefix', '/', '-y', 'storeadmin-bridge'] }, true],
+    [{ command: 'cmd', args: ['/c', 'npx -y storeadmin-bridge'] }, true],
+    [{ command: 'sh', args: ['-c', 'exec npx -y storeadmin-bridge'] }, true],
+    [{ command: 'pnpm', args: ['dlx', 'storeadmin-bridge'] }, true],
+    [{ command: 'npm', args: ['exec', '--', 'storeadmin-bridge'] }, true],
     [{ command: 'storeadmin-bridge' }, false],
+    [{ command: '/opt/npx-tools/storeadmin-bridge' }, false],
   ])('%j: warns %s', (entry, expected) => expect(warned(entry)).toBe(expected));
 
   it('Claude Desktop has no open project', () =>

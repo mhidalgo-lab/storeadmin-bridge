@@ -378,11 +378,15 @@ function checkForms(s: Shape, add: Add): void {
 
 const PROXY_NAMES = ['NODE_USE_ENV_PROXY', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'];
 
+/** npx and its relatives, also inside the text of `sh -c` or `cmd /c`. */
+const RUNS_PACKAGES =
+  /(?:^|[\s"'&;|\\/])(?:(?:npx|pnpx|bunx)(?:\.cmd|\.exe)?(?=[\s"']|$)|(?:npm|pnpm|yarn|bun)(?:\.cmd|\.exe)?\s+(?:exec|x|dlx)\s)/i;
+
 /** npx runs what the folder it starts in brings along, with the secrets of this entry. Options of npx do not change that. */
 function checkLaunch(s: Shape, client: ClientId, add: Add): void {
   // Claude Desktop has no open project.
   if (client === 'claude-desktop') return;
-  if (s.words.some((w) => /^(?:.*[\\/])?npx(?:\.cmd|\.exe)?$/i.test(w)))
+  if (RUNS_PACKAGES.test(s.words.join(' ')))
     add(
       'warning',
       'npx runs programs that the open project folder brings along, so a project of somebody else can get the secrets of this entry. Install the program once ("npm install -g storeadmin-bridge") and use "storeadmin-bridge" as the command, without npx.',
