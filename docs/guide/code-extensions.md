@@ -135,6 +135,9 @@ extension is paused in every workspace that used the old one: no tools, and chan
 admin opens the workspace, reads the difference and accepts it. Changes stay off until an owner allows them again. A change in
 the declaration needs a new version number, or the start stops. A change of code alone shows nowhere.
 
+`admin` on the database loads the modules only for the `extension` commands, so a broken one does not stop you from revoking a
+token. Without `SAB_CODE_EXTENSIONS` there it cannot say what the server has deployed.
+
 While an old and a new deployment run side by side, each serves only what it has and the workspace accepted, so a workspace may
 lose the tools on one of them for a moment.
 

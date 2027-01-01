@@ -113,19 +113,26 @@ the panel or through the API.
 ### What the team server records
 
 - A version keeps its `kind` and the declaration as written, never code. Each code version also keeps its digest for good, so one
-  number stays one declaration, also after its record is removed. An id is either of manifests or of code: both the installing of a
-  manifest and the recording of code check it in the same statement that writes.
-- Several instances may start at once: recording is one batch, and what is there already is left as it is. The start that adds a
-  version writes one audit row.
+  number stays one declaration, and an id that was code takes no manifest, also after its record is removed. A record shows the
+  last number it was deployed under.
+- A start records all that it holds or nothing of it, in one batch, so a start that fails leaves no part behind. `serve` records
+  once its port is its own, and answers nothing before. When nothing is new a start costs one query, whatever the number.
+- Several instances may start at once. The start that adds a declaration writes one audit row.
 - During a rollout an older and a newer deployment run side by side on one database. **An instance serves only what it has
   deployed and the workspace has accepted, both with the same digest.** So an old instance gives no tools of it to a workspace that
   accepted the new declaration, and a new one none to a workspace that did not. Acceptance names the digest that was shown, and an
   instance takes only the one it has deployed. Nothing of this can widen what a workspace may do. A rollback is the same in reverse:
   an admin accepts the older declaration again.
-- A paused change that a person approved is not sent. An extension that is not deployed has no tools, the panel says so, and only
-  then can an owner remove its record.
-- `admin` commands load the configured modules to show them, and never record.
-- Workers refuse before the deployment what the new Worker would not start with.
+- The view before accepting shows old and new of everything that differs, in full.
+- A paused change that a person approved is not sent. `whoami` and the panel say that an extension is paused, and why.
+- The names of the tools of everything that is on in a workspace stay taken, also while it is paused or not deployed. Should two
+  clash all the same, code wins over a manifest, and the one left out is shown with the reason.
+- A record can be removed only through a server that does not have the extension deployed, never beside the database, where that
+  is not known. An instance that has it writes it again when the library or a preview is read, so an older instance cannot take it
+  away during a rollout.
+- `admin` loads the configured modules only for the commands about extensions, and never records.
+- Before it deploys, `pnpm cf:setup` refuses what the new Worker would not start with, whenever the database exists. A check that
+  cannot be made stops it.
 
 ## Consequences
 

@@ -22,3 +22,5 @@ adr: [0024]
   such a bundle in workerd.
 - Not checked: a deployment to a real Cloudflare account (only `wrangler deploy --dry-run`), and what Workers logs when an
   extension leaves a promise rejected.
+- After review: a start records all or nothing with one query when nothing is new, names stay taken while paused, and
+  `cf:setup` checks every existing database. Tests in `code-deployments.test.ts`, `serve-code.test.ts` and `cf-setup.test.ts`.
