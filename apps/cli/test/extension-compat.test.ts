@@ -73,8 +73,8 @@ function check(name: string, digest: string, pack: Pack): void {
 
 async function behaves(extension: Extension | CodeExtension, name: string): Promise<void> {
   const tests = name.replace(/\.(yaml|ts)$/, '.tests.yaml');
-  // The fixtures of every key have no tests file of their own.
-  if (name.includes('every-key')) return;
+  // The module of every key is there for its declaration and its types.
+  if (name.endsWith('every-key.ts')) return;
   const report = await runFixtures(extension, text(tests));
   expect(report.errors, HOW).toEqual([]);
   expect(

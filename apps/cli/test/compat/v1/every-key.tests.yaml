@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+# What the frozen manifest every-key.yaml does: what is shown and hidden, and what a write sends. Never edited (ADR-0033).
+cases:
+  - name: A search shows its fields and hides personal data
+    tool: search_notes
+    args: { state: [open, closed] }
+    answers:
+      search_notes:
+        items:
+          - { entity_id: 1, status_id: 3, state: open, title: First, author: { email: ada@example.com }, internal: hidden-value }
+        total_count: 1
+      statuses:
+        - { entity_id: 3, label: Waiting }
+    expect:
+      rows: 1
+      shows: [First, Waiting]
+      hides: [ada@example.com, hidden-value]
+  - name: A change sends the declared keys and constants, and nothing else
+    tool: update_note
+    args: { note_id: 7, title: Second, note_count: 2, note_weight: 1.5, notify: true }
+    answers:
+      note: { entity_id: 7, title: First, state: open, store_id: 1 }
+      save_note: true
+    expect:
+      request:
+        method: PUT
+        path: /V1/acme/notes/7
+        body:
+          note:
+            title: Second
+            count: 2
+            weight: 1.5
+            notify: true
+            source: assistant
+            ratio: 2.5
+            flag: true
+            mark: "yes, été"
