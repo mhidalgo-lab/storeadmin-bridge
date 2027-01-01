@@ -345,7 +345,7 @@ describe('quotas in the admin API', () => {
     });
     expect(w.status, w.text).toBe(200);
     expect(w.body.quotas).toEqual({ callsPerDay: 5 });
-    const g = await a.api(a.admin, 'PATCH', `/grants/${me.grant.id}`, {
+    const g = await a.api(a.owner, 'PATCH', `/grants/${me.grant.id}`, {
       quotas: { upstreamPerDay: 'unlimited', callsPerMonth: 9 },
     });
     expect(g.body.quotas).toEqual({ upstreamPerDay: 'unlimited', callsPerMonth: 9 });
@@ -368,7 +368,7 @@ describe('quotas in the admin API', () => {
         usage: expect.objectContaining({ callsDay: 1 }),
       }),
     ]);
-    const cleared = await a.api(a.admin, 'PATCH', `/grants/${me.grant.id}`, {
+    const cleared = await a.api(a.owner, 'PATCH', `/grants/${me.grant.id}`, {
       quotas: { upstreamPerDay: null, callsPerMonth: null },
     });
     expect(cleared.body.quotas).toBeUndefined();

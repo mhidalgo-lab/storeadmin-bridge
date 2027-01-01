@@ -69,7 +69,10 @@ export function effectiveQuotas(
 }
 
 /** Holds only while `column` still has the quotas that were read: a change made on them is one step with the check. */
-export const quotasAre = (column: string, seen: GrantQuotaSettings | undefined) => ({
+export const quotasAre = (
+  column: string,
+  seen: GrantQuotaSettings | undefined,
+): { readonly sql: string; readonly params: readonly SqlValue[] } => ({
   sql: QUOTA_FIELDS.map((f) => `json_extract(${column}, '$.${f}') IS ?`).join(' AND '),
   params: QUOTA_FIELDS.map((f) => seen?.[f] ?? null),
 });
