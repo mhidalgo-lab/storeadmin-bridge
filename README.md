@@ -82,6 +82,7 @@ or store views, whether customer data is shown, and how many calls a day. Every 
 - [Configuration](docs/reference/configuration.md): every setting, pack and tool
 - [Changes with approval](docs/guide/writes.md)
 - [Adobe Commerce as a Cloud Service](docs/guide/cloud-service.md), experimental
+- [Support, versions and deprecation](docs/reference/support.md): what stays the same from 1.0, also for your extensions
 - [Roadmap](docs/ROADMAP.md) and [releases](https://github.com/mhidalgo-lab/storeadmin-bridge/releases)
 - [Contributing](CONTRIBUTING.md), [security policy](SECURITY.md), [rules for changes](AGENTS.md)
 - [Decisions](docs/adr) and [research](docs/RESEARCH.md): why it is built like this, and how the platform behaves
