@@ -132,6 +132,31 @@ describe('admin on the database', () => {
     expect(seen).not.toMatch(/sab[ad]_[\w-]{43}/);
   });
 
+  it('sets, changes and shows quotas', async () => {
+    const env = local('quotas.db');
+    await ok(env, 'init --name Ada --email ada@example.com');
+    await setUp(env);
+    await ok(env, 'workspace update harbor --calls-per-day 50 --upstream-per-month 900');
+    expect((await json(env, 'workspace show harbor')).quotas).toEqual({
+      callsPerDay: 50,
+      upstreamPerMonth: 900,
+    });
+    await ok(env, 'grant add --workspace harbor --user bo@example.com --calls-per-day unlimited');
+    const [grant] = await json(env, 'grant list --user bo@example.com');
+    expect(grant.quotas).toEqual({ callsPerDay: 'unlimited' });
+    await ok(env, `grant update ${grant.id} --calls-per-day inherit --calls-per-month 7`);
+    expect((await json(env, `grant show ${grant.id}`)).quotas).toEqual({ callsPerMonth: 7 });
+    const usage = await ok(env, 'workspace usage harbor');
+    expect(usage).toContain('0/50');
+    expect(usage).toContain('0/7');
+    await ok(env, 'workspace update harbor --calls-per-day none');
+    expect((await json(env, 'workspace show harbor')).quotas).toEqual({ upstreamPerMonth: 900 });
+    for (const bad of ['0', 'many', '-1', 'unlimited']) {
+      const r = await run(env, `workspace update harbor --calls-per-day ${bad}`);
+      expect(r.code, bad).not.toBe(0);
+    }
+  });
+
   it('shows what an extension changes and asks before it does', async () => {
     const env = local('extensions.db');
     await ok(env, 'init --name Ada --email ada@example.com');

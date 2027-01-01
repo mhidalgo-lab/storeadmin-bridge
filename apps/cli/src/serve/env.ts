@@ -15,6 +15,8 @@ import {
   DEFAULT_LIMITS,
   KEYCHAIN_PREFIX,
   MAX_CONCURRENCY,
+  TELEMETRY_ENV_KEYS,
+  type TelemetrySettings,
 } from '@storeadmin-bridge/core';
 import {
   type AppConfig,
@@ -24,7 +26,7 @@ import {
   DEFAULT_WRITE_LIMIT_SERVER,
   isAllowedDomain,
 } from '@storeadmin-bridge/http-app';
-import { ConfigError, type Env, int, oneOf, present, writeLimitsFrom } from '../config.ts';
+import { ConfigError, type Env, int, oneOf, present, telemetryFrom, writeLimitsFrom } from '../config.ts';
 import { type Cidr, parseTrustedProxies } from './client-address.ts';
 
 export const SERVE_ENV_KEYS = [
@@ -51,6 +53,8 @@ export const SERVE_ENV_KEYS = [
   ...IDENTITY_ENV_KEYS,
   // OAuth for MCP clients (ADR-0020).
   ...OAUTH_ENV_KEYS,
+  // Self-monitoring (ADR-0029).
+  ...TELEMETRY_ENV_KEYS,
 ] as const;
 
 export const DEFAULT_LISTEN = '127.0.0.1:8787';
@@ -61,6 +65,8 @@ export interface ServeConfig {
   readonly masterKeyPrevious: string | undefined;
   readonly listen: { readonly host: string; readonly port: number };
   readonly app: AppConfig;
+  /** Absent: telemetry is off. */
+  readonly telemetry?: TelemetrySettings;
   /** Reverse proxies whose X-Forwarded-For and X-Forwarded-Proto are believed. */
   readonly trustedProxies: readonly Cidr[];
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
@@ -170,7 +176,9 @@ export function parseServeEnv(env: Env): ServeConfig {
     auditRetentionDays: int(env, 'SAB_AUDIT_RETENTION_DAYS', 90, 3650),
     ...writesFrom(env),
   };
+  const telemetry = telemetryFrom(env);
   return {
+    ...(telemetry === undefined ? {} : { telemetry }),
     database: database.trim(),
     masterKey: present(masterKey) ? masterKey : undefined,
     masterKeyPrevious: present(previous) ? previous : undefined,

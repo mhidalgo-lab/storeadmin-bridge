@@ -7,6 +7,16 @@ import { describe } from '../extension/check.ts';
 import { BUNDLED, bundledFile, readText } from '../extension/load.ts';
 import { type FlagSpec, type Parsed, UsageError } from './args.ts';
 import { block, cell, oneLine, type Row, table } from './output.ts';
+import {
+  GRANT_ADD_WORDS,
+  GRANT_WORDS,
+  QUOTA_SPEC,
+  quotaBody,
+  USAGE_COLUMNS,
+  usageRows,
+  WORKSPACE_ADD_WORDS,
+  WORKSPACE_WORDS,
+} from './quota-flags.ts';
 import { askYes, readSecrets, SECRET_FIELDS, type SecretField, type TtyLike } from './secret.ts';
 import { ApiFailure, type Transport } from './transport.ts';
 
@@ -331,6 +341,7 @@ const WORKSPACE_FLAGS: FlagSpec = {
   writes: 'boolean',
   'writes-experimental': 'boolean',
   approval: 'string',
+  ...QUOTA_SPEC,
 };
 
 const writeSettings = (c: Ctx) => ({
@@ -343,7 +354,7 @@ const workspaces: Command[] = [
   {
     words: 'workspace add',
     usage:
-      '--slug <slug> --name <name> (--credential <id or name> | --personal --store <id or name>) [--store-view <code>] [--packs <a,b>] [--customer-data] [--writes] [--writes-experimental] [--approval panel|client]',
+      '--slug <slug> --name <name> (--credential <id or name> | --personal --store <id or name>) [--store-view <code>] [--packs <a,b>] [--customer-data] [--writes] [--writes-experimental] [--approval panel|client] [--calls-per-day <n>] [--calls-per-month <n>] [--upstream-per-day <n>] [--upstream-per-month <n>]',
     flags: { slug: 'string', personal: 'boolean', store: 'string', ...WORKSPACE_FLAGS },
     async run(c) {
       const personal = bool(c, 'personal') === true;
@@ -363,6 +374,7 @@ const workspaces: Command[] = [
         packs: many(c, 'packs'),
         customerData: bool(c, 'customerData'),
         ...writeSettings(c),
+        quotas: quotaBody(c.args, WORKSPACE_ADD_WORDS),
       });
       return print(c, await call(c, 'POST', '/workspaces', body));
     },
@@ -379,9 +391,18 @@ const workspaces: Command[] = [
     run: async (c) => print(c, await workspace(c, arg(c))),
   },
   {
+    words: 'workspace usage',
+    usage: '<slug or id>',
+    args: 1,
+    async run(c) {
+      const rows = await all(c, `/workspaces/${id(await workspace(c, arg(c)))}/usage`);
+      return printList(c, json(c) ? rows : usageRows(rows), USAGE_COLUMNS);
+    },
+  },
+  {
     words: 'workspace update',
     usage:
-      '<slug or id> [--name <name>] [--credential <id or name>] [--store-view <code> | --clear-store-view] [--packs <a,b>] [--customer-data | --no-customer-data] [--writes | --no-writes] [--writes-experimental | --no-writes-experimental] [--approval panel|client]',
+      '<slug or id> [--name <name>] [--credential <id or name>] [--store-view <code> | --clear-store-view] [--packs <a,b>] [--customer-data | --no-customer-data] [--writes | --no-writes] [--writes-experimental | --no-writes-experimental] [--approval panel|client] [--calls-per-day <n|none>] [--calls-per-month <n|none>] [--upstream-per-day <n|none>] [--upstream-per-month <n|none>]',
     args: 1,
     flags: { ...WORKSPACE_FLAGS, 'clear-store-view': 'boolean' },
     async run(c) {
@@ -394,6 +415,7 @@ const workspaces: Command[] = [
         packs: many(c, 'packs'),
         customerData: bool(c, 'customerData'),
         ...writeSettings(c),
+        quotas: quotaBody(c.args, WORKSPACE_WORDS),
       });
       return print(c, await call(c, 'PATCH', `/workspaces/${id(await workspace(c, arg(c)))}`, body));
     },
@@ -711,6 +733,7 @@ const GRANT_FLAGS: FlagSpec = {
   writes: 'boolean',
   website: 'many',
   'store-view': 'many',
+  ...QUOTA_SPEC,
 };
 
 function storeLimit(c: Ctx): { websites: string[]; storeViews: string[] } | undefined {
@@ -740,7 +763,7 @@ const grants: Command[] = [
   {
     words: 'grant add',
     usage:
-      '--workspace <slug> --user <email> [--packs <a,b>] [--extensions <a,b>] [--customer-data] [--writes] [--website <code>]... [--store-view <code>]...',
+      '--workspace <slug> --user <email> [--packs <a,b>] [--extensions <a,b>] [--customer-data] [--writes] [--website <code>]... [--store-view <code>]... [--calls-per-day <n|unlimited>] [--calls-per-month <n|unlimited>] [--upstream-per-day <n|unlimited>] [--upstream-per-month <n|unlimited>]',
     flags: { workspace: 'string', user: 'string', ...GRANT_FLAGS },
     async run(c) {
       const body = given({
@@ -751,6 +774,7 @@ const grants: Command[] = [
         customerData: bool(c, 'customerData'),
         writes: bool(c, 'writes'),
         storeLimit: storeLimit(c),
+        quotas: quotaBody(c.args, GRANT_ADD_WORDS),
       });
       return print(c, await call(c, 'POST', '/grants', body));
     },
@@ -776,7 +800,7 @@ const grants: Command[] = [
   {
     words: 'grant update',
     usage:
-      '<grant id> [--packs <a,b>] [--extensions <a,b>] [--customer-data | --no-customer-data] [--writes | --no-writes] [--website <code>]... [--store-view <code>]... [--all-stores]',
+      '<grant id> [--packs <a,b>] [--extensions <a,b>] [--customer-data | --no-customer-data] [--writes | --no-writes] [--website <code>]... [--store-view <code>]... [--all-stores] [--calls-per-day <n|unlimited|inherit>] [--calls-per-month <n|unlimited|inherit>] [--upstream-per-day <n|unlimited|inherit>] [--upstream-per-month <n|unlimited|inherit>]',
     args: 1,
     flags: { ...GRANT_FLAGS, 'all-stores': 'boolean' },
     async run(c) {
@@ -789,6 +813,7 @@ const grants: Command[] = [
         customerData: bool(c, 'customerData'),
         writes: bool(c, 'writes'),
         storeLimit: bool(c, 'allStores') === true ? null : limit,
+        quotas: quotaBody(c.args, GRANT_WORDS),
       });
       const grant = await find(c, '/grants', arg(c), 'id', 'grant');
       return print(c, await call(c, 'PATCH', `/grants/${id(grant)}`, body));

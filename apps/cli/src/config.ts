@@ -23,9 +23,13 @@ import {
   normaliseStoreUrl,
   PACK_NAME_RE,
   PLATFORMS,
+  parseTelemetrySettings,
   platformOf,
   Secret,
   STORE_VIEW_RE,
+  TELEMETRY_ENV_KEYS,
+  TelemetryConfigError,
+  type TelemetrySettings,
 } from '@storeadmin-bridge/core';
 import { parseDocument, visit } from 'yaml';
 import { type Binding, Keychain, KeychainError, releaseFor, type StoredSignIn } from './keychain/keychain.ts';
@@ -71,6 +75,8 @@ export const ENV_KEYS = [
   'SAB_WRITE_PRICE_CHANGE_PCT',
   'SAB_LOG_LEVEL',
   'SAB_STATE_DIR',
+  // Self-monitoring (ADR-0029): off unless SAB_OTEL=true.
+  ...TELEMETRY_ENV_KEYS,
 ] as const;
 
 /** Those whose value is a secret: they also take `keychain:<name>`. */
@@ -101,6 +107,7 @@ export interface ExtensionRef {
 }
 
 export interface Config {
+  readonly telemetry?: TelemetrySettings;
   readonly connections: readonly Connection[];
   readonly extensions: readonly ExtensionRef[];
   /** The one connection of the environment has all of them on; in a file each connection names its own. */
@@ -599,6 +606,16 @@ function fromFile(
 }
 
 /** The same names and values for stdio and for a team server. */
+/** Absent: telemetry is off. The messages name the setting, never its value. */
+export function telemetryFrom(env: Env): TelemetrySettings | undefined {
+  try {
+    return parseTelemetrySettings(env);
+  } catch (error) {
+    if (error instanceof TelemetryConfigError) throw new ConfigError(error.message);
+    throw error;
+  }
+}
+
 export const writeLimitsFrom = (env: Env): Config['writeLimits'] => ({
   perDay: int(env, 'SAB_WRITE_LIMIT', DEFAULT_WRITE_LIMIT, 1_000),
   priceChangePct: int(env, 'SAB_WRITE_PRICE_CHANGE_PCT', DEFAULT_PRICE_CHANGE_PCT, 50),
@@ -625,6 +642,7 @@ export function loadConfig(env: Env, keychain: Keychain = new Keychain()): Confi
   const unknown = Object.keys(env).filter((k) => k.startsWith('SAB_') && !known.has(k));
   if (unknown.length > 0)
     throw new ConfigError(`Unknown setting: ${unknown.join(', ')}. Valid: ${ENV_KEYS.join(', ')}.`);
+  const telemetry = telemetryFrom(env);
   return {
     ...stores,
     extensionsOnEverywhere: !present(path),
@@ -633,5 +651,6 @@ export function loadConfig(env: Env, keychain: Keychain = new Keychain()): Confi
     writeLimits: writeLimitsFrom(env),
     logLevel: oneOf('SAB_LOG_LEVEL', env['SAB_LOG_LEVEL'], LOG_LEVELS, 'info'),
     fromKeychain: refs.used,
+    ...(telemetry === undefined ? {} : { telemetry }),
   };
 }
