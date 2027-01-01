@@ -1,6 +1,6 @@
 # Threat model
 
-What the team server protects, from whom, and what it does not. For the server on your own computer, T1 to T4, T35 to T37, T39 and T40 apply.
+What the team server protects, from whom, and what it does not. For the server on your own computer, T1 to T4, T35 to T37, T39, T40, T42 and T43 apply.
 Report problems as [SECURITY.md](../SECURITY.md) says.
 
 **What is worth protecting:** the master key; the sealed store credentials and people's own store logins, with the access they
@@ -54,6 +54,8 @@ from a store, and the assistant that acts on it.
 | T39 | What is sent differs from what was shown | The request is planned again before sending; another fingerprint sends nothing. Every switch is checked again in the statement that uses up the approval. The store view is always named | The store has no version check on most records: a change of somebody else made in the second between can be overwritten. The state read back shows it |
 | T40 | A write is sent twice, or nobody knows what happened | Never repeated, not even after a refused sign-in. No clear answer is recorded as unknown, also when the time limit of the call ended it, and the tool says to look first | A server that stops in the middle leaves a change marked as being sent: the log has its intent and no outcome. Look in the store |
 | T41 | Waiting changes are stored data that somebody else reads | A person sees only their own; the admin API shows none to anybody else. The text is removed when a change is declined or done, and at the next daily purge when nobody answered. Rows go a day later, and at once with their person, device, grant or workspace, also when an app or a person is disabled. The log holds names and counts, never values | Until then the database and its backups hold the values of the change, which can include customer data |
+| T42 | A configuration file is edited to send a stored secret elsewhere, or a secret shows while it is kept or read | A keychain item is bound to the store address, kind and user and is released to no other. Secrets go to the tools of the system on standard input only, by absolute path, without a shell; their output is never passed on (ADR-0027) | Code that runs as the same user can read the keychain itself |
+| T43 | A client file or a server that `doctor` checks shows a secret, attacks the screen or takes a token | No value of a client file is printed, names only when plain, sizes capped. Of a server only numbers and fixed words are printed, redirects are not followed, and only a device token given by hand is sent, over `https` with checked certificates (ADR-0032) | A token given to `doctor --server` goes to the address the person names |
 
 Each line that names a rule of the code has tests; those between projects and people are in
 `packages/http-app/test/isolation.test.ts`, those on store limits in `packages/core/test/store-limit.test.ts`, those on

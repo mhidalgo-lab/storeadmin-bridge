@@ -26,6 +26,23 @@ start, so a typing mistake is never ignored.
 Use one kind of credential. `storeadmin-bridge doctor` checks it, and the [guide](../guide/getting-started.md) lists the
 permissions to give.
 
+## Secrets in the keychain of your system
+
+On your own computer a secret does not have to be in the configuration. Store the secrets of one store once:
+
+```sh
+storeadmin-bridge keychain store shop --url https://store.example.com
+```
+
+It asks for the four values of an integration without showing them (`--kind bearer`, `admin --username <user>` or
+`ims --client-id <id>` for the other sign-ins). Then write `keychain:shop` where a secret goes: in the four `SAB_*` settings
+of an integration (each takes its own value), in `SAB_BEARER_TOKEN`, `SAB_ADMIN_PASSWORD` or `SAB_IMS_CLIENT_SECRET`, or
+in the same keys of a `SAB_CONFIG` file. The item is used only for the address, kind and user it was stored for.
+
+`keychain check shop` says what it was stored for and `keychain delete shop` removes it. macOS, Windows and Linux with a
+Secret Service (`secret-tool`; servers, containers and WSL usually have none). The team server and the Worker refuse a
+reference (ADR-0027).
+
 ## Packs
 
 | Pack | Tools |
@@ -220,6 +237,14 @@ The same server on a Worker with D1: [guide](../guide/cloudflare.md). `pnpm cf:s
 
 `SAB_DATABASE`, `SAB_LISTEN`, `SAB_TRUSTED_PROXIES` and `SAB_ALLOW_PRIVATE_ADDRESSES` mean nothing here and stop the
 Worker, which says why.
+
+## Checking a setup
+
+| Command | What it does |
+|---|---|
+| `storeadmin-bridge doctor [connection]` | Tries the settings of this environment against each store, and says why a tool is not offered |
+| `storeadmin-bridge doctor --clients` | Reads the configuration files of the [MCP clients](clients.md) here and reports on the entries of this server. No network; prints no value |
+| `storeadmin-bridge doctor --server <url>` | Checks a team server. With `https://<server>/w/<workspace>/mcp` and `--secret-env NAME` or `--secret-stdin` also a device token |
 
 ## Admin users and two-factor sign-in
 

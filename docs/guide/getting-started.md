@@ -57,8 +57,10 @@ Without the rights to create an integration, or on a local store, use an [admin 
 npx -y storeadmin-bridge config claude-code
 ```
 
-prints what to add, with placeholders. Other clients: `claude-desktop`, `cursor`, `vscode`, `codex`, `gemini-cli`. For
-several stores, use a [file](../reference/configuration.md#several-stores).
+prints what to add, with placeholders. Other clients: `claude-desktop`, `cursor`, `vscode`, `windsurf`, `codex`,
+`copilot-cli`, `gemini-cli`, `zed`. For several stores, use a [file](../reference/configuration.md#several-stores). To keep
+the secrets out of the file of the client, [put them in the keychain](../reference/configuration.md#secrets-in-the-keychain-of-your-system).
+`doctor --clients` checks what the clients have.
 
 ## 3. Check it
 
