@@ -18,6 +18,13 @@
   "bin": {
     "storeadmin-bridge": "dist/index.mjs"
   },
+  "exports": {
+    "./sdk": {
+      "types": "./dist/sdk.d.mts",
+      "default": "./dist/sdk.mjs"
+    },
+    "./package.json": "./package.json"
+  },
   "files": [
     "dist",
     "NOTICE"

@@ -3,13 +3,15 @@
 // invented answers from the tests file. A request the case does not cover is refused.
 import { isInputRequiredResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
+import type { Platform } from '../commerce/connection.ts';
 import { createStores } from '../commerce/stores.ts';
 import { createBudget, DEFAULT_LIMITS, systemClock, type ToolContext, webCryptoRandom } from '../context.ts';
 import { ERROR_META_KEY, ErrorCode, toToolErrorResult } from '../errors.ts';
-import { silentLogger } from '../logger.ts';
+import { createLogger } from '../logger.ts';
 import type { FetchLike } from '../outbound.ts';
 import { envelopeRenderer, newEnvelopeId } from '../output/envelope.ts';
 import { forTerminal } from '../output/hidden.ts';
+import type { Pack } from '../registry.ts';
 import { Secret } from '../secret.ts';
 import { parseInput } from '../server.ts';
 import type { ToolDefinition, ToolOutput } from '../tool.ts';
@@ -17,6 +19,8 @@ import { storeViews } from '../tools/shared.ts';
 import { canonicalJson } from '../writes/fingerprint.ts';
 import { MemoryWriteApprovals } from '../writes/memory.ts';
 import { APPROVAL_INPUT_KEY, runWrite } from '../writes/runner.ts';
+import type { CodeExtension } from './code/declaration.ts';
+import { codeExtensionPack } from './code/runtime.ts';
 import {
   labelName,
   type ManifestOperation,
@@ -136,9 +140,29 @@ const isJson = (text: string): boolean => {
   }
 };
 
+/** What the cases are run against: a manifest or a code extension. */
+interface Subject {
+  readonly id: string;
+  readonly operations: Readonly<Record<string, ManifestOperation>>;
+  readonly platforms: readonly Platform[];
+  readonly pack: Pack;
+}
+
+const subjectOf = (extension: Extension | CodeExtension): Subject => {
+  const m = 'manifest' in extension ? extension.manifest : extension.declaration;
+  return {
+    id: m.id,
+    operations: m.operations,
+    platforms: platformsOf(m),
+    pack:
+      'manifest' in extension
+        ? extensionPack(extension)
+        : codeExtensionPack(extension, { logMessages: true }),
+  };
+};
+
 /** A store that answers from one case, and notes what was wrong with the requests. */
-function storeOf(extension: Extension, test: Case, called: Set<string>) {
-  const { operations } = extension.manifest;
+function storeOf({ operations }: Subject, test: Case, called: Set<string>) {
   const failures = new Set<string>();
   /** A retry is the same request again, and the declared cost does not count it. */
   const requests = new Set<string>();
@@ -188,24 +212,38 @@ function storeOf(extension: Extension, test: Case, called: Set<string>) {
   return { fetch, failures, requests, writes };
 }
 
-/** The rows of an answer; a single record is one. */
-function rowsOf(out: ToolOutput | undefined): Row[] {
-  const structured = (out?.structured ?? {}) as { items?: Row[]; record?: Row };
-  return structured.items ?? (structured.record === undefined ? [] : [structured.record]);
+/** The rows of an answer; a single record is one. A code extension may answer with several lists. */
+function rowsOf(out: ToolOutput | undefined, code: boolean): Row[] {
+  const structured = (out?.structured ?? {}) as Row;
+  const { items, record } = structured as { items?: Row[]; record?: Row };
+  if (!code) return items ?? (record === undefined ? [] : [record]);
+  const { tables } = structured as { tables?: ReadonlyArray<{ rows: Row[] }> };
+  return tables?.flatMap((t) => t.rows) ?? (record === undefined ? [] : [record]);
 }
 
 async function runCase(
-  extension: Extension,
+  extension: Subject,
+  fromCode: boolean,
   tool: ToolDefinition,
   test: Case,
   called: Set<string>,
 ): Promise<{ readonly failures: string[]; readonly rows: readonly Row[]; readonly checked?: boolean }> {
   const store = storeOf(extension, test, called);
+  /** What a server would only log: the author of a code extension needs it. */
+  const logged: string[] = [];
+  const logger = createLogger({
+    level: 'error',
+    sink: (line) => {
+      const { thrown, why } = JSON.parse(line) as { thrown?: string; why?: string };
+      const said = thrown ?? why;
+      if (said !== undefined) logged.push(said.split('\n').slice(0, 3).join(' '));
+    },
+  });
   const stores = createStores(
     [
       {
         name: 'fixtures',
-        ...(platformsOf(extension.manifest).includes('self-managed')
+        ...(extension.platforms.includes('self-managed')
           ? {
               url: 'https://store.example.com',
               platform: 'self-managed',
@@ -222,8 +260,8 @@ async function runCase(
               },
             }),
         customerData: test.customer_data,
-        extensions: [extension.manifest.id],
-        writes: { experimental: true, extensions: [extension.manifest.id] },
+        extensions: [extension.id],
+        writes: { experimental: true, extensions: [extension.id] },
       },
     ],
     'fixtures',
@@ -233,7 +271,7 @@ async function runCase(
     requestId: '0000000000000000',
     clock: systemClock,
     random: webCryptoRandom,
-    logger: silentLogger,
+    logger,
     budget: createBudget(DEFAULT_LIMITS.callBudget),
     limits: DEFAULT_LIMITS,
     stores,
@@ -243,7 +281,7 @@ async function runCase(
   const approvals =
     tool.write === undefined
       ? undefined
-      : new MemoryWriteApprovals({ clock: systemClock, random: webCryptoRandom, logger: silentLogger });
+      : new MemoryWriteApprovals({ clock: systemClock, random: webCryptoRandom, logger });
   const unknown = Object.keys(test.args).filter((a) => !Object.hasOwn(tool.inputSchema.shape, a));
   let out: ToolOutput | undefined;
   let text: string;
@@ -293,11 +331,12 @@ async function runCase(
   }
 
   const { expect } = test;
-  const rows = rowsOf(out);
+  const rows = rowsOf(out, fromCode);
   const failures = [...store.failures];
+  if (code !== expect.error) for (const said of logged) failures.push(`the extension logged: ${said}`);
   for (const a of unknown) failures.push(`args.${a}: the tool has no such argument`);
   for (const name of Object.keys(test.answers))
-    if (name !== VIEWS && !Object.hasOwn(extension.manifest.operations, name))
+    if (name !== VIEWS && !Object.hasOwn(extension.operations, name))
       failures.push(`answers.${name}: there is no operation of this name`);
   if (store.requests.size > tool.cost)
     failures.push(`${store.requests.size} requests, more than the declared cost of ${tool.cost}`);
@@ -339,8 +378,49 @@ async function runCase(
 const hasValue = (v: unknown): boolean =>
   v !== null && v !== undefined && v !== '' && (!Array.isArray(v) || v.some(hasValue));
 
+/** The tools that no case covers, and what of them none does. */
+function uncovered(
+  extension: Extension | CodeExtension,
+  filled: ReadonlyMap<string, ReadonlySet<string>>,
+  checked: ReadonlySet<string>,
+): string[] {
+  const warnings: string[] = [];
+  const noRequest = (name: string) => `tools.${name}: no case checks the change it sends (expect.request)`;
+  if (!('manifest' in extension)) {
+    // What a function returns is not declared, so there are no columns to cover.
+    for (const [name, tool] of Object.entries(extension.declaration.tools))
+      if (!filled.has(name)) warnings.push(`tools.${name}: no case`);
+      else if (tool.write !== undefined && !checked.has(name)) warnings.push(noRequest(name));
+    return warnings;
+  }
+  const { manifest } = extension;
+  for (const [name, tool] of Object.entries(manifest.tools)) {
+    const columns = filled.get(name);
+    if (columns === undefined) {
+      warnings.push(`tools.${name}: no case`);
+      continue;
+    }
+    if (tool.write !== undefined) {
+      if (!checked.has(name)) warnings.push(noRequest(name));
+      continue;
+    }
+    const empty = tool.fields.filter((f) => !columns.has(shownName(f)));
+    if (empty.length > 0)
+      warnings.push(`tools.${name}: no case answered ${empty.join(', ')} with a value that is shown`);
+    const unlabelled = tool.fields.filter(
+      (f) => Object.hasOwn(manifest.lookups ?? {}, f) && !columns.has(labelName(f)),
+    );
+    if (unlabelled.length > 0)
+      warnings.push(`tools.${name}: no case showed a label for ${unlabelled.join(', ')}`);
+  }
+  return warnings;
+}
+
 /** Runs the cases of a tests file against an extension. Never throws. */
-export async function runFixtures(extension: Extension, text: string): Promise<FixtureReport> {
+export async function runFixtures(
+  extension: Extension | CodeExtension,
+  text: string,
+): Promise<FixtureReport> {
   const refuse = (errors: string[]): FixtureReport => ({
     errors: errors.map(forTerminal),
     cases: [],
@@ -356,8 +436,9 @@ export async function runFixtures(extension: Extension, text: string): Promise<F
         .map((i) => `${i.path.map(String).join('.') || 'tests'}: ${i.message.slice(0, 200)}`),
     );
 
-  const { manifest } = extension;
-  const tools = new Map(extensionPack(extension).tools.map((t) => [t.name, t]));
+  const subject = subjectOf(extension);
+  const fromCode = !('manifest' in extension);
+  const tools = new Map(subject.pack.tools.map((t) => [t.name, t]));
   const called = new Set<string>();
   /** For each tool with a case, the columns that some answer filled. */
   const filled = new Map<string, Set<string>>();
@@ -365,12 +446,12 @@ export async function runFixtures(extension: Extension, text: string): Promise<F
   const checked = new Set<string>();
   const cases: FixtureCase[] = [];
   for (const test of parsed.data.cases) {
-    const tool = tools.get(servedName(manifest.id, test.tool));
+    const tool = tools.get(servedName(subject.id, test.tool));
     if (tool === undefined) {
       cases.push({ name: test.name, failures: [`there is no tool "${test.tool}"`] });
       continue;
     }
-    const result = await runCase(extension, tool, test, called);
+    const result = await runCase(subject, fromCode, tool, test, called);
     const { failures, rows } = result;
     if (result.checked) checked.add(test.tool);
     cases.push({ name: test.name, failures });
@@ -380,28 +461,8 @@ export async function runFixtures(extension: Extension, text: string): Promise<F
       for (const [column, v] of Object.entries(row)) if (hasValue(v)) columns.add(column);
   }
 
-  const warnings: string[] = [];
-  for (const [name, tool] of Object.entries(manifest.tools)) {
-    const columns = filled.get(name);
-    if (columns === undefined) {
-      warnings.push(`tools.${name}: no case`);
-      continue;
-    }
-    if (tool.write !== undefined) {
-      if (!checked.has(name))
-        warnings.push(`tools.${name}: no case checks the change it sends (expect.request)`);
-      continue;
-    }
-    const empty = tool.fields.filter((f) => !columns.has(shownName(f)));
-    if (empty.length > 0)
-      warnings.push(`tools.${name}: no case answered ${empty.join(', ')} with a value that is shown`);
-    const unlabelled = tool.fields.filter(
-      (f) => Object.hasOwn(manifest.lookups ?? {}, f) && !columns.has(labelName(f)),
-    );
-    if (unlabelled.length > 0)
-      warnings.push(`tools.${name}: no case showed a label for ${unlabelled.join(', ')}`);
-  }
-  for (const name of Object.keys(manifest.operations))
+  const warnings = uncovered(extension, filled, checked);
+  for (const name of Object.keys(subject.operations))
     if (!called.has(name)) warnings.push(`operations.${name}: no case calls it`);
   const safe = cases.map((c) => ({ name: forTerminal(c.name), failures: c.failures.map(forTerminal) }));
   return { errors: [], cases: safe, warnings };

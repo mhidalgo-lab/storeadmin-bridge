@@ -104,7 +104,7 @@ function schemaOf(a: PlannedArgument, personal: boolean): z.ZodType {
 }
 
 /** The values at a dotted path. A dot also goes through a list, as in the fields that are asked for. */
-function valueAt(value: unknown, keys: readonly string[]): unknown {
+export function valueAt(value: unknown, keys: readonly string[]): unknown {
   const [key, ...rest] = keys;
   if (key === undefined) return value;
   if (Array.isArray(value)) return value.map((v) => valueAt(v, keys)).filter((v) => v !== undefined);
@@ -224,13 +224,16 @@ async function readLabels(
 const isPlain = (v: unknown): v is string | number | boolean =>
   typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
 
-const operationOf = (m: Manifest, name: string): Operation => {
+/** What a manifest and a code extension have in common. */
+export type Declares = Pick<Manifest, 'id' | 'operations' | 'platforms'>;
+
+export const operationOf = (m: Declares, name: string): Operation => {
   const op = m.operations[name];
   if (op === undefined) throw new Error(`${m.id}: no operation ${name}`);
   return { ...op, id: `${m.id}.${name}`, platforms: platformsOf(m) };
 };
 
-const takesView = (op: Operation): boolean =>
+export const takesView = (op: Operation): boolean =>
   Object.values(op.params ?? {}).some((p) => 'use' in p && p.use === 'store_view');
 
 /** Whether a value names one of these store views. Some modules keep a list. 0, all of them, does not count. */
@@ -250,7 +253,10 @@ function wholly(value: unknown, keys: readonly string[], views: readonly number[
 }
 
 /** A description names its neighbours as the manifest does; the model only knows the names they are served under. */
-export const servedDescription = (m: Manifest, text: string): string =>
+export const servedDescription = (
+  m: { readonly id: string; readonly tools: Readonly<Record<string, unknown>> },
+  text: string,
+): string =>
   text.replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (word) =>
     Object.hasOwn(m.tools, word) ? servedName(m.id, word) : word,
   );
@@ -471,7 +477,7 @@ function writtenSchema(a: PlannedArgument): z.ZodType {
 type Tree = Map<string, BodyField | Tree>;
 
 /** The schema of exactly the body that is declared: no other key, and constants as they are written. */
-function bodySchema(body: Readonly<Record<string, BodyField>>): z.ZodType {
+export function bodySchema(body: Readonly<Record<string, BodyField>>): z.ZodType {
   const tree: Tree = new Map();
   for (const [path, field] of Object.entries(body)) {
     const keys = path.split('.');
@@ -511,7 +517,7 @@ function bodySchema(body: Readonly<Record<string, BodyField>>): z.ZodType {
 }
 
 /** Sets the value at a path. The keys were checked: none is a name that every object has. */
-function setAt(body: Row, path: string, value: unknown): void {
+export function setAt(body: Row, path: string, value: unknown): void {
   const keys = path.split('.');
   const last = keys.pop() as string;
   let node = body;
@@ -522,7 +528,7 @@ function setAt(body: Row, path: string, value: unknown): void {
   node[last] = value;
 }
 
-function writeOperationOf(m: Manifest, name: string): WriteOperation {
+export function writeOperationOf(m: Declares, name: string): WriteOperation {
   const op = m.operations[name] as RestOperation;
   const error = op.answer?.error;
   return defineWriteOperation({
@@ -549,7 +555,7 @@ function writeOperationOf(m: Manifest, name: string): WriteOperation {
 const HIDDEN_VALUE = '(hidden: customer data is off here)';
 
 /** A value read from the store, for a preview. It is shown whole: what is too long to approve is refused. */
-function previewValue(v: unknown): PreviewValue {
+export function previewValue(v: unknown): PreviewValue {
   if (v === undefined || v === null) return null;
   if (typeof v !== 'object') return v as PreviewValue;
   const flat = Array.isArray(v) ? v.flat(3) : [v];
@@ -557,6 +563,20 @@ function previewValue(v: unknown): PreviewValue {
   return flat.every((x) => x === null || typeof x !== 'object')
     ? JSON.stringify(flat)
     : '(nested data, not shown)';
+}
+
+/** Where a write of an extension is made: never the default view of the connection. */
+export function writeScope(declared: 'all' | 'store_view', call: StoreCall): string {
+  if (declared === 'all') return 'all';
+  if (call.storeView === undefined || call.storeView === 'all')
+    throw new SabError(ErrorCode.InputInvalid, 'Name the store view to change with store_view.', {
+      hint: 'See list_stores for their codes.',
+    });
+  if (call.storeView === 'admin')
+    throw new SabError(ErrorCode.InputInvalid, '"admin" is the whole store, not a store view.', {
+      hint: 'See list_stores for the codes of the store views.',
+    });
+  return call.storeView;
 }
 
 function writeToolOf(
@@ -624,18 +644,7 @@ function writeToolOf(
     input: input as z.ZodRawShape,
     async plan(given, call): Promise<WritePlan> {
       const values = given as Args;
-      let scope = 'all';
-      if (write.scope === 'store_view') {
-        if (call.storeView === undefined || call.storeView === 'all')
-          throw new SabError(ErrorCode.InputInvalid, 'Name the store view to change with store_view.', {
-            hint: 'See list_stores for their codes.',
-          });
-        if (call.storeView === 'admin')
-          throw new SabError(ErrorCode.InputInvalid, '"admin" is the whole store, not a store view.', {
-            hint: 'See list_stores for the codes of the store views.',
-          });
-        scope = call.storeView;
-      }
+      const scope = writeScope(write.scope, call);
       const refused = personalArguments.find((a) => values[a] !== undefined);
       if (!call.connection.customerData && refused !== undefined)
         throw new SabError(

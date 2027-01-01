@@ -7,6 +7,7 @@ import {
   builtInRegistry,
   type Connection,
   catalogueSize,
+  codeExtensionPack,
   createLogger,
   ErrorCode,
   type Extension,
@@ -27,8 +28,10 @@ import { ConfigError, type Env, loadConfig, splitPin } from '../config.ts';
 import { explain } from '../doctor.ts';
 import type { Io } from '../main.ts';
 import { createHost, type Host } from '../stdio.ts';
+import { describeCode } from './describe-code.ts';
 import { BUNDLED, bundledFile, readExtension } from './load.ts';
 import { probeExtension } from './probe.ts';
+import { openTarget } from './target.ts';
 
 export interface ExtensionDeps {
   readonly env: Env;
@@ -48,7 +51,7 @@ export async function openExtension(target: string): Promise<ExtensionCheck> {
 }
 
 /** How an operation is asked and read, where the manifest says more than its path. */
-function details(op: ManifestOperation): string[] {
+export function details(op: ManifestOperation): string[] {
   const filled = Object.entries(op.params ?? {}).flatMap(([k, p]) => ('use' in p ? [`${k} (${p.use})`] : []));
   const a = op.answer;
   const answer = [
@@ -161,18 +164,21 @@ async function unreachable(host: Host, connection: Connection): Promise<string |
 export async function check(
   args: readonly string[],
   { env, io: terminal, fetch }: ExtensionDeps,
+  runCode = false,
 ): Promise<number> {
   // The manifest may be hostile, and this output is how a person finds out.
   const io: Io = { out: (t) => terminal.out(forTerminal(t)), err: (t) => terminal.err(forTerminal(t)) };
   const [target, connectionName] = args as [string, string | undefined];
-  const { extension, errors, warnings } = await openExtension(target);
+  const code = await openTarget(target, runCode);
+  const { extension, errors, warnings } = code ?? (await openExtension(target));
   for (const e of errors) io.err(`error    ${e}`);
   for (const w of warnings) io.out(`warning  ${w}`);
   if (extension === undefined) return 1;
   let pack: ReturnType<typeof extensionPack>;
-  describe(extension, io);
+  if ('manifest' in extension) describe(extension, io);
+  else describeCode(extension, io);
   try {
-    pack = extensionPack(extension);
+    pack = 'manifest' in extension ? extensionPack(extension) : codeExtensionPack(extension);
     // Finds a name that is taken.
     builtInRegistry().registerPack(pack);
   } catch (error) {

@@ -1,5 +1,7 @@
 # Extension manifest
 
+For an extension that is a TypeScript or JavaScript module, see [code extension](code-extensions.md).
+
 The reference for `storeadmin-bridge/v1` (ADR-0014). To turn one on: [configuration](configuration.md#extensions). Real examples:
 [cron](../../extensions/cronjob-manager/extension.yaml), [blog](../../extensions/magefan-blog/extension.yaml),
 [returns](../../extensions/mage-os-rma/extension.yaml). For completion in an editor, use

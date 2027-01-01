@@ -19,6 +19,7 @@ import {
   ConfigError,
   checkStoreView,
   checkWriteExtensions,
+  codeExtensionsFromEnv,
   DEPRECATED_SETTINGS,
   ENV_KEYS,
   extensionsFromEnv,
@@ -252,7 +253,8 @@ function checkConnection(s: Shape, has: (name: string) => boolean, elsewhere: bo
   }
   if (has('SAB_ADMIN_PASSWORD') && !has('SAB_ADMIN_USERNAME'))
     add('problem', 'SAB_ADMIN_USERNAME is missing: the server refuses to start.');
-  if (!has('SAB_URL') && CONNECTION_KEYS.some((k) => k !== 'SAB_EXTENSIONS' && has(k)))
+  const lists = ['SAB_EXTENSIONS', 'SAB_CODE_EXTENSIONS'];
+  if (!has('SAB_URL') && CONNECTION_KEYS.some((k) => !lists.includes(k) && has(k)))
     add('problem', 'SAB_URL is missing: the server refuses to start.');
   if (has('SAB_URL') && kinds.length === 0)
     add(
@@ -356,6 +358,8 @@ function checkForms(s: Shape, add: Add): void {
         );
     });
   checkTelemetry(s, literal, rule);
+  const code = literal('SAB_CODE_EXTENSIONS');
+  if (code !== undefined) rule(() => codeExtensionsFromEnv(code));
   const client = literal('SAB_IMS_CLIENT_ID')?.trim();
   const org = literal('SAB_IMS_ORG_ID')?.trim();
   // A stand-in for the one that is absent, which is not what is wrong here.

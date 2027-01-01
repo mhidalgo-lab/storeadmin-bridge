@@ -21,6 +21,15 @@ export * from './commerce/stores.ts';
 export { defineWriteOperation, type WriteOperation } from './commerce/write-operation.ts';
 export * from './context.ts';
 export * from './errors.ts';
+export * from './extensions/code/declaration.ts';
+export {
+  CODE_TIMEOUT_MS,
+  type CodePackOptions,
+  codeExtensionInfo,
+  codeExtensionPack,
+} from './extensions/code/runtime.ts';
+export { CODE_API_VERSION, defineExtension } from './extensions/code/sdk.ts';
+export { describeThrown } from './extensions/code/thrown.ts';
 export {
   draftManifest,
   type ManifestDraft,

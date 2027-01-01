@@ -16,7 +16,10 @@ const visible = (text: string): string => neutralise(cleanText(markHidden(text))
 
 export function quoteValue(value: PreviewValue | undefined): string {
   if (value === undefined || value === null) return '(none)';
-  if (typeof value !== 'string') return String(value);
+  if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)))
+    return String(value);
+  // The last line of defence: a list or an object would be written out as it is, with whatever is in it.
+  if (typeof value !== 'string') throw new Error('a value of a preview is not a text, a number or a boolean');
   const flat = visible(value).replace(/\s+/g, ' ').trim();
   const chars = Array.from(flat);
   return JSON.stringify(

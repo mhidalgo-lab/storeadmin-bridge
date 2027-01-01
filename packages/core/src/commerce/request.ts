@@ -53,7 +53,7 @@ const MAX_TEXT = 200;
 /** A tool takes at most 100; a limit to many store views may need more (ADR-0017). */
 const MAX_LIST = 500;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters is the point.
-const CONTROL_RE = /[\u0000-\u001F\u007F\p{Cs}]/u;
+const CONTROL_RE = /[\u0000-\u001F\u007F-\u009F\p{Cs}]/u;
 
 const invalid = (name: string, what: string) =>
   new SabError(ErrorCode.InputInvalid, `The value of ${name} is not valid: it ${what}.`);

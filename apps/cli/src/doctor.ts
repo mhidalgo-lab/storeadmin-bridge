@@ -138,7 +138,19 @@ export async function doctor(
       );
     for (const e of extensions.loaded)
       if (connection.extensions?.includes(e.manifest.id)) await probeExtension(host, connection, e, say);
+    for (const e of extensions.code) {
+      const { id, version } = e.declaration;
+      if (!connection.extensions?.includes(id)) continue;
+      say('note', `${id} ${version} is a code extension: it runs in this server, with all its rights.`);
+      await probeExtension(host, connection, e, say);
+    }
   }
+  // Loading ran it, whether or not a connection turns it on.
+  for (const { declaration: d } of extensions.code)
+    if (extensions.switched.connections.every((c) => !c.extensions?.includes(d.id)))
+      io.out(
+        `note: ${d.id} ${d.version} is a code extension: it was loaded and runs in this server, though no connection turns it on.`,
+      );
   io.out(problems === 0 ? 'Everything works.' : `${problems} problem(s) found.`);
   return problems === 0 ? 0 : 1;
 }

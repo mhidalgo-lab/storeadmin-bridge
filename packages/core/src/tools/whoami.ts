@@ -96,6 +96,8 @@ function describe(ctx: ToolContext, c: Connection) {
       id: e.id,
       version: e.version,
       digest: e.digest,
+      // It runs code in this server (ADR-0024).
+      ...(e.code ? { code: true } : {}),
       unavailableTools: e.unavailable,
       reason: e.reason ?? null,
       writes: e.writes ?? null,
@@ -209,7 +211,7 @@ export const whoami: ToolDefinition = defineTool({
                 ...(d.extensions.length === 0
                   ? []
                   : [
-                      `${c.name} has extensions: ${d.extensions.map((e) => `${e.id} ${e.version}`).join(', ')}.`,
+                      `${c.name} has extensions: ${d.extensions.map((e) => `${e.id} ${e.version}${e.code ? ' (code, runs in this server)' : ''}`).join(', ')}.`,
                     ]),
                 ...writesOffNote(c, d.extensions),
                 ...d.suggestedExtensions.map(

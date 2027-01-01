@@ -44,7 +44,7 @@ Usage:
   storeadmin-bridge config <client> [--remote [<workspace url>]]
                               What to add to an MCP client: ${CLIENTS.join(', ')}
   storeadmin-bridge extension <command>
-                              Write, check and test tools for the modules of your store
+                              Write, check and test tools for the modules of your store, as data or as code
   storeadmin-bridge version   Print the version
   storeadmin-bridge help      This text
 

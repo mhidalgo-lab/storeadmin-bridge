@@ -84,6 +84,10 @@ function csvSafe(text: string): string {
 
 const tableSafe = (text: string): string => text.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 
+/** A column can be called `constructor`: only what the row holds itself counts. */
+const read = (row: Row, column: string): unknown =>
+  Object.hasOwn(row, column) ? (row as Record<string, unknown>)[column] : undefined;
+
 /** Renders rows with the given column order. Columns not listed are ignored. */
 export function formatRows(
   rows: readonly Row[],
@@ -111,7 +115,7 @@ export function formatRows(
     if (rendered === 'json') {
       const obj: Record<string, unknown> = {};
       for (const c of cols) {
-        const v = (row as Record<string, unknown>)[c];
+        const v = read(row, c);
         if (v === undefined) continue;
         if (typeof v === 'string') {
           const r = cell(v, caps.maxValueChars);
@@ -122,7 +126,7 @@ export function formatRows(
       line = JSON.stringify(obj);
     } else {
       const cells = cols.map((c) => {
-        const r = cell((row as Record<string, unknown>)[c], caps.maxValueChars);
+        const r = cell(read(row, c), caps.maxValueChars);
         if (r.cut) valuesCut++;
         return rendered === 'table' ? tableSafe(r.text) : csvSafe(r.text);
       });

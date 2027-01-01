@@ -10,7 +10,7 @@
   },
   "scripts": {
     "build": "pnpm -r --filter \"./packages/*\" --filter \"./apps/*\" run build",
-    "typecheck": "tsc -p scripts && tsc -p e2e && pnpm -r run typecheck",
+    "typecheck": "tsc -p scripts && tsc -p e2e && tsc -p examples && pnpm -r run typecheck",
     "test": "vitest run",
     "lint": "biome check . && node scripts/check-runtime-imports.ts && node scripts/check-spdx.ts && node scripts/check-leftovers.ts && node scripts/check-denylist.ts && node scripts/check-workflows.ts && node scripts/extension-schema.ts --check && node scripts/bundled-extensions.ts --check && node scripts/gen-admin-assets.ts --check && node scripts/release.ts sync-version --check",
     "ui:assets": "node scripts/gen-admin-assets.ts",

@@ -29,6 +29,8 @@ export interface ExtensionInfo {
   readonly modules: readonly string[];
   /** Where it works (ADR-0022). */
   readonly platforms: readonly Platform[];
+  /** Present when it is a code extension (ADR-0024): it runs in this server. */
+  readonly code?: true;
 }
 
 /** What a connection switches on. */
