@@ -53,6 +53,13 @@ export interface Inspection {
 export interface ExtensionDiff {
   /** Of a code extension: what of the extension as a whole is different. */
   readonly extension?: readonly string[];
+  /** Of a code extension: what is different in full, as it was accepted and as it is deployed. */
+  readonly values?: ReadonlyArray<{
+    readonly of: string;
+    readonly what: string;
+    readonly before?: string;
+    readonly after?: string;
+  }>;
   readonly writes: ReadonlyArray<{ readonly tool: string; readonly new: boolean; readonly what: string }>;
   readonly tools: {
     readonly added: readonly string[];
@@ -136,6 +143,24 @@ export function DiffView(props: { readonly diff: ExtensionDiff }): JSX.Element {
           </>
         ))}
       />
+      {d.values === undefined || d.values.length === 0 ? null : (
+        <>
+          <h2>What is accepted, in full</h2>
+          {d.values.map((v) => (
+            <section class="card">
+              <h3 class="verbatim">{`${v.of}: ${v.what}`}</h3>
+              <Facts
+                items={[
+                  ...(v.before === undefined
+                    ? []
+                    : ([['Accepted before', <code class="verbatim">{v.before}</code>]] as const)),
+                  ['Deployed now', <code class="verbatim">{v.after ?? 'none'}</code>],
+                ]}
+              />
+            </section>
+          ))}
+        </>
+      )}
       <h2>Other changes</h2>
       {d.extension === undefined ? null : <Part title="Of the extension itself" items={d.extension} />}
       <Part title="Tools added" items={codes(d.tools.added)} />

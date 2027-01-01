@@ -5,6 +5,7 @@ import {
   type CodeDeclaration,
   type CodeExtension,
   codeExtensionPack,
+  forTerminal,
   readCodeDeclaration,
   servedDescription,
   servedName,
@@ -12,6 +13,7 @@ import {
 import type { ExtensionVersionRecord, WorkspaceExtensionRecord } from '@storeadmin-bridge/storage';
 import { deployedCode } from '../code.ts';
 import type { AppDeps } from '../deps.ts';
+import { LEFT_OUT, type LeftOut } from '../registries.ts';
 import {
   customerFieldsOf,
   type Described,
@@ -25,17 +27,14 @@ import {
 export const CODE_WARNING =
   'This is code, added by whoever deploys this server. It is not contained: it runs with all the rights of the server and can reach every secret and the data of every workspace. What follows is what it declares, which says nothing about what it does.';
 
-export const PAUSED = {
-  'declaration-changed':
-    'Paused: the deployment declares something else than this workspace accepted. It has no tools until an admin reads the difference and accepts it.',
-  'not-deployed': 'Not deployed: this server does not have this code extension, so it has no tools here.',
-} as const;
+export type Paused = Extract<LeftOut, 'declaration-changed' | 'not-deployed'>;
 
-export type Paused = keyof typeof PAUSED;
+export const unknownDeployment = (deps: Pick<AppDeps, 'codeExtensions' | 'deploymentUnknown'>): boolean =>
+  deps.deploymentUnknown === true && (deps.codeExtensions?.length ?? 0) === 0;
 
 /** What a workspace has on, with what the deployment says about it. Manifests are as they are stored. */
 export function pinnedState(
-  deps: Pick<AppDeps, 'codeExtensions'>,
+  deps: Pick<AppDeps, 'codeExtensions' | 'deploymentUnknown'>,
   on: WorkspaceExtensionRecord,
   record: Pick<ExtensionVersionRecord, 'kind'> | undefined,
 ): WorkspaceExtensionRecord & {
@@ -48,12 +47,14 @@ export function pinnedState(
   const found = deployedCode(deps, on.extensionId);
   // The same declaration under a new number: the number of the deployment.
   if (found?.digest === on.digest) return { ...on, code: true, version: found.declaration.version };
+  // Beside the database with no module loaded, nothing is known of the server.
+  if (found === undefined && unknownDeployment(deps)) return { ...on, code: true };
   const paused: Paused = found === undefined ? 'not-deployed' : 'declaration-changed';
   return {
     ...on,
     code: true,
     paused,
-    pausedReason: PAUSED[paused],
+    pausedReason: LEFT_OUT[paused],
     ...(found === undefined
       ? {}
       : { deployed: { version: found.declaration.version, digest: found.digest } }),
@@ -174,12 +175,51 @@ function described(d: CodeDeclaration): Described {
   };
 }
 
+/** In full: a person accepts it, so nothing is cut, and what cannot be seen is written out. */
+const text = (value: unknown): string =>
+  forTerminal(typeof value === 'string' ? value : (JSON.stringify(value) ?? 'none'));
+
+type Values = NonNullable<ExtensionDiff['values']>[number];
+
+/**
+ * What the names of a difference stand for: of a changed tool each part that differs, old and new, and of a new one
+ * the requests it makes, with their parameters and bodies.
+ */
+function valuesOf(from: CodeDeclaration | undefined, to: CodeDeclaration, diff: ExtensionDiff): Values[] {
+  const values: Values[] = [];
+  for (const what of diff.extension ?? [])
+    values.push({
+      of: 'the extension',
+      what,
+      before: text(from?.[what as 'title']),
+      after: text(to[what as 'title']),
+    });
+  const old = from === undefined ? undefined : described(from);
+  const next = described(to);
+  const was = new Map(old?.tools.map((t) => [t.name, new Map(old.parts(t))]));
+  for (const tool of next.tools) {
+    const before = was.get(tool.name);
+    const changed = diff.tools.changed.find((c) => c.name === tool.name)?.what;
+    for (const [what, value] of next.parts(tool)) {
+      if (before === undefined) {
+        if (value !== undefined && (what === 'request' || what === 'what it changes'))
+          values.push({ of: tool.name, what, after: text(value) });
+      } else if (changed?.includes(what) === true)
+        values.push({ of: tool.name, what, before: text(before.get(what)), after: text(value) });
+    }
+  }
+  return values;
+}
+
 /** From what was accepted (nothing, when it is off or cannot be read) to what is deployed. */
 export function diffCode(from: CodeDeclaration | undefined, to: CodeDeclaration): ExtensionDiff {
   const diff = diffDescribed(from === undefined ? undefined : described(from), described(to));
-  if (from === undefined) return diff;
-  const head = (['title', 'requires', 'platforms'] as const).filter(
-    (k) => JSON.stringify(from[k]) !== JSON.stringify(to[k]),
-  );
-  return head.length === 0 ? diff : { ...diff, extension: head };
+  const head =
+    from === undefined
+      ? []
+      : (['title', 'requires', 'platforms'] as const).filter(
+          (k) => JSON.stringify(from[k]) !== JSON.stringify(to[k]),
+        );
+  const full = head.length === 0 ? diff : { ...diff, extension: head };
+  return { ...full, values: valuesOf(from, to, full) };
 }

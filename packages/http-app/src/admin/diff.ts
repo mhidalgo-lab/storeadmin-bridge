@@ -146,6 +146,13 @@ export function inspection(extension: Extension): object {
 export interface ExtensionDiff {
   /** Of a code extension: what of the extension as a whole is different. */
   readonly extension?: readonly string[];
+  /** Of a code extension: what is different in full, as it was accepted and as it is deployed. */
+  readonly values?: ReadonlyArray<{
+    readonly of: string;
+    readonly what: string;
+    readonly before?: string;
+    readonly after?: string;
+  }>;
   /** Changes to the store that are new, or are not made as before. */
   readonly writes: ReadonlyArray<{ readonly tool: string; readonly new: boolean; readonly what: string }>;
   readonly tools: {

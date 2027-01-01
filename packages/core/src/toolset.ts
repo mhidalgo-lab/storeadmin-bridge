@@ -44,6 +44,8 @@ export interface ToolsetOptions {
   readonly available?: readonly ExtensionInfo[];
   /** Tools that may need more requests than one call has are not offered. */
   readonly maxCost: number;
+  /** Extensions that are on for the connections and have no tools, with the reason in our words. */
+  readonly leftOut?: ReadonlyArray<{ readonly id: string; readonly reason: string }>;
 }
 
 export const toolNotGranted = (): SabError =>
@@ -57,6 +59,10 @@ export class Toolset {
 
   constructor(options: ToolsetOptions) {
     this.#o = options;
+  }
+
+  get leftOut(): ReadonlyArray<{ readonly id: string; readonly reason: string }> {
+    return this.#o.leftOut ?? [];
   }
 
   get profiles(): Profiles | undefined {

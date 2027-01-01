@@ -94,6 +94,8 @@ export interface ApprovalProps extends PageFrame {
   readonly minutesLeft: number;
   /** False: a switch of the server is off, so it can only be declined. */
   readonly possible: boolean;
+  /** Why it is not: the extension is paused. */
+  readonly paused?: boolean | undefined;
 }
 
 const STATE: Readonly<Record<ApprovalState, readonly [string, 'ok' | 'info' | 'error' | 'muted', string]>> = {
@@ -223,7 +225,14 @@ export function approvalPage(props: ApprovalProps): string {
             <strong>Approve only what you asked for yourself.</strong> Text above can come from the store or
             from the assistant. A character you could not see is written out as &lt;U+...&gt;.
           </p>
-          {props.possible ? null : <p>Changes are switched off on this server: it can only be declined.</p>}
+          {props.possible ? null : (
+            <p>
+              {props.paused === true
+                ? 'The extension that proposed this is paused: its declaration changed, or it is not deployed.'
+                : 'Changes are switched off on this server:'}
+              {props.paused === true ? ' The change can only be declined.' : ' it can only be declined.'}
+            </p>
+          )}
           <Form action={action} csrf={csrf} label="Approve or decline this change">
             {props.possible
               ? props.confirmations.map((c) => (

@@ -10,9 +10,11 @@ import {
   forTerminal,
   MAX_CATALOGUE_CHARS,
   parseExtension,
+  servedName,
 } from '@storeadmin-bridge/core';
 import type { ExtensionVersionRecord, WorkspaceExtensionRecord } from '@storeadmin-bridge/storage';
-import { deployedCode } from '../code.ts';
+import { codeState, deployedCode, recordCodeExtensions } from '../code.ts';
+import { LEFT_OUT } from '../registries.ts';
 import { catalogueChars, type Pinned, refuseOversize } from './catalogue.ts';
 import {
   CODE_WARNING,
@@ -21,8 +23,8 @@ import {
   codePackOf,
   declarationOf,
   diffCode,
-  PAUSED,
   pinnedState,
+  unknownDeployment,
 } from './code.ts';
 import { customerFields, diffExtensions, inspection } from './diff.ts';
 import { ApiError, conflict, invalid, notFound } from './errors.ts';
@@ -78,6 +80,49 @@ const codeIdTaken = (id: string) =>
     'Give the manifest another id.',
   );
 
+/**
+ * An instance that does not have a code extension can remove its record, as an older one does during a rollout. The
+ * one that has it writes it again before it is looked for.
+ */
+async function restoreRecords(q: Req): Promise<void> {
+  const { codeExtensions, deploymentUnknown, storage, logger } = q.deps;
+  if (deploymentUnknown === true || codeExtensions === undefined || codeExtensions.length === 0) return;
+  try {
+    await recordCodeExtensions(storage, codeExtensions, q.now);
+  } catch (error) {
+    // Names ids and versions only.
+    logger.warn('code extensions could not be recorded again', { error });
+  }
+}
+
+/** The names under which the tools of one version are served. None for one that cannot be read. */
+async function toolNames(q: Req, record: ExtensionVersionRecord): Promise<string[]> {
+  const declared =
+    record.kind === 'code'
+      ? await declarationOf(q.deps, record)
+      : (await load(record).catch(() => undefined))?.manifest;
+  return Object.keys(declared?.tools ?? {}).map((name) => servedName(record.extensionId, name));
+}
+
+/**
+ * Also against what is on and has no tools now, paused or not deployed: a name taken meanwhile would push it out
+ * when it comes back.
+ */
+async function refuseTakenNames(
+  q: Req,
+  record: ExtensionVersionRecord,
+  on: readonly WorkspaceExtensionRecord[],
+): Promise<void> {
+  const others = on.filter((e) => e.extensionId !== record.extensionId);
+  const records = await q.deps.storage.extensions.byDigests(others.map((e) => e.digest));
+  const taken = new Set((await Promise.all(records.map((r) => toolNames(q, r)))).flat());
+  if ((await toolNames(q, record)).some((name) => taken.has(name)))
+    throw conflict(
+      'Its tools have the names of tools of another extension that is on in this workspace.',
+      'Switch off the other extension first.',
+    );
+}
+
 const pathDigest = (q: Req): string => {
   const parsed = Digest.safeParse(q.param('digest'));
   if (!parsed.success) throw notFound('installed extension version');
@@ -114,9 +159,8 @@ async function review(q: Req): Promise<object> {
   const { extension, warnings } = await accepted((await q.body(ExtensionReview)).manifest);
   const { extensions } = q.deps.storage;
   const { id, version, title } = extension.manifest;
+  if ((await codeState(q.deps, id)).code) throw codeIdTaken(id);
   const versions = (await extensions.list({ extensionId: id, limit: 100 })).items;
-  if (deployedCode(q.deps, id) !== undefined || versions.some((v) => v.kind === 'code'))
-    throw codeIdTaken(id);
   const newest = [...versions].sort((a, b) => b.installedAt - a.installedAt)[0];
   const record = newest === undefined ? undefined : await versionOf(q, newest.digest);
   // One this server can no longer load leaves nothing to compare with.
@@ -160,6 +204,7 @@ async function install(q: Req): Promise<object> {
 export function extensionRoutes(route: Route): void {
   route('GET', '/extensions', {}, async (q) => {
     const f = q.query(ExtensionQuery);
+    await restoreRecords(q);
     const page = await q.deps.storage.extensions.list({
       ...pageRequest(f),
       ...(f.extensionId === undefined ? {} : { extensionId: f.extensionId }),
@@ -169,7 +214,9 @@ export function extensionRoutes(route: Route): void {
       const found = deployedCode(q.deps, v.extensionId);
       return found?.digest === v.digest
         ? { ...v, version: found.declaration.version, deployed: true }
-        : { ...v, deployed: false };
+        : unknownDeployment(q.deps)
+          ? v
+          : { ...v, deployed: false };
     });
     return { body: listBody({ ...page, items }) };
   });
@@ -185,7 +232,7 @@ export function extensionRoutes(route: Route): void {
         body: {
           ...record,
           ...(deployed ? { version: found.declaration.version } : {}),
-          deployed,
+          ...(unknownDeployment(q.deps) ? {} : { deployed }),
           ...(declaration === undefined
             ? { requires: [], operations: [], lookups: [], tools: [], characters: 0 }
             : {
@@ -223,8 +270,15 @@ export function extensionRoutes(route: Route): void {
     async (q) => {
       const record = await versionOf(q, pathDigest(q));
       q.note(about(record));
-      if (record.kind === 'code' && deployedCode(q.deps, record.extensionId)?.digest === record.digest)
-        throw conflict('This server has it deployed.', 'Take it out of the deployment first.');
+      if (record.kind === 'code') {
+        if (q.deps.deploymentUnknown === true)
+          throw conflict(
+            'What the server has deployed is not known beside the database.',
+            'Remove it through the server: in the panel, or with "admin" and SAB_ADMIN_URL.',
+          );
+        if (deployedCode(q.deps, record.extensionId)?.digest === record.digest)
+          throw conflict('This server has it deployed.', 'Take it out of the deployment first.');
+      }
       await q.deps.storage.extensions.uninstall(record.digest, { audit: q.audit() });
       return {};
     },
@@ -234,13 +288,17 @@ export function extensionRoutes(route: Route): void {
     const { id } = await workspaceOf(q);
     const on = await q.deps.storage.workspaceExtensions.list(id);
     const records = await q.deps.storage.extensions.byDigests(on.map((e) => e.digest));
-    const items = on.map((e) =>
-      pinnedState(
+    const { leftOut } = await q.services.registries.compose(on);
+    const items = on.map((e) => {
+      const state = pinnedState(
         q.deps,
         e,
         records.find((r) => r.digest === e.digest),
-      ),
-    );
+      );
+      const why = leftOut.get(e.extensionId);
+      // What is paused says so already; beside the database nothing is said of code that is not loaded.
+      return why === 'names-taken' || why === 'unreadable' ? { ...state, leftOut: LEFT_OUT[why] } : state;
+    });
     return { body: { items } };
   });
 
@@ -269,6 +327,7 @@ export function extensionRoutes(route: Route): void {
 
   route('GET', '/workspaces/:id/extensions/preview', {}, async (q) => {
     const workspace = await workspaceOf(q);
+    await restoreRecords(q);
     const record = await versionOf(q, q.query(PreviewQuery).digest);
     const on = await q.deps.storage.workspaceExtensions.list(workspace.id);
     const current = on.find((e) => e.extensionId === record.extensionId);
@@ -329,6 +388,7 @@ export function extensionRoutes(route: Route): void {
     // What was shown, and nothing else: a deployment between the look and the click is not accepted unseen.
     if (record.kind === 'code') asDeployed(q, record);
     else await load(record);
+    await refuseTakenNames(q, record, on);
     const next = withVersion(on, record);
     // A version whose names clash with another extension is left out of the registry. One that was left out before does
     // not stand in the way of the others.
@@ -377,7 +437,7 @@ export function extensionRoutes(route: Route): void {
       if (body.writes && current.writes !== true) {
         const record = await versionOf(q, current.digest);
         const state = pinnedState(q.deps, current, record);
-        if (state.paused !== undefined) throw conflict(PAUSED[state.paused], 'Nothing was allowed.');
+        if (state.paused !== undefined) throw conflict(LEFT_OUT[state.paused], 'Nothing was allowed.');
       }
       // From an admin "on" can only mean "as it is".
       if (body.writes && !q.isOwner) return { body: current };

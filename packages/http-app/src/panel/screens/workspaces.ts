@@ -40,6 +40,7 @@ type Version = Omit<ExtensionVersionRecord, 'manifest'> & { readonly deployed?: 
 type On = WorkspaceExtensionRecord & {
   readonly code?: boolean;
   readonly pausedReason?: string;
+  readonly leftOut?: string;
   readonly deployed?: { readonly version: string; readonly digest: string };
 };
 
@@ -136,6 +137,7 @@ function extensionItems(
     return {
       ...(code ? { code } : {}),
       ...(paused === undefined ? {} : { paused }),
+      ...(current?.leftOut === undefined ? {} : { leftOut: current.leftOut }),
       extensionId,
       title: versions.find((v) => v.digest === current?.digest)?.title ?? versions[0]?.title ?? extensionId,
       installed: versions.map(({ version, digest }) => ({ version, digest })),

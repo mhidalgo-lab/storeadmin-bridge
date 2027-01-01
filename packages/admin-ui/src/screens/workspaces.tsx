@@ -293,6 +293,8 @@ export interface WorkspaceExtensionItem {
   readonly code?: boolean | undefined;
   /** Why it has no tools here, and the digest to accept, if there is one. */
   readonly paused?: { readonly reason: string; readonly accept?: string | undefined } | undefined;
+  /** Why it is on and has no tools, when it is not paused. */
+  readonly leftOut?: string | undefined;
   /** Present when it is on. `tools`: their titles. */
   readonly on?:
     | (VersionRef & {
@@ -364,7 +366,9 @@ function ExtensionCard(props: {
     <section class="card" aria-labelledby={`ext-${e.extensionId}`}>
       <h3 id={`ext-${e.extensionId}`}>
         {e.title}{' '}
-        {e.paused === undefined ? (
+        {e.leftOut !== undefined ? (
+          <Badge tone="error">left out</Badge>
+        ) : e.paused === undefined ? (
           <Badge tone={on === undefined ? 'muted' : 'ok'}>{on === undefined ? 'off' : 'on'}</Badge>
         ) : (
           <Badge tone="error">paused</Badge>
@@ -372,6 +376,7 @@ function ExtensionCard(props: {
         {e.code === true ? <Badge tone="error">code</Badge> : null}
       </h3>
       {e.code === true ? <p class="warning">{CODE_IS_NOT_CONTAINED}</p> : null}
+      {e.leftOut === undefined ? null : <p>{e.leftOut}</p>}
       {e.paused === undefined ? null : (
         <>
           <p>{e.paused.reason}</p>

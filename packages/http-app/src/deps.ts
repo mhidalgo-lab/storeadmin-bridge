@@ -97,6 +97,11 @@ export interface AppDeps {
   readonly bundledExtensions: readonly ExtensionInfo[];
   /** The code extensions of this deployment (ADR-0024), already recorded. Their state is shared by every request. */
   readonly codeExtensions?: readonly CodeExtension[];
+  /**
+   * True beside the database, as `admin` is there: what the server has deployed is not known here, so the record of a
+   * code extension is not removed and none is written.
+   */
+  readonly deploymentUnknown?: boolean;
   /** Whether a host name resolves to a private address (the Node host asks DNS; core has none). */
   readonly resolvesToPrivate?: (hostname: string) => Promise<boolean>;
   /**

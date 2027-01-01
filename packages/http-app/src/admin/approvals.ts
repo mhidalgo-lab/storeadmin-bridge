@@ -27,8 +27,10 @@ export interface ApprovalView {
   readonly store?: { readonly name: string; readonly url: string };
   /** The device or app that asked. */
   readonly device?: string;
-  /** False: a switch of this server is off, so it cannot be approved. */
+  /** False: it cannot be approved. */
   readonly possible: boolean;
+  /** Why not, when it is not a switch of this server: the code extension that proposed it is paused. */
+  readonly paused?: boolean;
 }
 
 const mine = (q: Req): string => q.actor.user.id;
@@ -43,13 +45,17 @@ async function own(q: Req): Promise<PendingWriteRecord> {
   return found;
 }
 
-/** Whether approving it could lead anywhere: not past a switch of this server, nor with a code extension paused. */
-async function possible(q: Req, p: PendingWriteRecord): Promise<boolean> {
-  const { writes } = q.deps.config;
-  if (writes === undefined || (p.experimental && writes.experimental !== true)) return false;
-  if (p.extension === undefined) return true;
+/** The code extension of this change is not deployed as it was when the change was proposed. */
+async function isPaused(q: Req, p: PendingWriteRecord): Promise<boolean> {
+  if (p.extension === undefined) return false;
   const record = await q.deps.storage.extensions.byDigest(p.extension.digest);
-  return record?.kind !== 'code' || deployedCode(q.deps, p.extension.id)?.digest === p.extension.digest;
+  return record?.kind === 'code' && deployedCode(q.deps, p.extension.id)?.digest !== p.extension.digest;
+}
+
+/** Whether a switch of this server is off for it. */
+function switchedOff(q: Req, p: PendingWriteRecord): boolean {
+  const { writes } = q.deps.config;
+  return writes === undefined || (p.experimental && writes.experimental !== true);
 }
 
 async function view(q: Req, p: PendingWriteRecord): Promise<ApprovalView> {
@@ -58,6 +64,7 @@ async function view(q: Req, p: PendingWriteRecord): Promise<ApprovalView> {
   const store = workspace === undefined ? undefined : await storage.stores.get(workspace.storeId);
   const token = await storage.tokens.get(p.tokenId);
   const open = p.status === 'pending' || p.status === 'approved';
+  const paused = await isPaused(q, p);
   return {
     id: p.id,
     status: open && q.now >= p.expiresAt ? 'expired' : p.status,
@@ -73,7 +80,8 @@ async function view(q: Req, p: PendingWriteRecord): Promise<ApprovalView> {
     ...(workspace === undefined ? {} : { workspace: { name: workspace.name, slug: workspace.slug } }),
     ...(store === undefined ? {} : { store: { name: store.name, url: store.url } }),
     ...(token === undefined ? {} : { device: token.name }),
-    possible: await possible(q, p),
+    possible: !paused && !switchedOff(q, p),
+    ...(paused ? { paused } : {}),
   };
 }
 
@@ -141,7 +149,11 @@ export function approvalRoutes(route: Route): void {
     browser(q);
     const p = await own(q);
     const { confirmed } = await q.body(ApprovalDecision);
-    if (!(await possible(q, p))) throw off();
+    if (switchedOff(q, p)) throw off();
+    if (await isPaused(q, p))
+      throw new ApiError(409, 'SAB_WRITES_OFF', 'The extension of this change is paused.', {
+        hint: 'Nothing was sent. Its declaration changed or it is not deployed: ask an admin of this server.',
+      });
     const boxes = p.confirmations as ApprovalView['confirmations'];
     if (boxes.some((c) => !confirmed.includes(c.key)))
       throw new ApiError(422, 'SAB_INPUT_INVALID', 'Tick every box to approve this change.', {

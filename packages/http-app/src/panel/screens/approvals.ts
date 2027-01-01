@@ -31,6 +31,7 @@ async function page(view: View, id: string, problem?: Problem): Promise<string> 
     expiresAt: change.expiresAt,
     minutesLeft: Math.max(0, Math.floor((change.expiresAt - view.kit.deps.clock.now()) / 60_000)),
     possible: change.possible,
+    paused: change.paused,
   });
 }
 

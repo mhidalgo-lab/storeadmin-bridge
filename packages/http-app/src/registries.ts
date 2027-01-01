@@ -12,6 +12,7 @@ import {
   TtlCache,
 } from '@storeadmin-bridge/core';
 import type { ExtensionVersionRecord, WorkspaceExtensionRecord } from '@storeadmin-bridge/storage';
+import { deployedCode } from './code.ts';
 import type { AppDeps } from './deps.ts';
 import { createLineThrottle, suppressedField } from './line-throttle.ts';
 
@@ -20,9 +21,29 @@ const MAX_REGISTRIES = 100;
 
 type Pinned = Pick<WorkspaceExtensionRecord, 'extensionId' | 'digest'>;
 
+/** Why an extension that is on has no tools. */
+export type LeftOut = 'declaration-changed' | 'not-deployed' | 'names-taken' | 'unreadable';
+
+export const LEFT_OUT: Readonly<Record<LeftOut, string>> = {
+  'declaration-changed':
+    'Paused: the deployment declares something else than this workspace accepted. It has no tools until an admin reads the difference and accepts it.',
+  'not-deployed': 'Not deployed: this server does not have this code extension, so it has no tools here.',
+  'names-taken':
+    'Left out: another extension of this workspace has tools with the same names. Switch one of the two off.',
+  unreadable: 'Left out: this server cannot load the version that is on here.',
+};
+
+export interface Composed {
+  readonly registry: ToolRegistry;
+  /** By extension id: those that are on and have no tools, with the reason. */
+  readonly leftOut: ReadonlyMap<string, LeftOut>;
+}
+
 export interface Registries {
   /** One that cannot be read is left out, and said in the log: the rest of the workspace keeps working. */
   for(extensions: readonly Pinned[]): Promise<ToolRegistry>;
+  /** The same, and which of them were left out. */
+  compose(extensions: readonly Pinned[]): Promise<Composed>;
 }
 
 export function createRegistries(
@@ -50,66 +71,80 @@ export function createRegistries(
     e: Pinned,
     known: ReadonlyMap<string, Extension>,
     records: ReadonlyMap<string, ExtensionVersionRecord>,
-  ): Promise<Extension | undefined> => {
+  ): Promise<Extension | LeftOut> => {
+    const out = (left: LeftOut, why: string): LeftOut => {
+      unusable(e.extensionId, why);
+      return left;
+    };
     let extension = known.get(e.digest);
     if (extension === undefined) {
       const record = records.get(e.digest);
-      if (record === undefined) return unusable(e.extensionId, 'its version is not installed');
+      if (record === undefined) return out('unreadable', 'its version is not installed');
       if (record.kind === 'code')
-        return unusable(e.extensionId, 'this deployment has not the declaration that the workspace accepted');
+        return out(
+          deployedCode(deps, e.extensionId) === undefined ? 'not-deployed' : 'declaration-changed',
+          'this deployment has not the declaration that the workspace accepted',
+        );
       const read = (await parseExtension(record.manifest)).extension;
-      if (read === undefined) return unusable(e.extensionId, 'its manifest is not accepted any more');
+      if (read === undefined) return out('unreadable', 'its manifest is not accepted any more');
       // The stored text must be the reviewed one.
-      if (read.digest !== e.digest) return unusable(e.extensionId, 'its manifest does not match the digest');
+      if (read.digest !== e.digest) return out('unreadable', 'its manifest does not match the digest');
       parsed.set(e.digest, read);
       extension = read;
     }
     return extension.manifest.id === e.extensionId
       ? extension
-      : unusable(e.extensionId, 'its manifest is of another extension');
+      : out('unreadable', 'its manifest is of another extension');
   };
 
-  return {
-    async for(extensions) {
-      const deployed = extensions.flatMap((e) => {
-        const found = code.get(e.digest);
-        return found?.id === e.extensionId ? [{ digest: e.digest, ...found }] : [];
-      });
-      const manifests = extensions.filter((e) => !code.has(e.digest));
-      // Held here: the cache may drop one while the others are read.
-      const known = new Map<string, Extension>();
-      for (const { digest } of manifests) {
-        const kept = parsed.get(digest);
-        if (kept !== undefined) known.set(digest, kept);
+  const compose = async (extensions: readonly Pinned[]): Promise<Composed> => {
+    const leftOut = new Map<string, LeftOut>();
+    const deployed = extensions.flatMap((e) => {
+      const found = code.get(e.digest);
+      return found?.id === e.extensionId ? [{ digest: e.digest, ...found }] : [];
+    });
+    const manifests = extensions.filter((e) => !code.has(e.digest));
+    // Held here: the cache may drop one while the others are read.
+    const known = new Map<string, Extension>();
+    for (const { digest } of manifests) {
+      const kept = parsed.get(digest);
+      if (kept !== undefined) known.set(digest, kept);
+    }
+    const missing = manifests.map((e) => e.digest).filter((digest) => !known.has(digest));
+    const records = new Map(
+      missing.length === 0
+        ? []
+        : (await storage.extensions.byDigests(missing)).map((r) => [r.digest, r] as const),
+    );
+    const loaded: Extension[] = [];
+    for (const [i, result] of (await Promise.all(manifests.map((e) => load(e, known, records)))).entries())
+      if (typeof result === 'string') leftOut.set(manifests[i]?.extensionId ?? '', result);
+      else loaded.push(result);
+    type Entry = { readonly digest: string; readonly id: string; readonly pack: () => Pack };
+    const byId = (a: Entry, b: Entry) => (a.id < b.id ? -1 : 1);
+    // Code first, so that a manifest installed later cannot push out what was accepted. Never the order of digests.
+    const packs: Entry[] = [
+      ...deployed.map((e) => ({ digest: e.digest, id: e.id, pack: () => e.pack })).sort(byId),
+      ...loaded
+        .map((e) => ({ digest: e.digest, id: e.manifest.id, pack: () => extensionPack(e) }))
+        .sort(byId),
+    ];
+    const key = packs.map((e) => e.digest).join();
+    const kept = composed.get(key);
+    if (kept !== undefined) return { registry: kept, leftOut };
+    const registry = builtInRegistry();
+    let complete = true;
+    for (const { id, pack } of packs)
+      try {
+        registry.registerPack(pack());
+      } catch {
+        complete = false;
+        leftOut.set(id, 'names-taken');
+        unusable(id, 'its tools cannot be registered');
       }
-      const missing = manifests.map((e) => e.digest).filter((digest) => !known.has(digest));
-      const records = new Map(
-        missing.length === 0
-          ? []
-          : (await storage.extensions.byDigests(missing)).map((r) => [r.digest, r] as const),
-      );
-      const loaded = (await Promise.all(manifests.map((e) => load(e, known, records)))).filter(
-        (e) => e !== undefined,
-      );
-      const packs: Array<{ readonly digest: string; readonly id: string; readonly pack: () => Pack }> = [
-        ...loaded.map((e) => ({ digest: e.digest, id: e.manifest.id, pack: () => extensionPack(e) })),
-        ...deployed.map((e) => ({ digest: e.digest, id: e.id, pack: () => e.pack })),
-      ];
-      packs.sort((a, b) => (a.digest < b.digest ? -1 : 1));
-      const key = packs.map((e) => e.digest).join();
-      const kept = composed.get(key);
-      if (kept !== undefined) return kept;
-      const registry = builtInRegistry();
-      let complete = true;
-      for (const { id, pack } of packs)
-        try {
-          registry.registerPack(pack());
-        } catch {
-          complete = false;
-          unusable(id, 'its tools cannot be registered');
-        }
-      if (complete) composed.set(key, registry);
-      return registry;
-    },
+    if (complete) composed.set(key, registry);
+    return { registry, leftOut };
   };
+
+  return { compose, for: async (extensions) => (await compose(extensions)).registry };
 }
