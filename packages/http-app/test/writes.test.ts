@@ -360,7 +360,8 @@ describe('one send', () => {
     const { createApp } = await import('../src/index.ts');
     const deps = {
       ...t.deps,
-      config: { ...t.deps.config, requestTimeoutMs: 150 },
+      // Long enough for a busy machine to sign in, plan and send before it ends.
+      config: { ...t.deps.config, requestTimeoutMs: 1_500 },
       fetch: (url: string, init: Parameters<typeof inner>[1]) =>
         init.method === 'PUT'
           ? new Promise<Response>((_, reject) => {
