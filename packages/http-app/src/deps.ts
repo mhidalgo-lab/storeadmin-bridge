@@ -10,6 +10,7 @@ import type {
   Limits,
   Logger,
   Random,
+  TelemetrySource,
 } from '@storeadmin-bridge/core';
 import type { Storage } from '@storeadmin-bridge/storage';
 import type { StoreUrlPolicy } from './addresses.ts';
@@ -113,6 +114,8 @@ export interface AppDeps {
   readonly failureWrites?: { readonly burst: number; readonly perMinute: number };
   /** The host is closing: stops looks at a store that no request waits for. */
   readonly stopping?: AbortSignal;
+  /** Self-monitoring of the host (ADR-0029). Absent: nothing is recorded. */
+  readonly telemetry?: TelemetrySource;
   /** A trusted proxy says the client used plain http. */
   readonly reportsPlainHttp?: (request: Request, env: unknown) => boolean;
 }

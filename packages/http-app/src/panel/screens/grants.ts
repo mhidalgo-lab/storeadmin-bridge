@@ -4,7 +4,7 @@ import { type GrantProps, grantPage } from '@storeadmin-bridge/admin-ui';
 import { BUILT_IN_PACKS } from '@storeadmin-bridge/core';
 import type { GrantRecord, UserRecord, WorkspaceRecord } from '@storeadmin-bridge/storage';
 import type { Form, Problem, Screens, View } from '../frame.ts';
-import { changedBox, confirmed, done, frameOf } from './common.ts';
+import { changedBox, confirmed, done, frameOf, quotasOf } from './common.ts';
 
 const GRANTS = '/admin/grants';
 const workspacePath = (id: string): string => `/admin/workspaces/${encodeURIComponent(id)}`;
@@ -125,6 +125,21 @@ export function grantScreens(on: Screens): void {
       return done(pagePath(grant.workspaceId, grant.userId), 'saved');
     },
     { again },
+  );
+
+  on.form(
+    `${GRANTS}/:id/quotas`,
+    async (form) => {
+      const grant = await current(form);
+      await form.run('PATCH', '/grants/:id', { params: { id: grant.id }, body: { quotas: quotasOf(form) } });
+      return done(pagePath(grant.workspaceId, grant.userId), 'saved');
+    },
+    {
+      again: async (form, problem) => {
+        const grant = await current(form);
+        return page(form, grant.workspaceId, grant.userId, problem);
+      },
+    },
   );
 
   on.form(

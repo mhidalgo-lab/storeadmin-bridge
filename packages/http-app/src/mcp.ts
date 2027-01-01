@@ -22,6 +22,7 @@ import {
   newRequestId,
   offeredPrompts,
   redact,
+  type ToolCallEvent,
   type ToolDefinition,
   type ToolRegistry,
   Toolset,
@@ -54,6 +55,7 @@ import {
 import { createLineThrottle, suppressedField } from './line-throttle.ts';
 import { issuedHere } from './oauth/issued.ts';
 import { oauthServed } from './oauth/settings.ts';
+import { auditQuotaRefusal, openQuota, type QuotaGate } from './quotas.ts';
 import { capResponse, failureBucket, parsePublicUrl } from './security.ts';
 import { type AppServices, WINDOW_MS } from './services.ts';
 import { storageWriteApprovals } from './writes.ts';
@@ -100,6 +102,12 @@ function needed(body: unknown, offered: readonly ToolDefinition[]): readonly Too
   const called = offered.find((t) => t.name === msg.params?.name);
   if (called === undefined) return offered.slice(0, 1);
   return called.name === 'whoami' ? offered : [called];
+}
+
+/** The offered tool that this message calls, if it is a call of one. */
+function calledTool(body: unknown, offered: readonly ToolDefinition[]): ToolDefinition | undefined {
+  const msg = body as { method?: unknown; params?: { name?: unknown } | null } | null | undefined;
+  return msg?.method === 'tools/call' ? offered.find((t) => t.name === msg.params?.name) : undefined;
 }
 
 /** A call and the list of tools need no prompts and resources: every other message may ask what there is. */
@@ -360,6 +368,20 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
       .filter((t) => t.write === undefined || most === undefined || t.cost <= most);
     const names = new Set(offered.map((t) => t.name));
     const requestId = newRequestId(deps.random);
+    // The quota of the grant (ADR-0028): counted before the tool runs, for both calls of an approved change.
+    const called = calledTool(parsedBody, offered);
+    let quota: QuotaGate | undefined;
+    if (called !== undefined) {
+      // A person with a store limit: the store's structure may be read too.
+      const cost = connection.storeLimit === undefined ? called.cost : (called.limitedCost ?? called.cost);
+      try {
+        quota = await openQuota(storage, logger, { row, cost }, clock.now());
+      } catch (error) {
+        // Fail closed: a call that cannot be counted is not made.
+        logger.error('quota store unavailable', { error });
+        return busy();
+      }
+    }
     // Only for a connection that may change something.
     const writes =
       connection.writes === undefined
@@ -389,6 +411,25 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
             },
           });
     const pending: Promise<void>[] = [];
+    if (called !== undefined && quota?.allowed === false)
+      pending.push(
+        auditQuotaRefusal(
+          storage,
+          logger,
+          { who: access, grantId: row.grant.id, tool: called.name, requestId },
+          clock.now(),
+        ),
+      );
+    /** What is written when the call ends: its audit row, and what it made against the quota. */
+    const endOfCall = (event: ToolCallEvent): Promise<void> => {
+      const tool = offered.find((t) => t.name === event.tool);
+      const extension = tool === undefined ? undefined : registry.pack(tool.pack)?.extension;
+      const audit = toolAuditRow(event, access, clock.now(), extension);
+      return quota?.allowed === true
+        ? quota.settle(event.upstreamRequests, audit)
+        : appendAudit(storage, logger, audit);
+    };
+    const telemetry = called === undefined ? undefined : deps.telemetry?.scope();
     const handler = createMcpHandler(
       () =>
         buildMcpServer({
@@ -416,13 +457,14 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
             grantedTools: [],
             signal,
             ...(writes === undefined ? {} : { writes }),
+            ...(quota?.allowed === true ? { quota: quota.status } : {}),
             ...services.access.callExtras(),
           }),
           onToolCall: (event) => {
-            const tool = offered.find((t) => t.name === event.tool);
-            const extension = tool === undefined ? undefined : registry.pack(tool.pack)?.extension;
-            pending.push(appendAudit(storage, logger, toolAuditRow(event, access, clock.now(), extension)));
+            pending.push(endOfCall(event));
           },
+          ...(telemetry === undefined ? {} : { telemetry: telemetry.observer }),
+          ...(quota?.allowed === false ? { callRefusal: { error: quota.error, requestId } } : {}),
         }),
       {
         onerror: (error) => logger.warn('mcp handler error', { requestId, error: sdkError(error) }),
@@ -459,12 +501,26 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
       // has the signal in its context and ends by itself.
       ...(rawBody === undefined ? {} : { body: rawBody }),
     });
-    const res = await capResponse(
-      await handler.fetch(forwarded, parsedBody === undefined ? undefined : { parsedBody }),
-      config.limits.maxResponseBytes,
-    );
-    // Every call has finished by now (its answer is read to the end): wait for its audit rows.
-    await Promise.allSettled(pending);
+    let res: Response;
+    try {
+      res = await capResponse(
+        await handler.fetch(forwarded, parsedBody === undefined ? undefined : { parsedBody }),
+        config.limits.maxResponseBytes,
+      );
+    } finally {
+      // Every call has finished by now (its answer is read to the end): wait for its audit rows.
+      await Promise.allSettled(pending);
+      // A message the SDK answered without running the tool reserved requests that nobody will make.
+      if (quota?.allowed === true) await quota.release();
+      // After the call: an export never delays it. A host that must wait for it is told so.
+      const exporting = telemetry?.done();
+      if (exporting !== undefined)
+        try {
+          c.executionCtx.waitUntil(exporting);
+        } catch {
+          // no execution context
+        }
+    }
     // A look at the store may go on after the answer.
     try {
       c.executionCtx.waitUntil(profiles.settled());

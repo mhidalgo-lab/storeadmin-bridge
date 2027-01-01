@@ -15,6 +15,7 @@ import {
   TextField,
 } from '../components.tsx';
 import { renderPage } from '../render.ts';
+import { QuotaForm, type QuotaValues } from './quotas.tsx';
 import type { PackChoice } from './workspaces.tsx';
 
 const enc = encodeURIComponent;
@@ -32,6 +33,7 @@ export interface GrantProps extends PageFrame {
     readonly name: string;
     readonly customerData: boolean;
     readonly writes?: boolean | undefined;
+    readonly quotas?: QuotaValues | undefined;
   };
   readonly person: { readonly id: string; readonly name: string; readonly email: string };
   /** Absent: the person has none yet. */
@@ -43,6 +45,7 @@ export interface GrantProps extends PageFrame {
         readonly customerData: boolean;
         readonly writes?: boolean | undefined;
         readonly storeLimit?: StoreLimit | undefined;
+        readonly quotas?: QuotaValues | undefined;
       }
     | undefined;
   /** Packs of the workspace. */
@@ -231,6 +234,12 @@ export function grantPage(props: GrantProps): string {
       )}
       {props.canEdit && grant !== undefined ? (
         <>
+          <QuotaForm
+            action={`/admin/grants/${enc(grant.id)}/quotas`}
+            csrf={csrf}
+            values={grant.quotas}
+            grant={{ defaults: w.quotas }}
+          />
           <h2>Remove</h2>
           <DangerForm
             action={`/admin/grants/${enc(grant.id)}/delete`}

@@ -50,6 +50,7 @@ export type { ExtensionDiff, Inspection, ToolView } from './screens/manifest.tsx
 export * from './screens/oauth.tsx';
 export * from './screens/overview.tsx';
 export * from './screens/people.tsx';
+export { type QuotaUsageProps, type QuotaValues, quotaUsagePage, type UsageRow } from './screens/quotas.tsx';
 export * from './screens/resources.tsx';
 export * from './screens/workspaces.tsx';
 export * from './snippets.ts';

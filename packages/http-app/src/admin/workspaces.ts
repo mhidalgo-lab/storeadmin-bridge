@@ -22,6 +22,7 @@ import {
   WorkspaceCreate,
   WorkspacePatch,
 } from './schemas.ts';
+import { workspaceUsage } from './usage.ts';
 import { managedUser } from './users.ts';
 
 const CUSTOMER_DATA = 'switch customer data on';
@@ -78,6 +79,12 @@ function notAnApp(credential: CredentialRecord): void {
     );
 }
 
+/** The body changes quotas and nothing else: any other change keeps the ordinary audit name, so that nobody misses it. */
+const onlyQuotas = (body: { readonly quotas?: object | undefined }): boolean =>
+  Object.keys(defined(body)).length === 1 &&
+  body.quotas !== undefined &&
+  Object.keys(defined(body.quotas)).length > 0;
+
 /** Which store a new workspace is of, and who signs in to it. */
 async function signInFor(
   q: Req,
@@ -119,6 +126,8 @@ export function workspaceRoutes(route: Route): void {
     };
   });
 
+  route('GET', '/workspaces/:id/usage', {}, async (q) => ({ body: await workspaceUsage(q) }));
+
   route('POST', '/workspaces', { action: 'workspace.create', ownerOnly: true }, async (q) => {
     const body = await q.body(WorkspaceCreate);
     if (body.customerData || body.writes || body.writesExperimental || body.writeApproval === 'client')
@@ -137,6 +146,7 @@ export function workspaceRoutes(route: Route): void {
         writes: body.writes,
         writesExperimental: body.writesExperimental,
         writeApproval: body.writeApproval,
+        ...(body.quotas === undefined ? {} : { quotas: defined(body.quotas) }),
       },
       q.now,
       { audit: q.audit() },
@@ -146,7 +156,8 @@ export function workspaceRoutes(route: Route): void {
 
   route('PATCH', '/workspaces/:id', { action: 'workspace.update' }, async (q) => {
     const current = await workspaceOf(q);
-    const { customerData, writes, writesExperimental, writeApproval, ...body } = await q.body(WorkspacePatch);
+    const sent = await q.body(WorkspacePatch);
+    const { customerData, writes, writesExperimental, writeApproval, quotas, ...body } = sent;
     if (customerData === true && !current.customerData) wider(q, CUSTOMER_DATA);
     if (writes === true && current.writes !== true) wider(q, WRITES);
     if (writesExperimental === true && current.writesExperimental !== true)
@@ -181,8 +192,9 @@ export function workspaceRoutes(route: Route): void {
           writesExperimental: kept(q, writesExperimental),
           // The same for the loose policy: from an admin it can only mean "as it is".
           writeApproval: writeApproval === 'client' && !q.isOwner ? undefined : writeApproval,
+          quotas: quotas === undefined ? undefined : defined(quotas),
         }),
-        { audit: q.audit() },
+        { audit: q.audit(onlyQuotas(sent) ? { action: 'workspace.quotas' } : {}) },
       ),
     };
   });
@@ -226,6 +238,7 @@ export function workspaceRoutes(route: Route): void {
         customerData: body.customerData,
         writes: body.writes,
         ...(body.storeLimit === undefined ? {} : { storeLimit: sorted(body.storeLimit) }),
+        ...(body.quotas === undefined ? {} : { quotas: defined(body.quotas) }),
       },
       q.now,
       { audit: q.audit() },
@@ -242,7 +255,7 @@ export function workspaceRoutes(route: Route): void {
     const workspace = await q.deps.storage.workspaces.get(current.workspaceId);
     if (workspace === undefined) throw notFound('workspace');
     await grantable(q, workspace, body.packs, body.extensions);
-    const { storeLimit, customerData, writes, ...rest } = body;
+    const { storeLimit, customerData, writes, quotas, ...rest } = body;
     // A wider limit would show the customers of more stores, or let changes reach more of them.
     if (storeLimit !== undefined && !sameLimit(storeLimit, current.storeLimit)) {
       if (current.customerData && customerData !== false)
@@ -255,8 +268,9 @@ export function workspaceRoutes(route: Route): void {
       {
         ...defined({ ...rest, customerData: kept(q, customerData), writes: kept(q, writes) }),
         ...(storeLimit === undefined ? {} : { storeLimit: storeLimit === null ? null : sorted(storeLimit) }),
+        ...(quotas === undefined ? {} : { quotas: defined(quotas) }),
       },
-      { audit: q.audit() },
+      { audit: q.audit(onlyQuotas(body) ? { action: 'grant.quotas' } : {}) },
     );
     return { body: grant };
   });

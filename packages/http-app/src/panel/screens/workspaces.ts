@@ -4,6 +4,7 @@
 import {
   type ExtensionPreview,
   extensionPreviewPage,
+  quotaUsagePage,
   type WorkspaceExtensionItem,
   type WorkspaceRow,
   workspaceCreatePage,
@@ -21,8 +22,9 @@ import type {
   WorkspaceRecord,
 } from '@storeadmin-bridge/storage';
 import type { PackSize } from '../../admin/catalogue.ts';
+import type { WorkspaceUsage } from '../../admin/usage.ts';
 import type { Form, Problem, Screens, View } from '../frame.ts';
-import { changedBox, confirmed, done, frameOf, listed } from './common.ts';
+import { changedBox, confirmed, done, frameOf, listed, quotasOf } from './common.ts';
 
 const WORKSPACES = '/admin/workspaces';
 const pathOf = (id: string): string => `${WORKSPACES}/${encodeURIComponent(id)}`;
@@ -184,6 +186,7 @@ async function detail(view: View, id: string, problem?: Problem, typed?: Form): 
       storeView: typed === undefined ? workspace.storeView : typed.text('storeView'),
       credentialId: workspace.credentialId,
       createdAt: workspace.createdAt,
+      quotas: workspace.quotas,
     },
     credentials: credentials.filter((c) => c.authKind !== 'ims-app'),
     packs: catalogue.packs
@@ -282,6 +285,40 @@ export function workspaceScreens(on: Screens): void {
     },
     { again },
   );
+
+  on.form(
+    `${WORKSPACES}/:id/quotas`,
+    async (form) => {
+      await form.run('PATCH', '/workspaces/:id', {
+        params: paramsOf(form),
+        body: { quotas: quotasOf(form) },
+      });
+      return done(pathOf(form.param('id')), 'saved');
+    },
+    { again },
+  );
+
+  on.page(`${WORKSPACES}/:id/usage`, async (view) => {
+    const params = { id: view.param('id') };
+    const workspace = await view.run<WorkspaceRecord>('GET', '/workspaces/:id', { params });
+    const usage = await view.run<WorkspaceUsage>('GET', '/workspaces/:id/usage', {
+      params,
+      query: { after: view.query.get('after') ?? undefined },
+    });
+    return quotaUsagePage({
+      ...frameOf(view),
+      workspace,
+      rows: usage.items.map((i) => ({
+        userId: i.userId,
+        person: i.email ?? i.userId,
+        quotas: i.quotas,
+        usage: i.usage,
+      })),
+      next: usage.next,
+      dayResetsAt: usage.dayResetsAt,
+      monthResetsAt: usage.monthResetsAt,
+    });
+  });
 
   on.form(
     `${WORKSPACES}/:id/delete`,

@@ -22,6 +22,7 @@ import {
 } from '../components.tsx';
 import { renderPage } from '../render.ts';
 import type { WorkspaceMode } from './account.tsx';
+import { QuotaForm, type QuotaValues } from './quotas.tsx';
 
 const WORKSPACES = '/admin/workspaces';
 const enc = encodeURIComponent;
@@ -291,6 +292,7 @@ export interface WorkspaceDetailProps extends PageFrame {
     readonly storeView?: string | undefined;
     readonly credentialId?: string | undefined;
     readonly createdAt: number;
+    readonly quotas?: QuotaValues | undefined;
     readonly writesExperimental?: boolean | undefined;
     readonly writeApproval?: 'panel' | 'client' | undefined;
   };
@@ -593,6 +595,11 @@ export function workspacePage(props: WorkspaceDetailProps): string {
           Not everybody is listed here. Open the others in <a href="/admin/users">People</a>.
         </p>
       ) : null}
+
+      <QuotaForm action={`${base}/quotas`} csrf={csrf} values={w.quotas} />
+      <p>
+        <a href={`${base}/usage`}>What each person used</a>
+      </p>
 
       <h2>Delete</h2>
       <DangerForm
