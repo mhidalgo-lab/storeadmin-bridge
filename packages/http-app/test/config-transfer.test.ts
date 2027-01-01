@@ -568,17 +568,17 @@ tools:
   });
 
   it('shows what another version changes, and names the grants that get new tools', async () => {
+    const other = await server();
+    const there = await other.addWorkspace('a', { mode: 'personal' });
+    await other.enableExtension(there.id, await other.addExtension(NEWER));
+    const file = await exportFrom(other);
+
     const t = await server();
     const w = await t.addWorkspace('a', { mode: 'personal' });
     await t.enableExtension(w.id, await t.addExtension(CLAIMS));
     const userId = await t.addUser('Bo');
     await t.addGrant(w.id, userId, { extensions: ['acme-warranty'] });
     const email = (await t.storage.users.get(userId))?.email;
-
-    const other = await server();
-    const there = await other.addWorkspace('a', { mode: 'personal' });
-    await other.enableExtension(there.id, await other.addExtension(NEWER));
-    const file = await exportFrom(other);
 
     const shown = await dry(t, file, { update: true });
     expect(shown.status, shown.text).toBe(200);
@@ -594,13 +594,14 @@ tools:
   });
 
   it('shows a version that is installed here and only switched on', async () => {
-    const t = await server();
-    await t.addExtension(STOCK);
-    await t.addWorkspace('a', { mode: 'personal' });
     const other = await server();
     const there = await other.addWorkspace('a', { mode: 'personal' });
     await other.enableExtension(there.id, await other.addExtension(STOCK));
-    const shown = await dry(t, await exportFrom(other), { update: true });
+    const file = await exportFrom(other);
+    const t = await server();
+    await t.addExtension(STOCK);
+    await t.addWorkspace('a', { mode: 'personal' });
+    const shown = await dry(t, file, { update: true });
     expect(itemOf(shown.body, 'workspace')).toContain('CHANGES the store: PUT /V1/customers/{id}');
     expect(shown.body.switches.join()).toContain('workspace a: extension acme-stock: has tools that change');
   });
@@ -608,13 +609,15 @@ tools:
 
 describe('addresses that look alike', () => {
   const person = (email: string) => ({ email, name: 'Eve', role: 'owner', disabled: false });
-  const file = async (t: AdminApp, ...emails: string[]) =>
-    edit(await exportFrom(t), (doc) => doc.people.push(...emails.map(person)));
+  /** Made before the server that imports it: on D1 a new server empties the database. */
+  const fileWith = async (...emails: string[]) =>
+    edit(await exportFrom(await server()), (doc) => doc.people.push(...emails.map(person)));
 
   it('writes what is not ASCII as code points, and names the address it looks like', async () => {
+    const file = await fileWith('b\u043ess@example.com');
     const t = await server();
     await t.storage.users.create({ name: 'Boss', email: 'boss@example.com', role: 'owner' }, 1);
-    const shown = await dry(t, await file(await server(), 'b\u043ess@example.com'));
+    const shown = await dry(t, file);
     expect(shown.status, shown.text).toBe(200);
     const written = 'b<U+043E>ss@example.com';
     expect(shown.body.wider).toContain(`person ${written}: new, as owner`);
@@ -626,9 +629,10 @@ describe('addresses that look alike', () => {
   });
 
   it('tells a composed from a decomposed accent', async () => {
+    const file = await fileWith('jose\u0301@example.com');
     const t = await server();
     await t.storage.users.create({ name: 'Jose', email: 'jos\u00e9@example.com', role: 'member' }, 1);
-    const shown = await dry(t, await file(await server(), 'jose\u0301@example.com'));
+    const shown = await dry(t, file);
     expect(shown.body.warnings).toContain(
       'new address jose<U+0301>@example.com looks like jos<U+00E9>@example.com, which has an account here',
     );
@@ -677,17 +681,21 @@ describe('manifests that were installed', () => {
 
   it('are named when one does not pass any more', async () => {
     const s = await source();
-    const file = edit(await exportFrom(s.t), (doc) => (doc.extensions[0].manifest = 'a: [\n'));
-    const res = await dry(await server(), file);
-    expect(res.status, res.text).toBe(422);
-    expect(res.body.error.message).toMatch(/Extension "acme-warranty" is not accepted/);
-    const long = edit(await exportFrom(s.t), (doc) => (doc.extensions[0].manifest = 'x'.repeat(600_000)));
-    expect((await dry(await server(), long)).body.error.message).toContain('(extension "acme-warranty")');
+    const file = await exportFrom(s.t);
     const state = await s.t.storage.config.read();
     const broken = { ...state, manifests: new Map([[s.digest, 'a: [']]) };
     await expect(
       exportConfig(broken, { isCode: () => false, has: () => false, deployed: () => false }, 1),
     ).rejects.toThrow(/Extension "acme-warranty" is not accepted/);
+    const t = await server();
+    const res = await dry(
+      t,
+      edit(file, (doc) => (doc.extensions[0].manifest = 'a: [\n')),
+    );
+    expect(res.status, res.text).toBe(422);
+    expect(res.body.error.message).toMatch(/Extension "acme-warranty" is not accepted/);
+    const long = edit(file, (doc) => (doc.extensions[0].manifest = 'x'.repeat(600_000)));
+    expect((await dry(t, long)).body.error.message).toContain('(extension "acme-warranty")');
   });
 });
 
@@ -738,13 +746,12 @@ describe('what a grant gets', () => {
 describe('an import stays within what an export holds', () => {
   it('is refused in the plan when the server would end over a cap', async () => {
     const from = await server();
+    for (let i = 0; i < 60; i++) await from.addStore(`a${i}`, `https://a${i}.example.com`);
+    const file = await exportFrom(from);
     const to = await server();
-    for (let i = 0; i < 60; i++) {
-      await from.addStore(`a${i}`, `https://a${i}.example.com`);
-      await to.addStore(`b${i}`, `https://b${i}.example.com`);
-    }
+    for (let i = 0; i < 60; i++) await to.addStore(`b${i}`, `https://b${i}.example.com`);
     const before = await snapshot(to);
-    const res = await dry(to, await exportFrom(from));
+    const res = await dry(to, file);
     expect(res.status, res.text).toBe(422);
     expect(res.body.error.message).toMatch(/more stores \(at most 100\)/);
     expect(await snapshot(to)).toEqual(before);
