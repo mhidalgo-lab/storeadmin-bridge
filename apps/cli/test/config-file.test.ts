@@ -54,6 +54,15 @@ describe('writing a configuration file', () => {
     expect(readdirSync(dir)).toEqual(['c.json']);
   });
 
+  it.each([false, true])('leaves a file alone that it did not make (force: %s)', (force) => {
+    const path = join(dir, 'c.json');
+    const theirs = `${path}.${process.pid}.tmp`;
+    writeFileSync(theirs, 'not ours');
+    writeConfigFile(path, 'content', force, undefined);
+    expect(readFileSync(theirs, 'utf8')).toBe('not ours');
+    expect(readFileSync(path, 'utf8')).toBe('content');
+  });
+
   it('keeps the file that is there when a replacement fails', () => {
     const path = join(dir, 'c.json');
     writeFileSync(path, 'first');

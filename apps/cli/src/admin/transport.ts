@@ -7,7 +7,7 @@
 //
 // Remote (SAB_ADMIN_URL and SAB_ADMIN_TOKEN): the same requests over https, without following redirects.
 import { hashToken, newToken } from '@storeadmin-bridge/auth';
-import { type FetchLike, outboundFetch, readCapped } from '@storeadmin-bridge/core';
+import { ErrorCode, type FetchLike, isSabError, outboundFetch, readCapped } from '@storeadmin-bridge/core';
 import { adminApi, createAppServices } from '@storeadmin-bridge/http-app';
 import { ConfigError, type Env, present } from '../config.ts';
 import type { Runtime } from '../serve/boot.ts';
@@ -146,7 +146,13 @@ export function openRemote(env: Env, send: FetchLike = outboundFetch): Transport
           signal: AbortSignal.timeout(150_000),
         });
         raw = new TextDecoder().decode(await readCapped(res, MAX_ANSWER_BYTES));
-      } catch {
+      } catch (error) {
+        if (isSabError(error) && error.code === ErrorCode.LimitResponseTooLarge)
+          throw new ApiFailure(
+            error.code,
+            `The answer of the server is larger than this command reads (${MAX_ANSWER_BYTES / 1024 / 1024} MiB).`,
+            'The server was reached, so a change that was asked for may have been made. Run the command on the server itself.',
+          );
         throw new ApiFailure('SAB_UNREACHABLE', 'The server could not be reached (SAB_ADMIN_URL).');
       }
       if (res.status >= 300 && res.status < 400)

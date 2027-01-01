@@ -14,7 +14,7 @@ import { CLAIMS } from '../../../packages/core/test/harness/extension.ts';
 import { parseFlags } from '../src/admin/args.ts';
 import { COMMANDS } from '../src/admin/commands.ts';
 import type { TtyLike } from '../src/admin/secret.ts';
-import { openLocal, type Transport } from '../src/admin/transport.ts';
+import { openLocal, openRemote, type Transport } from '../src/admin/transport.ts';
 import { main } from '../src/main.ts';
 import type { Runtime } from '../src/serve/boot.ts';
 import { startServe } from '../src/serve/index.ts';
@@ -572,5 +572,14 @@ describe('admin config', () => {
     await ok(to, `config import --in ${file} --apply --plan ${plan} --allow-wider-access`);
     expect(await json(to, 'store list')).toMatchObject([{ name: 'shop', url: shopUrl }]);
     expect((await run(to, `config import --in ${dir}`)).code).toBe(2);
+  });
+});
+
+it('says that an answer is too large, not that the server is away', async () => {
+  const env = { SAB_ADMIN_URL: 'https://bridge.example.com', SAB_ADMIN_TOKEN: `saba_${'a'.repeat(43)}` };
+  const huge = async () => new Response('{}', { headers: { 'content-length': String(9 * 1024 * 1024) } });
+  await expect(openRemote(env, huge).request('GET', '/users')).rejects.toMatchObject({
+    code: 'SAB_LIMIT_RESPONSE_TOO_LARGE',
+    message: expect.stringContaining('larger than this command reads (8 MiB)'),
   });
 });

@@ -57,9 +57,12 @@ export function writeConfigFile(
     for (const file of [database, `${database}-wal`, `${database}-shm`, `${database}-journal`])
       if (resolve(path) === resolve(file) || sameFile(path, file))
         throw new UsageError('--out is the database of the server.');
-  const temporary = `${path}.${process.pid}.tmp`;
+  // A name that nothing else has; only a file that this call made is removed.
+  const temporary = `${path}.${crypto.randomUUID()}.tmp`;
+  let made = false;
   try {
     writeNew(temporary, text);
+    made = true;
     if (force) renameSync(temporary, path);
     else
       try {
@@ -70,13 +73,13 @@ export function writeConfigFile(
       }
   } catch (error) {
     throw new UsageError(
-      (error as NodeJS.ErrnoException).code === 'EEXIST' && !force
+      made && (error as NodeJS.ErrnoException).code === 'EEXIST' && !force
         ? 'The file exists already. Choose another name or pass --force to replace it.'
         : 'The file could not be written.',
     );
   } finally {
     // After a rename it is gone already.
-    rmSync(temporary, { force: true });
+    if (made) rmSync(temporary, { force: true });
   }
 }
 
