@@ -32,4 +32,7 @@ products themselves: `to verify` until somebody does.
 | Codex | `$CODEX_HOME` or `~/.codex`, `config.toml` | `.codex/config.toml` |
 | GitHub Copilot CLI | `$COPILOT_HOME` or `~/.copilot`, `mcp-config.json` | `.mcp.json` |
 | Gemini CLI | `~/.gemini/settings.json` | `.gemini/settings.json` |
-| Zed | `~/.config/zed/settings.json`, or `%APPDATA%\Zed` | `.zed/settings.json` |
+| Zed | `settings.json` in `%APPDATA%\Zed`, `~/.config/zed` (macOS), `$XDG_CONFIG_HOME/zed` or `~/.config/zed` (Linux) | `.zed/settings.json` |
+
+Zed's folders are from `config_dir()` in <https://github.com/zed-industries/zed/blob/main/crates/paths/src/paths.rs>, read
+2027-01-01. A Flatpak install has its own folder, which is not read.

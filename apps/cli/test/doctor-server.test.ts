@@ -17,7 +17,7 @@ import { createLogger, webCryptoRandom } from '@storeadmin-bridge/core';
 import { newId } from '@storeadmin-bridge/storage';
 import { openSqliteStorage } from '@storeadmin-bridge/storage-sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { checkServer, parseServerAddress } from '../src/checks/server.ts';
+import { checkServer, parseServerAddress, proxied } from '../src/checks/server.ts';
 import { type ServeHandle, startServe } from '../src/serve/index.ts';
 import { cli } from './cli-run.ts';
 
@@ -222,6 +222,38 @@ describe('doctor --server against a server that misbehaves', () => {
     expect(r.code).toBe(1);
     expect(r.out).toContain('TLS: NOT verified');
     expect(sent.every((h) => h === null)).toBe(true);
+  });
+
+  it.each([
+    [{ NODE_USE_ENV_PROXY: '1', HTTP_PROXY: 'http://proxy.example.com:8080' }],
+    [{ NODE_OPTIONS: '--use-env-proxy', http_proxy: 'http://proxy.example.com:8080' }],
+    [{ NODE_USE_ENV_PROXY: '1', HTTP_PROXY: 'http://p:1', NO_PROXY: 'localhost,.example.com' }],
+  ])('does not send the token over http through a proxy (%o)', async (env) => {
+    const sent: Array<string | null> = [];
+    const record = async (input: unknown, init?: RequestInit) => {
+      sent.push(new Headers(init?.headers).get('authorization'));
+      return String(input).endsWith('/healthz') ? new Response('ok') : new Response('', { status: 404 });
+    };
+    const r = await run('http://127.0.0.1:8787/w/harbor/mcp', device, record as typeof fetch, env);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('a proxy of the environment would get the token in clear text');
+    expect(sent.every((h) => h === null)).toBe(true);
+  });
+
+  it('knows when no proxy is in the way', () => {
+    const on = { NODE_USE_ENV_PROXY: '1', HTTP_PROXY: 'http://p:1' };
+    const origin = 'http://127.0.0.1:8787';
+    expect(proxied(origin, on, [])).toBe(true);
+    for (const env of [
+      { ...on, NO_PROXY: 'localhost, 127.0.0.1' },
+      { ...on, no_proxy: '127.0.0.1:8787' },
+      { ...on, NO_PROXY: '*' },
+      { HTTP_PROXY: 'http://p:1' },
+      { NODE_USE_ENV_PROXY: '1' },
+    ])
+      expect(proxied(origin, env, []), JSON.stringify(env)).toBe(false);
+    expect(proxied('https://bridge.example.com', on, [])).toBe(false);
+    expect(proxied(origin, { HTTP_PROXY: 'http://p:1' }, ['--use-env-proxy'])).toBe(true);
   });
 
   it('accepts the metadata the server serves with OAuth on', async () => {

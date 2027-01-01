@@ -8,6 +8,10 @@ import { readConfigFile } from './read.ts';
 
 /** How many entries of ours are reported for one file. */
 const MAX_ENTRIES = 500;
+/** How many findings are printed, of one entry and of one file. All of them are counted. */
+const MAX_ENTRY_FINDINGS = 20;
+const MAX_FILE_FINDINGS = 200;
+const ORDER = { problem: 0, warning: 1, note: 2 } as const;
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -50,9 +54,12 @@ export async function checkClients(
   let problems = 0;
   let warnings = 0;
   out('Client configuration files (read only; no value from them is printed):');
+  const count = ({ level }: Finding): void => {
+    if (level === 'problem') problems++;
+    else if (level === 'warning') warnings++;
+  };
   const report = (finding: Finding, indent: string): void => {
-    if (finding.level === 'problem') problems++;
-    else warnings++;
+    count(finding);
     out(`${indent}${finding.level}: ${finding.message}`);
   };
   const checkFile = async (file: ConfigFile): Promise<void> => {
@@ -71,6 +78,8 @@ export async function checkClients(
       return;
     }
     let mine = 0;
+    let printed = 0;
+    let left = 0;
     for (const [index, { name, entry }] of entriesOf(file, read.document).entries()) {
       const kind = entryKind(entry);
       if (kind === undefined) continue;
@@ -92,9 +101,19 @@ export async function checkClients(
           level: 'problem',
           message: 'Claude Code needs "type": "http" next to a server address.',
         });
-      out(`  entry ${entryName(name, index)} (${kind})${found.length === 0 ? ': ok' : ''}`);
-      for (const finding of found) report(finding, '    ');
+      const ok = found.every((f) => f.level === 'note');
+      out(`  entry ${entryName(name, index)} (${kind})${ok ? ': ok' : ''}`);
+      // Problems first, so that what is left out is the least of it.
+      found.sort((a, b) => ORDER[a.level] - ORDER[b.level]);
+      const shown = Math.min(found.length, MAX_ENTRY_FINDINGS, MAX_FILE_FINDINGS - printed);
+      for (const finding of found.slice(0, shown)) report(finding, '    ');
+      for (const finding of found.slice(shown)) count(finding);
+      printed += shown;
+      const more = found.length - shown;
+      if (more > 0 && shown > 0) out(`    and ${more} more`);
+      else left += more;
     }
+    if (left > 0) out(`  and ${left} more findings in this file`);
   };
   for (const file of configFiles(host)) {
     try {

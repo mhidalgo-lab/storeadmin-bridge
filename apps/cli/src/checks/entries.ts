@@ -4,6 +4,7 @@
 import {
   BUILT_IN_PACKS,
   fitsPlatform,
+  imsProblem,
   KEYCHAIN_PREFIX,
   MAX_CONCURRENCY,
   normaliseStoreUrl,
@@ -13,17 +14,22 @@ import {
 import {
   CONNECTION_KEYS,
   ConfigError,
+  checkStoreView,
+  checkWriteExtensions,
   DEPRECATED_SETTINGS,
   ENV_KEYS,
+  extensionsFromEnv,
   int,
   LOG_LEVELS,
   SECRET_KEYS,
 } from '../config.ts';
+import { BUNDLED, isBundled } from '../extension/load.ts';
 import { itemName } from '../keychain/keychain.ts';
 import type { ClientId } from './locations.ts';
 
 export interface Finding {
-  readonly level: 'problem' | 'warning';
+  /** A note says what is worth knowing and may well be on purpose. */
+  readonly level: 'problem' | 'warning' | 'note';
   readonly message: string;
 }
 
@@ -279,6 +285,68 @@ function checkValues(s: Shape, add: Add): void {
   }
 }
 
+/** Values that the server checks for their form: by its own rules. */
+function checkForms(s: Shape, add: Add): void {
+  const literal = (name: string): string | undefined => {
+    const v = s.env.get(name);
+    return v === undefined || v.trim() === '' || isReference(v) ? undefined : v;
+  };
+  const rule = (check: () => void): void => {
+    try {
+      check();
+    } catch (error) {
+      if (!(error instanceof ConfigError)) throw error;
+      // These messages name the setting, never its value.
+      add('problem', error.message);
+    }
+  };
+  rule(() => checkStoreView('SAB_STORE_VIEW', literal('SAB_STORE_VIEW')));
+  rule(() =>
+    checkWriteExtensions(
+      'SAB_WRITE_EXTENSIONS',
+      literal('SAB_WRITE_EXTENSIONS')
+        ?.split(',')
+        .map((e) => e.trim()),
+    ),
+  );
+  const extensions = literal('SAB_EXTENSIONS');
+  if (extensions !== undefined)
+    rule(() => {
+      if (extensionsFromEnv(extensions).some((e) => e.file === undefined && !isBundled(e.name)))
+        add(
+          'problem',
+          `SAB_EXTENSIONS names an extension that does not come with this package. These do: ${BUNDLED.join(', ')}.`,
+        );
+    });
+  const client = literal('SAB_IMS_CLIENT_ID')?.trim();
+  const org = literal('SAB_IMS_ORG_ID')?.trim();
+  // A stand-in for the one that is absent, which is not what is wrong here.
+  const ims = imsProblem(client ?? 'a'.repeat(32), org ?? `${'A'.repeat(24)}@AdobeOrg`);
+  if (ims === 'clientId') add('problem', 'SAB_IMS_CLIENT_ID is not the client id of an Adobe credential.');
+  if (ims === 'orgId') add('problem', 'SAB_IMS_ORG_ID must be an organization id, which ends in @AdobeOrg.');
+}
+
+const PROXY_NAMES = ['NODE_USE_ENV_PROXY', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'];
+
+/** Variables of Node that change who can read what the server sends. Only their names are said. */
+function checkTransport(s: Shape, add: Add): void {
+  if (s.env.get('NODE_TLS_REJECT_UNAUTHORIZED')?.trim() === '0')
+    add(
+      'problem',
+      'NODE_TLS_REJECT_UNAUTHORIZED=0 turns certificate checks off: secrets and tokens can be intercepted, and no secret is taken from the keychain.',
+    );
+  else if (s.inherited.has('NODE_TLS_REJECT_UNAUTHORIZED'))
+    add('warning', 'NODE_TLS_REJECT_UNAUTHORIZED is passed through: at 0 it turns certificate checks off.');
+  const names = [...s.env.keys(), ...s.inherited];
+  if (names.includes('NODE_OPTIONS'))
+    add('warning', 'NODE_OPTIONS is set: it can change how the server runs and connects.');
+  const through = [...new Set(names.map((n) => n.toUpperCase()).filter((n) => PROXY_NAMES.includes(n)))];
+  if (through.length > 0)
+    add('note', `Proxy settings are set (${through.join(', ')}): what the server sends may pass that proxy.`);
+  if (names.includes('NODE_EXTRA_CA_CERTS'))
+    add('note', 'NODE_EXTRA_CA_CERTS is set: certificates of that authority are trusted too.');
+}
+
 /** The switches for changes and the packs of a server without a file. */
 function checkSwitches(s: Shape, has: (name: string) => boolean, add: Add): void {
   const packs = s.env.get('SAB_PACKS')?.trim() ?? '';
@@ -317,13 +385,9 @@ function checkSettings(s: Shape, entry: Obj, deprecated: readonly Deprecation[],
       );
   } else {
     checkConnection(s, has, elsewhere, add);
+    checkForms(s, add);
     checkSwitches(s, has, add);
   }
-  if (s.env.get('NODE_TLS_REJECT_UNAUTHORIZED')?.trim() === '0')
-    add(
-      'problem',
-      'NODE_TLS_REJECT_UNAUTHORIZED=0 turns certificate checks off: secrets can be intercepted.',
-    );
 }
 
 function checkRemote(s: Shape, entry: Obj, client: ClientId, add: Add): void {
@@ -373,22 +437,20 @@ export function checkEntry(
   const e = obj(entry);
   const s = shapeOf(e);
   const found: Finding[] = [];
+  // A file can hold very many names: looking each message up in the list would take minutes.
+  const said = new Set<string>();
   const add: Add = (level, message) => {
-    if (!found.some((f) => f.message === message)) found.push({ level, message });
+    if (said.has(message)) return;
+    said.add(message);
+    found.push({ level, message });
   };
   if (s.urls.length > 0 && e['command'] !== undefined)
     add('problem', 'The entry has both a command and a server address: the client will use only one.');
+  checkTransport(s, add);
   if (kind === 'local server') {
     checkSettings(s, e, deprecated, add);
     if (s.words.some((w) => SERVER_TOKEN.test(w)))
       add('warning', 'A server token is written in the arguments, where other programs can see it.');
-  } else {
-    checkRemote(s, e, client, add);
-    if (s.env.get('NODE_TLS_REJECT_UNAUTHORIZED')?.trim() === '0')
-      add(
-        'problem',
-        'NODE_TLS_REJECT_UNAUTHORIZED=0 turns certificate checks off: tokens can be intercepted.',
-      );
-  }
+  } else checkRemote(s, e, client, add);
   return found;
 }

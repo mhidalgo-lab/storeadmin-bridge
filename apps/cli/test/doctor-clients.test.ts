@@ -142,6 +142,79 @@ describe('doctor --clients', () => {
       expect(r.out).toContain(message);
   });
 
+  it('refuses a store view, extension or Adobe id that stops the start', async () => {
+    const entry = (extra: Record<string, string>) =>
+      local({ SAB_URL: URL_, SAB_BEARER_TOKEN: 'keychain:a', ...extra });
+    write(cursor(), {
+      mcpServers: {
+        view: entry({ SAB_STORE_VIEW: `bad ${SECRET}!` }),
+        ext: entry({ SAB_EXTENSIONS: `${SECRET}!` }),
+        unknown: entry({ SAB_EXTENSIONS: 'nope' }),
+        writes: entry({ SAB_WRITES: 'true', SAB_WRITE_EXTENSIONS: `${SECRET}!` }),
+        ims: entry({ SAB_IMS_ORG_ID: SECRET }),
+        fine: entry({ SAB_STORE_VIEW: 'default', SAB_EXTENSIONS: 'mage-os-rma,/a/b.yaml' }),
+      },
+    });
+    const r = await run();
+    expect(r.code).toBe(1);
+    expect(r.out).not.toContain(SECRET);
+    for (const message of [
+      'SAB_STORE_VIEW must be the code of a store view',
+      'SAB_EXTENSIONS must hold ids',
+      'SAB_EXTENSIONS names an extension that does not come with this package',
+      'SAB_WRITE_EXTENSIONS must be a list',
+      'SAB_IMS_ORG_ID must be an organization id',
+    ])
+      expect(r.out).toContain(message);
+    expect(r.out).toContain('entry "fine" (local server): ok');
+  });
+
+  it('names what changes who can read the traffic, without values; a proxy is only a note', async () => {
+    const entry = (extra: Record<string, string>) =>
+      local({ SAB_URL: URL_, SAB_BEARER_TOKEN: 'keychain:a', ...extra });
+    write(cursor(), {
+      mcpServers: { a: entry({ NODE_USE_ENV_PROXY: '1', https_proxy: `http://${SECRET}` }) },
+    });
+    const proxy = await run();
+    expect(proxy.code).toBe(0);
+    expect(proxy.out).toContain('entry "a" (local server): ok');
+    expect(proxy.out).toContain('note: Proxy settings are set (NODE_USE_ENV_PROXY, HTTPS_PROXY)');
+    expect(proxy.out).toContain('0 problem(s), 0 warning(s)');
+    expect(proxy.out).not.toContain(SECRET);
+
+    write(cursor(), {
+      mcpServers: {
+        a: entry({ NODE_OPTIONS: `--require /${SECRET}.js` }),
+        b: { url: 'https://b.example.com/w/a/mcp', env: { NODE_TLS_REJECT_UNAUTHORIZED: '0' } },
+      },
+    });
+    const r = await run();
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('warning: NODE_OPTIONS is set');
+    expect(r.out).toContain('problem: NODE_TLS_REJECT_UNAUTHORIZED=0');
+    expect(r.out).not.toContain(SECRET);
+  });
+
+  it('stays fast and short with very many findings, and counts them all', async () => {
+    const names = Object.fromEntries(Array.from({ length: 60_000 }, (_, i) => [`SAB_X${i}`, '1']));
+    write(cursor(), { mcpServers: { a: local({ ...names }) } });
+    const started = performance.now();
+    const one = await run();
+    expect(performance.now() - started).toBeLessThan(10_000);
+    expect(one.code).toBe(1);
+    expect(one.out.split('\n').length).toBeLessThan(40);
+    expect(one.out).toMatch(/and 59\d{3} more/);
+    expect(one.out).toMatch(/60\d{3} problem\(s\)/);
+
+    const few = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`SAB_X${i}`, '1']));
+    write(cursor(), {
+      mcpServers: Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`m${i}`, local(few)])),
+    });
+    const many = await run();
+    expect(many.out.split('\n').length).toBeLessThan(400);
+    expect(many.out).toMatch(/and \d+ more findings in this file/);
+  });
+
   it('prints an entry name only when it is plainly a name', async () => {
     write(cursor(), {
       mcpServers: {
@@ -338,6 +411,12 @@ describe('entries and places', () => {
     );
     expect(at('win32', 'C:\\Users\\a')).toContain('C:\\Users\\a\\AppData\\Roaming\\Code\\User\\mcp.json');
     expect(at('linux', '/home/a')).toContain('/home/a/.config/Code/User/mcp.json');
+    const zed = (platform: NodeJS.Platform) =>
+      configFiles({ platform, home: '/h', cwd: '/p', env: { XDG_CONFIG_HOME: '/x' } })
+        .filter((f) => f.label === 'Zed')
+        .map((f) => f.path);
+    expect(zed('linux')).toEqual(['/x/zed/settings.json']);
+    expect(zed('darwin')).toEqual(['/h/.config/zed/settings.json']);
     const paths = at('linux', '/home/a');
     expect(new Set(paths).size).toBe(paths.length);
   });

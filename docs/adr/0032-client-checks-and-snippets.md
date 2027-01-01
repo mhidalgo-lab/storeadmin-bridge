@@ -21,7 +21,8 @@ the configuration, so a new setting is known here without another list.
 **`doctor --server <url> [--secret-env NAME | --secret-stdin]`.** A new outbound path of the CLI, only to the address
 given: `/healthz`, the two OAuth metadata documents and, with a workspace address and a device token, the MCP `initialize`
 and `tools/list`. https (http for this machine), `outboundFetch` (no redirects), 15 seconds a request, 64 KiB (4 MiB for MCP
-answers). No tool is called. Only a device token is sent, and never one found in a client file. Nothing the server says is
+answers). No tool is called. Only a device token is sent, never one found in a client file, and not over `http` through a proxy of
+the environment. Nothing the server says is
 printed but numbers, fixed words and a strict version or error code.
 
 **Plain `doctor`** keeps its behaviour and exit codes, and also says why a tool is not offered: Node too old, settings that

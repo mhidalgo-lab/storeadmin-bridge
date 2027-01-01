@@ -98,9 +98,12 @@ export function configFiles(host: Host): ConfigFile[] {
     file(
       'zed',
       'Zed',
-      platform === 'win32'
-        ? join(appData, 'Zed', 'settings.json')
-        : join(home, '.config', 'zed', 'settings.json'),
+      // macOS keeps it in ~/.config whatever XDG_CONFIG_HOME says; Linux follows that variable.
+      join(
+        platform === 'win32' ? appData : platform === 'darwin' ? join(home, '.config') : xdg,
+        platform === 'win32' ? 'Zed' : 'zed',
+        'settings.json',
+      ),
       zed,
     ),
     // The files of the folder `doctor` runs in.
