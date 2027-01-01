@@ -772,6 +772,55 @@ export class StorageError extends Error {
   }
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Configuration import and export (ADR-0031)
+
+/** The configuration of the server, without any secret. */
+export interface ConfigState {
+  /** Each table as it was read, as one text. An import gives them back, and fails when one differs now. */
+  readonly marks: Readonly<Record<string, string>>;
+  /** Tables with more rows than an export or import handles. */
+  readonly full: readonly string[];
+  readonly users: readonly UserRecord[];
+  readonly stores: readonly StoreRecord[];
+  readonly credentials: ReadonlyArray<Pick<CredentialRecord, 'id' | 'storeId' | 'name' | 'authKind'>>;
+  readonly workspaces: readonly WorkspaceRecord[];
+  readonly grants: readonly GrantRecord[];
+  readonly pins: ReadonlyArray<{
+    readonly workspaceId: string;
+    readonly extensionId: string;
+    readonly digest: string;
+    readonly writes: boolean;
+  }>;
+  readonly versions: ReadonlyArray<Pick<ExtensionVersionRecord, 'digest' | 'extensionId' | 'version'>>;
+  /** The texts of the versions some workspace runs, by digest. */
+  readonly manifests: ReadonlyMap<string, string>;
+}
+
+/** Everything one import writes. The caller chooses the ids of new records, so that they can refer to each other. */
+export interface ConfigChanges {
+  readonly audit: readonly NewAuditRecord[];
+  readonly users: ReadonlyArray<Omit<UserRecord, 'createdAt'>>;
+  readonly stores: ReadonlyArray<Omit<StoreRecord, 'createdAt'>>;
+  readonly versions: ReadonlyArray<Omit<ExtensionVersionRecord, 'installedAt' | 'kind'>>;
+  readonly workspaces: ReadonlyArray<Omit<WorkspaceRecord, 'createdAt'>>;
+  /** The whole record as it will be: every field an import may change is written. */
+  readonly workspaceUpdates: ReadonlyArray<Omit<WorkspaceRecord, 'createdAt'>>;
+  /** Switched on, or moved to another version. */
+  readonly pins: ConfigState['pins'];
+  readonly grants: ReadonlyArray<Omit<GrantRecord, 'createdAt'>>;
+  readonly grantUpdates: ReadonlyArray<Omit<GrantRecord, 'createdAt'>>;
+}
+
+export interface ConfigStore {
+  read(): Promise<ConfigState>;
+  /**
+   * Every change and audit row in ONE batch, applied only while the tables are as `marks` says. Otherwise
+   * `StorageError('conflict')` and nothing is written.
+   */
+  apply(changes: ConfigChanges, marks: ConfigState['marks'], now: number): Promise<void>;
+}
+
 export interface Storage {
   /** Runs pending migrations, forward only; idempotent. */
   migrate(): Promise<{ readonly from: number; readonly to: number }>;
@@ -1087,6 +1136,7 @@ export interface Storage {
    * an enabled user, a grant of that user on that workspace. Undefined when any part is missing. Expiry and
    * revocation are checked by the caller against `now` too (defence in depth). */
   access(tokenHash: string, workspaceSlug: string, now: number): Promise<AccessRow | undefined>;
+  readonly config: ConfigStore;
   readonly limits: LimitStore;
   /** OAuth for MCP clients (ADR-0020). */
   readonly oauth: OAuthStore;
