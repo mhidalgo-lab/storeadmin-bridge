@@ -351,8 +351,11 @@ export async function planImport(input: PlanInput): Promise<Planned> {
   /** Versions that this server has after the import, by digest. */
   const installed = new Set(state.versions.map((v) => v.digest));
   const parsed = new Map<string, Reviewed>();
-  /** Versions that this import installs. */
-  const installedNow = new Set<string>();
+  // What a version can do, or changes, is said once, in the item of the extension: a workspace only refers to it, so
+  // that the plan does not grow with every workspace that runs it.
+  const said = new Map<string, string[]>();
+  /** `from>to` of the reviews that are in an item already; `>to` is the whole of a version. */
+  const reviews = new Set<string>();
   for (const e of doc.extensions) {
     const name = `${e.id} ${e.version}`;
     const reviewed = await installable(e.id, e.manifest);
@@ -364,7 +367,9 @@ export async function planImport(input: PlanInput): Promise<Planned> {
     )
       throw new ConfigFileError(`Extension "${e.id}": the manifest is not the one the file names.`);
     parsed.set(e.digest, reviewed);
-    if (installed.has(e.digest)) item('extension', name, 'unchanged');
+    const details: string[] = [];
+    said.set(e.digest, details);
+    if (installed.has(e.digest)) item('extension', name, 'unchanged', details);
     else if (code.has(e.id))
       item('extension', name, 'skip', [], 'a code extension of this server has this id');
     else if (state.versions.some((v) => v.extensionId === e.id && v.version === e.version))
@@ -381,10 +386,11 @@ export async function planImport(input: PlanInput): Promise<Planned> {
         ...installer(),
       });
       changes.audit.push(input.audit({ action: 'extension.install', ...about(e.id, e.version, e.digest) }));
-      installedNow.add(e.digest);
+      reviews.add(`>${e.digest}`);
       wider.push(`extension ${name}: installed`);
       needsFlags(`extension ${name}`, risks(undefined, reviewed));
-      item('extension', name, 'create', [`title: ${title}`, e.digest, ...reviewLines(reviewed)]);
+      details.push(`title: ${title}`, e.digest, ...reviewLines(reviewed));
+      item('extension', name, 'create', details);
     }
   }
 
@@ -398,8 +404,8 @@ export async function planImport(input: PlanInput): Promise<Planned> {
     const known = parsed.get(digest);
     const text = state.manifests.get(digest);
     if (known !== undefined || text === undefined || code.isCode(digest)) return known;
-    const { extension, warnings: said } = await parseExtension(text);
-    return extension === undefined ? undefined : { extension, warnings: said.map(forTerminal) };
+    const { extension, warnings: told } = await parseExtension(text);
+    return extension === undefined ? undefined : { extension, warnings: told.map(forTerminal) };
   }
   function installer(): { installedBy?: string } {
     const { userId } = input.audit({});
@@ -510,10 +516,23 @@ export async function planImport(input: PlanInput): Promise<Planned> {
       const to = await reviewed(pin.digest);
       if (to !== undefined) {
         const from = was === undefined ? undefined : await reviewed(was.digest);
-        // A version that this import installs has been shown with its install.
-        if (from !== undefined) lines = changeLines(from, to);
-        else if (!installedNow.has(pin.digest)) lines = reviewLines(to);
-        needsFlags(`workspace ${slug}: extension ${pin.id}`, risks(from, to));
+        const key = `${from === undefined ? '' : was?.digest}>${pin.digest}`;
+        const versions =
+          from === undefined ? `${version}` : `${from.extension.manifest.version} -> ${version}`;
+        if (!reviews.has(key)) {
+          reviews.add(key);
+          said
+            .get(pin.digest)
+            ?.push(
+              ...(from === undefined
+                ? reviewLines(to)
+                : [`changes from ${from.extension.manifest.version}:`, ...changeLines(from, to)]),
+            );
+          needsFlags(`extension ${pin.id} ${versions}`, risks(from, to));
+        }
+        lines = [
+          `  ${from === undefined ? 'what it can do' : 'what changes'}: see extension ${pin.id} ${version}`,
+        ];
         const before = new Set(
           from === undefined ? [] : toolViews(from.extension.manifest).map((t) => t.name),
         );
@@ -522,7 +541,9 @@ export async function planImport(input: PlanInput): Promise<Planned> {
           .filter((n) => !before.has(n));
         if (gained.length > 0)
           for (const who of holders(workspaceId, (g) => g.extensions.includes(pin.id)))
-            wider.push(`grant ${who} on ${slug}: gets new tools of ${pin.id} (${gained.join(', ')})`);
+            wider.push(
+              `grant ${who} on ${slug}: gets new tools of ${pin.id} (${gained.length > 3 ? `${gained.length}, named with the extension` : gained.join(', ')})`,
+            );
       }
     }
     if (pin.writes && (moved || was?.writes !== true))
@@ -717,6 +738,11 @@ export async function planImport(input: PlanInput): Promise<Planned> {
     if (g.writes && now?.writes !== true) switches.push(`grant ${name}: changes on`);
   }
 
+  /** Said with what needs the flag: an admin can switch such a pack on for the workspace, and the person has it. */
+  const laterPacks = (latent: readonly string[]): string =>
+    latent.length === 0
+      ? ''
+      : `, with ${words(latent)} kept for later: the workspace does not have ${latent.length === 1 ? 'it' : 'them'} yet`;
   const files = new Map(doc.workspaces.map((w) => [w.slug, w]));
   for (const g of doc.grants) {
     const name = `${shownAddress(g.email)} on ${g.workspace}`;
@@ -772,7 +798,7 @@ export async function planImport(input: PlanInput): Promise<Planned> {
       const id = fresh('grt');
       changes.grants.push(record(id));
       changes.audit.push(input.audit({ action: 'grant.create', targetId: id, workspaceId: workspace.id }));
-      wider.push(`grant ${name}: new`);
+      wider.push(`grant ${name}: new${laterPacks(latent)}`);
       grantSwitches(name, g, undefined);
       item('grant', name, 'create', [
         `packs: ${words(packs)}`,
@@ -812,7 +838,10 @@ export async function planImport(input: PlanInput): Promise<Planned> {
       continue;
     }
     const packsAdded = added(current.packs, packs);
-    if (packsAdded.length > 0) wider.push(`grant ${name}: more packs (${words(packsAdded)})`);
+    if (packsAdded.length > 0)
+      wider.push(
+        `grant ${name}: more packs (${words(packsAdded)})${laterPacks(packsAdded.filter((p) => latent.includes(p)))}`,
+      );
     const extensionsAdded = added(current.extensions, extensions);
     if (extensionsAdded.length > 0) wider.push(`grant ${name}: more extensions (${words(extensionsAdded)})`);
     if (widens(current.storeLimit, storeLimit))

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // What a manifest of a configuration file can do, said in the plan (ADR-0031): an owner who imports it installs it, so
 // they read what installing shows, from the same code (`admin/extensions.ts`, `admin/diff.ts`).
-import type { Extension } from '@storeadmin-bridge/core';
+import { type Extension, servedName } from '@storeadmin-bridge/core';
 import { describeWrite, diffExtensions, toolViews } from '../admin/diff.ts';
 import { ApiError } from '../admin/errors.ts';
 import { accepted } from '../admin/extensions.ts';
@@ -75,12 +75,21 @@ export function risks(
   to: Reviewed,
 ): { readonly writes: string[]; readonly personal: string[] } {
   const d = diffExtensions(from?.extension, to.extension);
+  // A warning that was there counts again when the tool now asks something else: the same field names from another
+  // path are other data.
+  const asks = (what: string) => d.tools.changed.filter((c) => c.what.includes(what)).map((c) => c.name);
+  const moved = new Set([...asks('request'), ...asks('what it changes')]);
+  const labels = asks('labels').length > 0;
+  const again = (w: string): boolean => {
+    const tool = /^tools\.([^:]+):/.exec(w)?.[1];
+    return tool === undefined ? labels : moved.has(servedName(to.extension.manifest.id, tool));
+  };
   const before = from?.warnings ?? [];
   return {
     writes: toolNames(d.writes.map((w) => w.tool)),
     personal: [
       // The wording of `checkFields` and `checkAsked` (core, manifest.ts); a test holds it.
-      ...to.warnings.filter((w) => w.endsWith('may be personal data') && !before.includes(w)),
+      ...to.warnings.filter((w) => w.endsWith('may be personal data') && (!before.includes(w) || again(w))),
       ...d.personalData.unmarked.map((f) => `${f} was customer data and is now shown to everybody`),
     ],
   };

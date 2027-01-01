@@ -582,14 +582,15 @@ tools:
 
     const shown = await dry(t, file, { update: true });
     expect(shown.status, shown.text).toBe(200);
-    const details = itemOf(shown.body, 'workspace');
+    expect(itemOf(shown.body, 'workspace')).toContain('what changes: see extension acme-warranty 1.1.0');
+    const details = itemOf(shown.body, 'extension');
     expect(details).toContain('tools added: acme_warranty_list_everything');
     expect(details).toContain('fields added: acme_warranty_list_everything.id');
     expect(shown.body.wider).toContain(
       `grant ${email} on a: gets new tools of acme-warranty (acme_warranty_list_everything)`,
     );
     expect(shown.body.wider.join('\n')).toMatch(
-      /workspace a: extension acme-warranty: personal data nobody marked: .*customer_email/,
+      /extension acme-warranty 1\.0\.0 -> 1\.1\.0: personal data nobody marked: .*customer_email/,
     );
   });
 
@@ -602,9 +603,66 @@ tools:
     await t.addExtension(STOCK);
     await t.addWorkspace('a', { mode: 'personal' });
     const shown = await dry(t, file, { update: true });
-    expect(itemOf(shown.body, 'workspace')).toContain('CHANGES the store: PUT /V1/customers/{id}');
-    expect(shown.body.switches.join()).toContain('workspace a: extension acme-stock: has tools that change');
+    // Nothing is installed, and the extension still shows what is newly switched on.
+    expect(shown.body.items.find((i: { kind: string }) => i.kind === 'extension').action).toBe('unchanged');
+    expect(itemOf(shown.body, 'extension')).toContain('CHANGES the store: PUT /V1/customers/{id}');
+    expect(itemOf(shown.body, 'workspace')).toContain('what it can do: see extension acme-stock 1.0.0');
+    expect(shown.body.switches).toContain(
+      'extension acme-stock 1.0.0: has tools that change the store (acme_stock_set_stock)',
+    );
   });
+
+  it('warns again when a tool keeps its fields and asks another path', async () => {
+    const version = (n: string, path: string) =>
+      STOCK.replace('version: 1.0.0', `version: ${n}`).replace('/V1/customers/search', path);
+    const other = await server();
+    const there = await other.addWorkspace('a', { mode: 'personal' });
+    await other.enableExtension(
+      there.id,
+      await other.addExtension(version('1.1.0', '/V1/acme/everyone/search')),
+    );
+    const file = await exportFrom(other);
+    const t = await server();
+    const w = await t.addWorkspace('a', { mode: 'personal' });
+    await t.enableExtension(w.id, await t.addExtension(STOCK));
+    const shown = await dry(t, file, { update: true });
+    expect(shown.status, shown.text).toBe(200);
+    expect(shown.body.wider).toContain(
+      'extension acme-stock 1.0.0 -> 1.1.0: personal data nobody marked: tools.list_stock: email, dob may be personal data',
+    );
+  });
+
+  it('says what a version does once, however many workspaces run it', async () => {
+    const manifest = (id: string) => `apiVersion: storeadmin-bridge/v1
+id: ${id}
+version: 1.0.0
+title: Many tools (unofficial)
+operations:
+  things: { rest: GET /V1/acme/things, search: {} }
+tools:
+${Array.from(
+  { length: 20 },
+  (_, n) => `  list_${n}:
+    title: List number ${n}
+    description: ${'Lists things of the invented module. '.repeat(6)}
+    operation: things
+    fields: [id, email]
+    storeScope: global
+`,
+).join('')}`;
+    const from = await server();
+    const first = await from.addWorkspace('w0', { mode: 'personal' });
+    for (const id of ['acme-one', 'acme-two'])
+      await from.enableExtension(first.id, await from.addExtension(manifest(id)));
+    const file = edit(await exportFrom(from), (doc) => {
+      const one = doc.workspaces[0];
+      doc.workspaces = Array.from({ length: 200 }, (_, n) => ({ ...one, slug: `w${n}` }));
+    });
+    const shown = await dry(await server(), file);
+    expect(shown.status, shown.text).toBe(200);
+    expect(shown.text.length).toBeLessThan(512 * 1024);
+    expect(shown.text.split('tool acme_one_list_7: GET').length).toBe(2);
+  }, 60_000);
 });
 
 describe('addresses that look alike', () => {
@@ -712,8 +770,19 @@ describe('what a grant gets', () => {
     expect(done.status, done.text).toBe(200);
     const grant = done.body.items.find((i: { kind: string }) => i.kind === 'grant');
     expect(grant.details.join('\n')).toMatch(/packs the workspace does not have: catalog \(kept/);
+    expect(done.body.wider.join('\n')).toMatch(/grant .* on a: new, with catalog kept for later/);
     const moved = JSON.parse(await exportFrom(t)).grants[0].packs;
     expect([...moved].sort()).toEqual(['catalog', 'orders']);
+
+    // A grant that gets such a pack says so where the flag is asked for.
+    const a = (await t.storage.workspaces.bySlug('a'))?.id as string;
+    const held = (await t.storage.grants.list({ workspaceId: a })).items[0];
+    await t.storage.grants.update(held?.id ?? '', { packs: ['orders'] });
+    const changed = await dry(t, file, { update: true });
+    expect(changed.body.wider.join('\n')).toMatch(
+      /grant .* on a: more packs \(catalog\), with catalog kept for later/,
+    );
+    await t.storage.grants.update(held?.id ?? '', { packs: ['orders', 'catalog'] });
 
     // The workspace gets the pack from a file: the plan says whom that reaches.
     const more = edit(file, (doc) => (doc.workspaces[0].packs = ['catalog', 'orders']));

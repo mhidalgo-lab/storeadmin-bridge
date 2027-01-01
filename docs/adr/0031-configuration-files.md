@@ -43,10 +43,11 @@ and switches nothing of it on.
 - Every store address and address of the Admin in the file that is not here as it stands passes the rules of one that is
   typed in, also those of records that will be skipped. A failure refuses the whole file.
 - For each extension version that is new here or to a workspace, the plan shows what installing shows, from the same code:
-  requests, fields, changes to the store and warnings; for another version, the difference. Grants that get new tools by it
-  are named.
+  requests, fields, changes to the store and warnings; for another version, the difference. It is said once, in the item of
+  the extension, and workspaces refer to it, so that the plan does not grow with them. A warning about personal data counts
+  again when a tool asks another path. Grants that get new tools by it are named.
 - A grant keeps the packs its workspace does not have, as the server does when a workspace loses one. The plan says so:
-  switched on there later, they reach that person.
+  switched on there later, they reach that person. The list for `--allow-wider-access` names them.
 - A grant gets an extension only at the version the file names.
 - E-mail addresses are written with everything outside ASCII as code points. A new address that is not ASCII, or looks like
   another one, is pointed out. This only warns: a short list of letters, not every look-alike.
