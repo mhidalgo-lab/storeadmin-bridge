@@ -9,6 +9,7 @@
 | 5 | Who merges the version pull request, which publishes? | Decided 2027-01-01: the owner | P11-04 |
 | 6 | The npx finding (T53): how is it made public? | Decided 2027-01-01: an open pull request, and a draft security advisory that the owner publishes once 0.11.0 is out | P11-01 |
 | 7 | What does disabling a person do to their tokens and apps? | Decided 2027-01-01: it revokes them for good | P11-01 |
+| 11 | What do entries use in place of npx? | Decided 2027-01-01: the program installed with `npm install -g`. The plugin has a launcher | P11-01 |
 | 8 | Which names change before 1.0 freezes them? | **Open**, for the release candidate of 1.0. The list is below | ADR-0033 |
 | 9 | Are changes with approval still experimental at 1.0? | **Open.** Today yes, so they are outside the promise | ADR-0033 |
 | 10 | How long is manifest format `v1` read once there is a `v2`? | **Open.** Today as any deprecated name: one minor release and 3 months, until the next major. Authors may need longer | ADR-0033 |
