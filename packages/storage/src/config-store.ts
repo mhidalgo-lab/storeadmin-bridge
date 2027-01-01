@@ -48,7 +48,8 @@ const PIN_COLS = ['workspace_id', 'extension_id', 'digest', 'writes'] as const;
 const VERSION_NAMES = ['digest', 'extension_id', 'version'] as const;
 
 const TABLES: Readonly<Record<ConfigTable, { cols: readonly string[]; from: string; order: string }>> = {
-  users: { cols: USER_COLS, from: 'users', order: 'id' },
+  // Erased accounts are no part of a configuration, and do not count toward the cap: an owner can free room.
+  users: { cols: USER_COLS, from: "users WHERE email != 'erased-' || id || '@invalid'", order: 'id' },
   stores: { cols: STORE_COLS, from: 'stores', order: 'id' },
   credentials: { cols: CREDENTIAL_NAMES, from: 'credentials', order: 'id' },
   workspaces: { cols: WORKSPACE_COLS, from: 'workspaces', order: 'id' },

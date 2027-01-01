@@ -1470,6 +1470,13 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
         expect(JSON.stringify(state.marks)).not.toContain(sealed().ct);
       });
 
+      it('leaves erased accounts out, so that they fill no room', async () => {
+        const gone = await s.users.create({ name: 'Gone', email: 'gone@example.com', role: 'member' }, 1);
+        const here = await s.users.create({ name: 'Here', email: 'here@example.com', role: 'member' }, 1);
+        await s.users.erase(gone.id, 2);
+        expect((await s.config.read()).users.map((u) => u.id)).toEqual([here.id]);
+      });
+
       it('writes a whole import, with its audit rows, in one step', async () => {
         const state = await s.config.read();
         const [user, store, workspace, made] = [rid('usr'), rid('sto'), rid('wsp'), rid('grt')];
