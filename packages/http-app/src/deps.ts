@@ -10,6 +10,7 @@ import type {
   Limits,
   Logger,
   Random,
+  SharedCacheTier,
   TelemetrySource,
 } from '@storeadmin-bridge/core';
 import type { Storage } from '@storeadmin-bridge/storage';
@@ -61,6 +62,8 @@ export interface AppConfig extends StoreUrlPolicy {
   readonly requestTimeoutMs: number;
   readonly rateLimits: RateLimits;
   readonly auditRetentionDays: number;
+  /** `SAB_CACHE` (ADR-0025): the query cache. Absent: off. */
+  readonly cache?: boolean;
   /** Absent: no change can be made, whatever the workspaces say. */
   readonly writes?: WritesConfig;
   /** Sign-in of the panel (ADR-0019): the enabled providers, who may sign in and the session limits. */
@@ -112,6 +115,8 @@ export interface AppDeps {
    * Default: all of them.
    */
   readonly failureWrites?: { readonly burst: number; readonly perMinute: number };
+  /** A tier of the query cache that the processes of a deployment share. Default: none. */
+  readonly sharedCache?: SharedCacheTier;
   /** The host is closing: stops looks at a store that no request waits for. */
   readonly stopping?: AbortSignal;
   /** Self-monitoring of the host (ADR-0029). Absent: nothing is recorded. */

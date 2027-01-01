@@ -17,6 +17,7 @@ import {
   newRequestId,
   outboundFetch,
   Profiles,
+  QueryCache,
   systemClock,
   type ToolContext,
   Toolset,
@@ -92,6 +93,7 @@ export function createHost(given: Config, env: Env, logger: Logger, options: Hos
       })
     : undefined;
   const labels = new TtlCache<ReadonlyMap<string, string>>({ ...LABELS, clock: systemClock });
+  const queryCache = config.cache === true ? new QueryCache({ clock: systemClock }) : undefined;
   return {
     toolset,
     profiles,
@@ -105,6 +107,7 @@ export function createHost(given: Config, env: Env, logger: Logger, options: Hos
       stores,
       toolset,
       labels,
+      ...(queryCache === undefined ? {} : { queryCache }),
       ...(writes === undefined ? {} : { writes }),
       grantedTools: [],
     }),

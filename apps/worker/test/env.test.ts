@@ -118,3 +118,11 @@ it('refuses a reference to a keychain, without repeating it', () => {
   expect(message).toContain('SAB_MASTER_KEY: a Worker has no keychain');
   expect(message).not.toContain('master-item');
 });
+
+describe('the query cache', () => {
+  it('is off unless SAB_CACHE says so', () => {
+    expect(parseWorkerEnv(env()).app.cache).toBeUndefined();
+    expect(parseWorkerEnv(env({ SAB_CACHE: true })).app.cache).toBe(true);
+    expect(refused({ SAB_CACHE: 'on' })).toContain('SAB_CACHE must be one of');
+  });
+});

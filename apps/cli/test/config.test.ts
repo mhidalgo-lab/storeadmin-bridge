@@ -263,3 +263,12 @@ connections:
     expect(problem({ SAB_CONFIG: file(yaml.replace('writes: true', 'writes: "true"')) })).toContain('writes');
   });
 });
+
+describe('the query cache', () => {
+  it('is off unless SAB_CACHE says so, also beside a file', () => {
+    expect(loadConfig(URL_).cache).toBeUndefined();
+    expect(loadConfig({ ...URL_, SAB_CACHE: 'false' }).cache).toBeUndefined();
+    expect(loadConfig({ SAB_CACHE: 'true' }).cache).toBe(true);
+    expect(problem({ SAB_CACHE: 'yes' })).toMatch(/SAB_CACHE must be one of/);
+  });
+});

@@ -13,6 +13,7 @@ import {
   type LoginTurns,
   MAX_GATE_WAIT_MS,
   noRedirects,
+  QueryCache,
   type Secret,
   type SignInResult,
   SignInState,
@@ -40,7 +41,7 @@ export interface StoreAccess {
   /** The password of this revision may be sent again: a try has worked, or the revision is gone. */
   forgetRefusal(credential: { readonly id: string; readonly revision: number }): Promise<void>;
   /** What a tool call gets besides its stores. Made for each call, because its gate may count what the call spends. */
-  callExtras(): Pick<ToolContext, 'gate' | 'structures'>;
+  callExtras(): Pick<ToolContext, 'gate' | 'structures' | 'queryCache'>;
 }
 
 /** More credentials than this at a time, and the oldest sign-in is forgotten. */
@@ -135,6 +136,14 @@ export function createStoreAccess(deps: AppDeps): StoreAccess {
     concurrency: config.concurrency,
   };
   const structures = new TtlCache<StoreStructure>({ max: 500, ttlMs: STRUCTURE_TTL_MS, clock });
+  // One for the app: entries are kept by credential, so nothing of one workspace answers another.
+  const queryCache =
+    config.cache === true
+      ? new QueryCache({
+          clock,
+          ...(deps.sharedCache === undefined ? {} : { shared: deps.sharedCache }),
+        })
+      : undefined;
   return {
     storesFor: (connection, caller = '') =>
       createStores([connection], connection.name, {
@@ -165,6 +174,10 @@ export function createStoreAccess(deps: AppDeps): StoreAccess {
       signIns.set(key, new SignInState());
       await limits.clearBackoff(`lr:${key}`);
     },
-    callExtras: () => ({ gate: createUpstreamGate(deps.storage.limits, gatePolicy, clock), structures }),
+    callExtras: () => ({
+      gate: createUpstreamGate(deps.storage.limits, gatePolicy, clock),
+      structures,
+      ...(queryCache === undefined ? {} : { queryCache }),
+    }),
   };
 }

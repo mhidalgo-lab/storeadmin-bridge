@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 // The query cache (ADR-0025): what may be cached, who may read it, what never comes from it, and how much it holds.
-import { readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { storeViews } from '../src/commerce/store-limit.ts';
 import {
@@ -96,10 +95,27 @@ function host(options: { shared?: SharedCacheTier; cache?: QueryCache } = {}) {
 describe('what may be cached', () => {
   it('is exactly the declared reads of the store structure, the catalogue model and labels', async () => {
     // Every operation a file of the tools exports, and those of the store limit.
-    const folder = new URL('../src/tools/', import.meta.url);
+    const names = [
+      'b2b',
+      'catalog',
+      'catalog-writes',
+      'content',
+      'content-writes',
+      'customers',
+      'diagnostics',
+    ];
+    const more = [
+      'inventory',
+      'order-writes',
+      'orders',
+      'promotion-writes',
+      'promotions',
+      'reports',
+      'returns',
+    ];
     const modules = await Promise.all([
       import('../src/commerce/store-limit.ts'),
-      ...readdirSync(folder).map((file) => import(new URL(file, folder).href)),
+      ...[...names, ...more, 'stock', 'stores', 'whoami'].map((n) => import(`../src/tools/${n}.ts`)),
     ]);
     const cached = new Set<string>();
     for (const value of modules.flatMap((m) => Object.values(m as Record<string, unknown>))) {

@@ -71,6 +71,7 @@ export const CONNECTION_KEYS = [
 export const ENV_KEYS = [
   'SAB_CONFIG',
   ...CONNECTION_KEYS,
+  'SAB_CACHE',
   'SAB_CALL_BUDGET',
   'SAB_CONCURRENCY',
   'SAB_WRITE_LIMIT',
@@ -124,6 +125,8 @@ export interface Config {
   readonly defaultConnection: string | undefined;
   readonly limits: Limits;
   readonly concurrency: number;
+  /** `SAB_CACHE` (ADR-0025): the query cache. Absent: off. */
+  readonly cache?: boolean;
   /** For changes (ADR-0023): how many a day, and what makes a price change large. */
   readonly writeLimits: { readonly perDay: number; readonly priceChangePct: number };
   readonly logLevel: (typeof LOG_LEVELS)[number];
@@ -729,6 +732,7 @@ export function loadConfig(env: Env, keychain: Keychain = new Keychain()): Confi
     limits: { ...DEFAULT_LIMITS, callBudget: int(env, 'SAB_CALL_BUDGET', DEFAULT_LIMITS.callBudget, 100) },
     concurrency: int(env, 'SAB_CONCURRENCY', DEFAULT_CONCURRENCY, MAX_CONCURRENCY),
     writeLimits: writeLimitsFrom(env),
+    ...(oneOf('SAB_CACHE', env['SAB_CACHE'], ['true', 'false'], 'false') === 'true' ? { cache: true } : {}),
     logLevel: oneOf('SAB_LOG_LEVEL', env['SAB_LOG_LEVEL'], LOG_LEVELS, 'info'),
     fromKeychain: refs.used,
     ...(telemetry === undefined ? {} : { telemetry }),

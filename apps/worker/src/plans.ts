@@ -161,6 +161,21 @@ export const PLANS: Readonly<Record<PlanName, PlanPreset>> = Object.freeze({
   },
 });
 
+/** More calls to the Cache API than this in one tool call would save little. */
+const MAX_SHARED_CACHE_CALLS = 20;
+
+/**
+ * Calls to the Cache API that one tool call may make for the query cache (ADR-0025): each is a subrequest, so they get
+ * what telemetry leaves of the spare ones. A read takes two, to look and to store: with fewer the shared tier is off.
+ */
+export function sharedCacheCalls(
+  plan: Pick<PlanPreset, 'spareSubrequests'>,
+  signals: readonly TelemetrySignal[] = [],
+): number {
+  const { left } = optionalShares(plan, signals);
+  return left < 2 ? 0 : Math.min(MAX_SHARED_CACHE_CALLS, left);
+}
+
 /** A cancelled invocation never gives its slot back, so a slot ends soon after one request could. */
 export function gateOptions(plan: PlanPreset, limits: Limits): NonNullable<AppDeps['gate']> {
   return { ...plan.gate, leaseTtlMs: limits.requestTimeoutMs + 15_000 };
