@@ -65,6 +65,23 @@ export {
   type StoreToolSpec,
   type StoreWriteToolSpec,
 } from './store-tool.ts';
+export {
+  createOtlpExporter,
+  newTelemetryTally,
+  type OtlpExporter,
+  type OtlpExporterOptions,
+  type TelemetryHostKind,
+  type TelemetryTally,
+} from './telemetry/exporter.ts';
+export {
+  parseTelemetrySettings,
+  TELEMETRY_ENV_KEYS,
+  TELEMETRY_SIGNALS,
+  TelemetryConfigError,
+  type TelemetrySettings,
+  type TelemetrySignal,
+} from './telemetry/settings.ts';
+export type * from './telemetry/types.ts';
 export * from './tool.ts';
 export { ACCESS, type Access, WRITE_ACCESS, type WriteAccess } from './tools/access.ts';
 export { BUILT_IN_PACKS, builtInRegistry } from './tools/index.ts';

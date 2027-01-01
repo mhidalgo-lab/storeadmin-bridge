@@ -22,6 +22,8 @@ export const ErrorCode = {
   ApprovalUnavailable: 'SAB_APPROVAL_UNAVAILABLE',
   ApprovalInvalid: 'SAB_APPROVAL_INVALID',
   WriteLimit: 'SAB_WRITE_LIMIT',
+  /** A daily or monthly quota of this server on the caller's grant is used up, with when it resets (ADR-0028). */
+  QuotaExceeded: 'SAB_QUOTA_EXCEEDED',
   WriteOutcomeUnknown: 'SAB_WRITE_OUTCOME_UNKNOWN',
   UpstreamAuth: 'SAB_UPSTREAM_AUTH',
   UpstreamForbidden: 'SAB_UPSTREAM_FORBIDDEN',
@@ -54,6 +56,7 @@ const FAULT: Readonly<Record<ErrorCode, FaultClass>> = {
   SAB_APPROVAL_UNAVAILABLE: 'caller',
   SAB_APPROVAL_INVALID: 'caller',
   SAB_WRITE_LIMIT: 'caller',
+  SAB_QUOTA_EXCEEDED: 'caller',
   SAB_WRITE_OUTCOME_UNKNOWN: 'upstream',
   SAB_UPSTREAM_AUTH: 'upstream',
   SAB_UPSTREAM_FORBIDDEN: 'upstream',
