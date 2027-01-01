@@ -14,6 +14,7 @@ export { appendAudit, LONGEST_IDLE_MS, purgeAudit, type ToolAuditContext } from 
 export { checkStores, storeProblems } from './boot.ts';
 export * from './code.ts';
 export { HttpCode } from './codes.ts';
+export { CONFIG_FILE_MAX_BYTES } from './config-transfer/format.ts';
 export {
   type AppConfig,
   type AppDeps,

@@ -8,6 +8,7 @@ import { errorResponse } from '../http.ts';
 import type { AppServices } from '../services.ts';
 import { approvalRoutes } from './approvals.ts';
 import { auditRoutes } from './audit.ts';
+import { configRoutes } from './config.ts';
 import { extensionRoutes } from './extensions.ts';
 import type { Operation, Route } from './frame.ts';
 import { keyRotationRoutes } from './key-rotation.ts';
@@ -36,6 +37,7 @@ export function operations(): ReadonlyMap<string, Operation> {
   personalCredentialRoutes(route);
   sessionRoutes(route);
   auditRoutes(route);
+  configRoutes(route);
   keyRotationRoutes(route);
   oauthRoutes(route);
   ownRoutes(route);

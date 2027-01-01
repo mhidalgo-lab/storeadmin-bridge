@@ -21,11 +21,11 @@ const UNSAFE_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 export const PACK_IDS: readonly string[] = BUILT_IN_PACKS.map((p) => p.id).filter((id) => id !== CORE_PACK);
 const MAX_CODES = 100;
 
-const label = z.string().refine((s) => LABEL_RE.test(s), {
+export const label = z.string().refine((s) => LABEL_RE.test(s), {
   message: 'must be 1 to 32 lower-case letters, digits, "-" or "_", starting with a letter',
 });
 
-const text = (max: number) =>
+export const text = (max: number) =>
   z
     .string()
     .trim()
@@ -40,32 +40,33 @@ export const email = z
   .transform((s) => s.toLowerCase())
   .refine((s) => EMAIL_RE.test(s) && !UNSAFE_RE.test(s), { message: 'must be an email address' });
 export const userName = text(200);
-const role = z.enum(['owner', 'admin', 'member']);
+export const role = z.enum(['owner', 'admin', 'member']);
 
 export const RecordId = z.string().regex(/^[a-z]{3}_[a-z2-7]{26}$/, { message: 'must be a record id' });
 export const Digest = z.string().regex(/^sha256:[0-9a-f]{64}$/, { message: 'must be sha256: and 64 digits' });
 
 const unique = (l: readonly string[]) => new Set(l).size === l.length;
-const packs = z
+export const packs = z
   .array(z.string().refine((s) => PACK_IDS.includes(s), { message: 'must name a built-in pack' }))
   .max(PACK_IDS.length)
   .refine(unique, { message: 'must not repeat a pack' });
-const extensionIds = z
-  .array(z.string().regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/))
+export const extensionId = z.string().regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/);
+export const extensionIds = z
+  .array(extensionId)
   .max(50)
   .refine(unique, { message: 'must not repeat an extension' });
-const code = z.string().refine((s) => STORE_VIEW_RE.test(s), {
+export const code = z.string().refine((s) => STORE_VIEW_RE.test(s), {
   message: 'must be a code such as "default": a letter, then letters, digits or "_"',
 });
 const codes = z.array(code).max(MAX_CODES).refine(unique, { message: 'must not repeat a code' });
-const storeLimit = z
+export const storeLimit = z
   .strictObject({ websites: codes.default([]), storeViews: codes.default([]) })
   .refine((l) => l.websites.length + l.storeViews.length > 0, {
     message: 'must name a website or a store view',
   });
 
 // Quotas (ADR-0028), field by field: in a change, a field left out is kept and `null` removes it.
-const quota = z.number().int().min(1).max(MAX_QUOTA);
+export const quota = z.number().int().min(1).max(MAX_QUOTA);
 const quotaObject = <S extends z.ZodType>(value: S) =>
   z.strictObject({
     callsPerDay: value.optional(),
@@ -74,7 +75,7 @@ const quotaObject = <S extends z.ZodType>(value: S) =>
     upstreamPerMonth: value.optional(),
   });
 /** A grant may also lift the workspace's default for one person. */
-const grantQuota = z.union([quota, z.literal('unlimited')], {
+export const grantQuota = z.union([quota, z.literal('unlimited')], {
   error: 'must be a whole number from 1, or "unlimited"',
 });
 
@@ -141,7 +142,7 @@ export const SecretReplace = z.discriminatedUnion('authKind', [
   z.strictObject(imsApp),
 ]);
 
-const workspace = {
+export const workspace = {
   slug: z.string().refine((s) => SLUG_RE.test(s), {
     message: 'must be 1 to 40 lower-case letters, digits or "-", not starting or ending with "-"',
   }),
@@ -278,3 +279,18 @@ export const AuditQuery = z.strictObject({
     .transform(Number)
     .optional(),
 });
+
+/** A configuration file (ADR-0031) as a text, so that the server can refuse what a parsed body would hide. */
+export const ConfigImport = z
+  .strictObject({
+    file: z.string().min(1),
+    /** Change records that exist here and differ. Absent: they are left as they are. */
+    update: z.boolean().default(false),
+    apply: z.boolean().default(false),
+    /** The digest of the plan that was shown. Needed to apply. */
+    plan: Digest.optional(),
+    allowSwitches: z.boolean().default(false),
+    allowWiderAccess: z.boolean().default(false),
+  })
+  .refine((b) => !b.apply || b.plan !== undefined, { message: 'needs the plan of a dry run to apply' });
+export const Empty = z.strictObject({});
