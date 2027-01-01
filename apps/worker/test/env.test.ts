@@ -112,3 +112,9 @@ describe('the settings of the Worker', () => {
     expect(refused({ SAB_OAUTH: 'true' })).toContain('SAB_OAUTH');
   });
 });
+
+it('refuses a reference to a keychain, without repeating it', () => {
+  const message = refused({ SAB_MASTER_KEY: 'keychain:master-item' });
+  expect(message).toContain('SAB_MASTER_KEY: a Worker has no keychain');
+  expect(message).not.toContain('master-item');
+});

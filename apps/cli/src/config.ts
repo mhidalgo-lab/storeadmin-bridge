@@ -17,6 +17,7 @@ import {
   DEFAULT_WRITE_LIMIT,
   fitsPlatform,
   imsProblem,
+  KEYCHAIN_PREFIX,
   type Limits,
   MAX_CONCURRENCY,
   normaliseStoreUrl,
@@ -27,6 +28,7 @@ import {
   STORE_VIEW_RE,
 } from '@storeadmin-bridge/core';
 import { parseDocument, visit } from 'yaml';
+import { type Binding, Keychain, KeychainError, releaseFor, type StoredSignIn } from './keychain/keychain.ts';
 
 export class ConfigError extends Error {
   constructor(message: string) {
@@ -38,7 +40,7 @@ export class ConfigError extends Error {
 export type Env = Readonly<Record<string, string | undefined>>;
 
 /** Settings of the one connection of source A; refused next to SAB_CONFIG. */
-const CONNECTION_KEYS = [
+export const CONNECTION_KEYS = [
   'SAB_URL',
   'SAB_PLATFORM',
   'SAB_CONSUMER_KEY',
@@ -71,7 +73,21 @@ export const ENV_KEYS = [
   'SAB_STATE_DIR',
 ] as const;
 
-const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
+/** Those whose value is a secret: they also take `keychain:<name>`. */
+export const SECRET_KEYS = [
+  'SAB_CONSUMER_KEY',
+  'SAB_CONSUMER_SECRET',
+  'SAB_ACCESS_TOKEN',
+  'SAB_ACCESS_TOKEN_SECRET',
+  'SAB_BEARER_TOKEN',
+  'SAB_ADMIN_PASSWORD',
+  'SAB_IMS_CLIENT_SECRET',
+] as const satisfies readonly (typeof CONNECTION_KEYS)[number][];
+
+/** Settings that are still taken and will go away. None today: add one here when an ADR deprecates it. */
+export const DEPRECATED_SETTINGS: readonly { readonly name: string; readonly instead: string }[] = [];
+
+export const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
 const MAX_FILE_BYTES = 262_144;
 
 /** An extension as the configuration names it. Reading it comes later: `loadExtensions`. */
@@ -95,6 +111,8 @@ export interface Config {
   /** For changes (ADR-0023): how many a day, and what makes a price change large. */
   readonly writeLimits: { readonly perDay: number; readonly priceChangePct: number };
   readonly logLevel: (typeof LOG_LEVELS)[number];
+  /** Which settings took their secret from the keychain, for `doctor`. */
+  readonly fromKeychain: readonly { readonly where: string; readonly name: string }[];
 }
 
 export const present = (v: string | undefined): v is string => v !== undefined && v.trim() !== '';
@@ -140,7 +158,67 @@ interface Draft {
   readonly mayWait?: true;
 }
 
-function connectionFrom(d: Draft): Connection {
+/** Reads each item once: on some systems starting the tool takes a second. */
+interface References {
+  readonly keychain: Keychain;
+  readonly items: Map<string, StoredSignIn | undefined>;
+  readonly used: { where: string; name: string }[];
+}
+
+/** The draft with every `keychain:<name>` replaced, each item released only for this store, kind and user. */
+function fromKeychain(d: Draft, url: string, refs: References): Draft {
+  const resolve = (
+    part: string,
+    value: string | undefined,
+    field: string,
+    binding: () => Binding,
+  ): string | undefined => {
+    if (!value?.trim().startsWith(KEYCHAIN_PREFIX)) return value;
+    const name = value.trim().slice(KEYCHAIN_PREFIX.length);
+    const expected = binding();
+    try {
+      if (!refs.items.has(name)) refs.items.set(name, refs.keychain.read(name));
+      const secrets = releaseFor(name, refs.keychain.label, refs.items.get(name), expected);
+      refs.used.push({ where: d.at(part), name });
+      return secrets[field]?.reveal();
+    } catch (error) {
+      if (!(error instanceof KeychainError)) throw error;
+      throw new ConfigError(`${d.at(part)}: ${error.message}`);
+    }
+  };
+  /** The user name or client id the item is bound to: without one the credential is incomplete anyway. */
+  const who = (part: 'username' | 'client_id', value: string | undefined) => {
+    if (!present(value)) throw new ConfigError(`${d.at(part)} is missing.`);
+    return value.trim();
+  };
+  const oauth = (part: keyof Draft['oauth'], field: string) =>
+    resolve(part, d.oauth[part], field, () => ({ kind: 'oauth', url }));
+  return {
+    ...d,
+    oauth: {
+      consumer_key: oauth('consumer_key', 'consumerKey'),
+      consumer_secret: oauth('consumer_secret', 'consumerSecret'),
+      access_token: oauth('access_token', 'accessToken'),
+      access_token_secret: oauth('access_token_secret', 'accessTokenSecret'),
+    },
+    bearer: resolve('bearer_token', d.bearer, 'token', () => ({ kind: 'bearer', url })),
+    password: resolve('password', d.password, 'password', () => ({
+      kind: 'admin',
+      url,
+      who: who('username', d.username),
+    })),
+    ims: {
+      ...d.ims,
+      client_secret: resolve('client_secret', d.ims.client_secret, 'clientSecret', () => ({
+        kind: 'ims',
+        url,
+        who: who('client_id', d.ims.client_id),
+      })),
+    },
+  };
+}
+
+function connectionFrom(d: Draft, refs: References): Connection {
   if (!CONNECTION_NAME_RE.test(d.name))
     throw new ConfigError(
       'A connection name may only have lowercase letters, digits, "-" and "_" (up to 40).',
@@ -164,7 +242,7 @@ function connectionFrom(d: Draft): Connection {
     throw new ConfigError(
       `${d.at('packs')} has an unknown pack: ${unknown.join(', ')}. Packs: ${packs.join(', ')}.`,
     );
-  const credential = credentialFrom(d);
+  const credential = credentialFrom(fromKeychain(d, url.url, refs));
   if (credential === undefined && d.mayWait !== true)
     throw new ConfigError(
       `The connection "${d.name}" has no credential: set ${platform === 'saas' ? 'the client id, client secret and organization id of an Adobe credential' : 'the four values of an integration, or an admin user name'}.`,
@@ -276,46 +354,50 @@ function credentialFrom(d: Draft): Credential | undefined {
 const ENV_NAME: Readonly<Record<string, string>> = {
   username: 'SAB_ADMIN_USERNAME',
   password: 'SAB_ADMIN_PASSWORD',
+  bearer_token: 'SAB_BEARER_TOKEN',
   client_id: 'SAB_IMS_CLIENT_ID',
   client_secret: 'SAB_IMS_CLIENT_SECRET',
   org_id: 'SAB_IMS_ORG_ID',
 };
 
-function fromEnv(env: Env): Connection[] {
+function fromEnv(env: Env, refs: References): Connection[] {
   if (!CONNECTION_KEYS.some((k) => k !== 'SAB_EXTENSIONS' && present(env[k]))) return [];
   return [
-    connectionFrom({
-      name: 'default',
-      mayWait: true,
-      at: (part) => ENV_NAME[part] ?? `SAB_${part.toUpperCase()}`,
-      url: env['SAB_URL'],
-      platform: env['SAB_PLATFORM'],
-      oauth: {
-        consumer_key: env['SAB_CONSUMER_KEY'],
-        consumer_secret: env['SAB_CONSUMER_SECRET'],
-        access_token: env['SAB_ACCESS_TOKEN'],
-        access_token_secret: env['SAB_ACCESS_TOKEN_SECRET'],
+    connectionFrom(
+      {
+        name: 'default',
+        mayWait: true,
+        at: (part) => ENV_NAME[part] ?? `SAB_${part.toUpperCase()}`,
+        url: env['SAB_URL'],
+        platform: env['SAB_PLATFORM'],
+        oauth: {
+          consumer_key: env['SAB_CONSUMER_KEY'],
+          consumer_secret: env['SAB_CONSUMER_SECRET'],
+          access_token: env['SAB_ACCESS_TOKEN'],
+          access_token_secret: env['SAB_ACCESS_TOKEN_SECRET'],
+        },
+        bearer: env['SAB_BEARER_TOKEN'],
+        username: env['SAB_ADMIN_USERNAME'],
+        password: env['SAB_ADMIN_PASSWORD'],
+        ims: {
+          client_id: env['SAB_IMS_CLIENT_ID'],
+          client_secret: env['SAB_IMS_CLIENT_SECRET'],
+          org_id: env['SAB_IMS_ORG_ID'],
+        },
+        storeView: present(env['SAB_STORE_VIEW']) ? env['SAB_STORE_VIEW'] : undefined,
+        packs: present(env['SAB_PACKS']) ? env['SAB_PACKS'].split(',').map((p) => p.trim()) : undefined,
+        customerData:
+          oneOf('SAB_CUSTOMER_DATA', env['SAB_CUSTOMER_DATA'], ['true', 'false'], 'false') === 'true',
+        writes: oneOf('SAB_WRITES', env['SAB_WRITES'], ['true', 'false'], 'false') === 'true',
+        writesExperimental:
+          oneOf('SAB_WRITES_EXPERIMENTAL', env['SAB_WRITES_EXPERIMENTAL'], ['true', 'false'], 'false') ===
+          'true',
+        writeExtensions: present(env['SAB_WRITE_EXTENSIONS'])
+          ? env['SAB_WRITE_EXTENSIONS'].split(',').map((e) => e.trim())
+          : undefined,
       },
-      bearer: env['SAB_BEARER_TOKEN'],
-      username: env['SAB_ADMIN_USERNAME'],
-      password: env['SAB_ADMIN_PASSWORD'],
-      ims: {
-        client_id: env['SAB_IMS_CLIENT_ID'],
-        client_secret: env['SAB_IMS_CLIENT_SECRET'],
-        org_id: env['SAB_IMS_ORG_ID'],
-      },
-      storeView: present(env['SAB_STORE_VIEW']) ? env['SAB_STORE_VIEW'] : undefined,
-      packs: present(env['SAB_PACKS']) ? env['SAB_PACKS'].split(',').map((p) => p.trim()) : undefined,
-      customerData:
-        oneOf('SAB_CUSTOMER_DATA', env['SAB_CUSTOMER_DATA'], ['true', 'false'], 'false') === 'true',
-      writes: oneOf('SAB_WRITES', env['SAB_WRITES'], ['true', 'false'], 'false') === 'true',
-      writesExperimental:
-        oneOf('SAB_WRITES_EXPERIMENTAL', env['SAB_WRITES_EXPERIMENTAL'], ['true', 'false'], 'false') ===
-        'true',
-      writeExtensions: present(env['SAB_WRITE_EXTENSIONS'])
-        ? env['SAB_WRITE_EXTENSIONS'].split(',').map((e) => e.trim())
-        : undefined,
-    }),
+      refs,
+    ),
   ];
 }
 
@@ -380,10 +462,12 @@ const REFERENCE_RE = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
 /** A secret must be a whole `${NAME}`; the message never repeats what was written instead. */
 function secret(where: string, v: unknown, env: Env, used: Set<string>): string | undefined {
   if (v === undefined) return undefined;
+  // A reference to the keychain is no secret, so it may be written in the file.
+  if (typeof v === 'string' && v.startsWith(KEYCHAIN_PREFIX)) return v;
   const name = typeof v === 'string' ? REFERENCE_RE.exec(v)?.[1] : undefined;
   if (name === undefined)
     throw new ConfigError(
-      `${where} must be a reference to an environment variable, such as \${STAGING_KEY}.`,
+      `${where} must be a reference to an environment variable, such as \${STAGING_KEY}, or to the keychain, such as ${KEYCHAIN_PREFIX}staging, never the secret itself.`,
     );
   used.add(name);
   if (!present(env[name])) throw new ConfigError(`${where} refers to ${name}, which is not set.`);
@@ -394,6 +478,7 @@ function fromFile(
   path: string,
   env: Env,
   used: Set<string>,
+  refs: References,
 ): Pick<Config, 'connections' | 'defaultConnection' | 'extensions'> {
   let raw: string;
   try {
@@ -453,7 +538,7 @@ function fromFile(
     for (const key of ['customer_data', 'writes', 'writes_experimental'])
       if (c[key] !== undefined && typeof c[key] !== 'boolean')
         throw new ConfigError(`${where}.${key} must be true or false.`);
-    return connectionFrom({
+    const draft: Draft = {
       name,
       at: (p) =>
         `${where}.${(oauthKeys as readonly string[]).includes(p) ? 'integration.' : /^(?:username|password)$/.test(p) ? 'admin.' : /^(?:client_id|client_secret|org_id)$/.test(p) ? 'ims.' : ''}${p}`,
@@ -480,7 +565,8 @@ function fromFile(
       writes: c['writes'] === true,
       writesExperimental: c['writes_experimental'] === true,
       writeExtensions: names(`${where}.write_extensions`, c['write_extensions'], 'ids of extensions'),
-    });
+    };
+    return connectionFrom(draft, refs);
   });
   if (connections.length === 0) throw new ConfigError('The file in SAB_CONFIG has no connections.');
   const named = text('default', root['default']);
@@ -499,18 +585,19 @@ export const writeLimitsFrom = (env: Env): Config['writeLimits'] => ({
   priceChangePct: int(env, 'SAB_WRITE_PRICE_CHANGE_PCT', DEFAULT_PRICE_CHANGE_PCT, 50),
 });
 
-export function loadConfig(env: Env): Config {
+export function loadConfig(env: Env, keychain: Keychain = new Keychain()): Config {
   const used = new Set<string>();
+  const refs: References = { keychain, items: new Map(), used: [] };
   const path = env['SAB_CONFIG'];
   let stores: Pick<Config, 'connections' | 'defaultConnection' | 'extensions'>;
   if (present(path)) {
     const both = CONNECTION_KEYS.filter((k) => present(env[k]));
-    stores = fromFile(path, env, used);
+    stores = fromFile(path, env, used, refs);
     const clash = both.filter((k) => !used.has(k));
     if (clash.length > 0)
       throw new ConfigError(`With SAB_CONFIG, the connections are in the file. Remove ${clash.join(', ')}.`);
   } else {
-    const connections = fromEnv(env);
+    const connections = fromEnv(env, refs);
     const extensions = present(env['SAB_EXTENSIONS'])
       ? env['SAB_EXTENSIONS']
           .split(',')
@@ -530,5 +617,6 @@ export function loadConfig(env: Env): Config {
     concurrency: int(env, 'SAB_CONCURRENCY', DEFAULT_CONCURRENCY, MAX_CONCURRENCY),
     writeLimits: writeLimitsFrom(env),
     logLevel: oneOf('SAB_LOG_LEVEL', env['SAB_LOG_LEVEL'], LOG_LEVELS, 'info'),
+    fromKeychain: refs.used,
   };
 }

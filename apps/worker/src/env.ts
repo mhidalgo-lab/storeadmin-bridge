@@ -15,6 +15,7 @@ import {
   DEFAULT_LIMITS,
   DEFAULT_PRICE_CHANGE_PCT,
   DEFAULT_WRITE_LIMIT,
+  KEYCHAIN_PREFIX,
   MAX_CONCURRENCY,
 } from '@storeadmin-bridge/core';
 import {
@@ -162,6 +163,15 @@ export function parseWorkerEnv(env: WorkerEnv): WorkerConfig {
   if (unknown.length > 0)
     throw new WorkerConfigError(
       `Unknown setting: ${unknown.join(', ')}. Valid for the Worker: ${WORKER_ENV_KEYS.join(', ')}.`,
+    );
+
+  const referring = names.filter((k) => {
+    const v = env[k];
+    return typeof v === 'string' && v.trim().startsWith(KEYCHAIN_PREFIX);
+  });
+  if (referring.length > 0)
+    throw new WorkerConfigError(
+      `${referring.join(', ')}: a Worker has no keychain. Give the value itself, as a secret of the Worker.`,
     );
 
   const allowedDomains = (text(env, 'SAB_ALLOWED_STORE_DOMAINS') ?? '')

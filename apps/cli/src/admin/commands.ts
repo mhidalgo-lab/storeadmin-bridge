@@ -7,7 +7,7 @@ import { describe } from '../extension/check.ts';
 import { BUNDLED, bundledFile, readText } from '../extension/load.ts';
 import { type FlagSpec, type Parsed, UsageError } from './args.ts';
 import { block, cell, oneLine, type Row, table } from './output.ts';
-import { askYes, readSecrets, type SecretField, type TtyLike } from './secret.ts';
+import { askYes, readSecrets, SECRET_FIELDS, type SecretField, type TtyLike } from './secret.ts';
 import { ApiFailure, type Transport } from './transport.ts';
 
 export interface Ctx {
@@ -135,16 +135,8 @@ async function confirmed(c: Ctx, question: string): Promise<boolean> {
 
 const SECRET_FLAGS: FlagSpec = { 'secret-env': 'string', 'secret-stdin': 'boolean' };
 const SECRETS: Record<string, readonly SecretField[]> = {
-  oauth: [
-    { name: 'consumerKey', label: 'Consumer key', suffix: '_CONSUMER_KEY' },
-    { name: 'consumerSecret', label: 'Consumer secret', suffix: '_CONSUMER_SECRET' },
-    { name: 'accessToken', label: 'Access token', suffix: '_ACCESS_TOKEN' },
-    { name: 'accessTokenSecret', label: 'Access token secret', suffix: '_ACCESS_TOKEN_SECRET' },
-  ],
-  bearer: [{ name: 'token', label: 'Bearer token', suffix: '' }],
-  admin: [{ name: 'password', label: 'Password', suffix: '' }],
-  ims: [{ name: 'clientSecret', label: 'Client secret', suffix: '' }],
-  'ims-app': [{ name: 'clientSecret', label: 'Client secret', suffix: '' }],
+  ...SECRET_FIELDS,
+  'ims-app': SECRET_FIELDS.ims,
 };
 /** Not secrets, but sealed with the secret, so they are given again with every new one. */
 const IMS_FLAGS: FlagSpec = { 'client-id': 'string', 'org-id': 'string' };

@@ -33,3 +33,6 @@ export class Secret {
     return REDACTED;
   }
 }
+
+/** A local setting with this prefix names a sign-in in the keychain of the system (ADR-0027). */
+export const KEYCHAIN_PREFIX: string = 'keychain:';

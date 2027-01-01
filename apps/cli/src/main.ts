@@ -28,6 +28,8 @@ Usage:
                               Sign in as an admin user whose store asks for a two-factor code
   storeadmin-bridge doctor [connection]
                               Check the connections and permissions, and say what to fix
+  storeadmin-bridge keychain <store|check|delete> <name>
+                              Keep the secrets of a store in the keychain of this system ("keychain help")
   storeadmin-bridge config <client>
                               What to add to an MCP client: ${CLIENTS.join(', ')}
   storeadmin-bridge extension <command>
@@ -62,6 +64,12 @@ export async function main(
     case 'login':
       if (argv.length > 2) break;
       return login(argv[1], { env, io });
+    case 'keychain': {
+      const { runKeychain } = await import('./keychain/command.ts');
+      const { Keychain } = await import('./keychain/keychain.ts');
+      const { out, err } = io;
+      return runKeychain(argv.slice(1), { env, out, err, stdin: io.stdin ?? process.stdin }, new Keychain());
+    }
     case 'doctor':
       if (argv.length > 2) break;
       return doctor(argv[1], { env, io });

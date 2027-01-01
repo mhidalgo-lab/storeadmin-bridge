@@ -46,7 +46,7 @@ export { offeredPrompts, PROMPTS, type PromptDefinition } from './prompts.ts';
 export { redact, redactValue } from './redact.ts';
 export * from './registry.ts';
 export { RESOURCES, type StaticResource } from './resources.ts';
-export { Secret } from './secret.ts';
+export { KEYCHAIN_PREFIX, Secret } from './secret.ts';
 export {
   type BuildServerOptions,
   buildChangingServer,
