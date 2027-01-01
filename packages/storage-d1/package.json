@@ -27,6 +27,6 @@
     "@storeadmin-bridge/storage": "workspace:*"
   },
   "devDependencies": {
-    "tsdown": "0.23.8"
+    "tsdown": "0.23.13"
   }
 }

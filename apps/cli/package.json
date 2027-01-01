@@ -60,8 +60,8 @@
     "@storeadmin-bridge/http-app": "workspace:*",
     "@storeadmin-bridge/storage": "workspace:*",
     "@storeadmin-bridge/storage-sqlite": "workspace:*",
-    "@types/node": "24.19.4",
-    "tsdown": "0.23.8"
+    "@types/node": "24.19.5",
+    "tsdown": "0.23.13"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.6.0",
