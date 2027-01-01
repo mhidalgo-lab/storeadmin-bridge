@@ -5,7 +5,7 @@
   "description": "Unofficial MCP server for Adobe Commerce and Magento Open Source stores",
   "license": "Apache-2.0",
   "author": "Matias Hidalgo",
-  "homepage": "https://github.com/mhidalgo-lab/storeadmin-bridge#readme",
+  "homepage": "https://mhidalgo-lab.github.io/storeadmin-bridge/",
   "bugs": {
     "url": "https://github.com/mhidalgo-lab/storeadmin-bridge/issues"
   },

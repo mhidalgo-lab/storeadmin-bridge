@@ -79,6 +79,8 @@ or store views, whether customer data is shown, and how many calls a day. Every 
 
 ## More
 
+- [Documentation site](https://mhidalgo-lab.github.io/storeadmin-bridge/): these documents with search, and a page for each
+  tool and command
 - [Configuration](docs/reference/configuration.md): every setting, pack and tool
 - [Changes with approval](docs/guide/writes.md)
 - [Adobe Commerce as a Cloud Service](docs/guide/cloud-service.md), experimental
