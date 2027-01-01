@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Packs the CLI, installs the tarball into a scratch directory and runs it: proves the published package works on
 // its own (bundled core, declared dependencies, bin entry, NOTICE, and the SDK of code extensions).
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -51,7 +51,11 @@ export default defineExtension({
     list_things: {
       title: 'List',
       description: 'Each marked line must not type check.',
-      input: { page: { type: 'integer' } },
+      input: {
+        page: { type: 'integer' },
+        // @ts-expect-error: a misspelled bound
+        text: { type: 'string', maxLenght: 5 },
+      },
       maxRequests: 1,
       storeScope: 'global',
       async run(input, store) {
@@ -80,6 +84,19 @@ export default defineExtension({
     execFileSync(bin, ['extension', 'test', join(folder, 'extension.ts'), '--run-code'], {
       stdio: 'inherit',
     });
+  // What `npm init -y` writes: Node reads a .ts file there as CommonJS, and says what to do. A .mts file loads.
+  const commonjs = join(work, 'commonjs');
+  cpSync(example, commonjs, { recursive: true });
+  writeFileSync(join(commonjs, 'package.json'), '{"name":"sab-commonjs","type":"commonjs"}');
+  cpSync(join(commonjs, 'extension.ts'), join(commonjs, 'extension.mts'));
+  const refused = spawnSync(bin, ['extension', 'test', join(commonjs, 'extension.ts'), '--run-code'], {
+    encoding: 'utf8',
+  });
+  if (refused.status === 0 || !refused.stderr.includes('name it .mts'))
+    throw new Error('a CommonJS folder gives no clear message');
+  execFileSync(bin, ['extension', 'test', join(commonjs, 'extension.mts'), '--run-code'], {
+    stdio: 'inherit',
+  });
   console.log(`check-package: OK (storeadmin-bridge ${version})`);
 } finally {
   rmSync(work, { recursive: true, force: true });

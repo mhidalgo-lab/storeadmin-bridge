@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // A reference code extension (ADR-0024) for Magento Open Source with its inventory modules: which products, of one
-// category or of all, have no stock, and disabling one of them. A manifest cannot do this, because it takes two reads and comparing them.
+// category or of all, have no stock to sell from, and disabling one of them. A manifest cannot do this, because it takes two reads and comparing them.
 // See docs/guide/code-extensions.md.
 import { defineExtension, type Row, type Store } from 'storeadmin-bridge/sdk';
 
@@ -9,9 +9,16 @@ const TYPES = ['simple', 'virtual', 'downloadable'];
 const PAGE_SIZE = 50;
 const SOURCE_PAGES = 3;
 
-/** The quantity of each SKU in the sources that are in stock for it. A SKU without a source is not in the map. */
-async function stockOf(store: Store<'source_items'>, skus: string[]): Promise<Map<string, number>> {
-  const stock = new Map<string, number>();
+/** `here` counts in sources that are marked in stock for the SKU, `elsewhere` in those marked out of stock. */
+interface Stock {
+  readonly here: number;
+  readonly elsewhere: number;
+}
+const NONE: Stock = { here: 0, elsewhere: 0 };
+
+/** The quantity of each SKU by how its sources are marked. A SKU without a source is not in the map. */
+async function stockOf(store: Store<'source_items'>, skus: string[]): Promise<Map<string, Stock>> {
+  const stock = new Map<string, Stock>();
   for (let page = 1; skus.length > 0; page++) {
     const { rows, hasMore } = await store.read('source_items', {
       filters: [{ field: 'sku', condition: 'in', value: skus }],
@@ -19,8 +26,14 @@ async function stockOf(store: Store<'source_items'>, skus: string[]): Promise<Ma
       page,
     });
     for (const row of rows) {
-      const here = Number(row['status']) === 1 ? Number(row['quantity']) : 0;
-      stock.set(String(row['sku']), (stock.get(String(row['sku'])) ?? 0) + here);
+      const sku = String(row['sku']);
+      const so = stock.get(sku) ?? NONE;
+      const quantity = Number(row['quantity']);
+      const inStock = Number(row['status']) === 1;
+      stock.set(sku, {
+        here: so.here + (inStock ? quantity : 0),
+        elsewhere: so.elsewhere + (inStock ? 0 : quantity),
+      });
     }
     if (!hasMore) break;
     // Rows that were not read could make a product look empty.
@@ -60,7 +73,7 @@ export default defineExtension({
     list_products: {
       title: 'Products without stock',
       description:
-        'Lists the enabled products, of one category or of all, that have no quantity in any inventory source. Reads 50 products a page; ask for the next one with page. Not the salable quantity: open orders are not subtracted.',
+        'Lists the enabled products, of one category or of all, that have no quantity in an inventory source that is marked in stock. A source marked out of stock can still hold units. Reads 50 products a page; ask for the next one with page. Not the salable quantity: open orders are not subtracted.',
       input: {
         category_id: {
           type: 'integer',
@@ -96,10 +109,10 @@ export default defineExtension({
         const stock = await stockOf(store, asked);
         const empty = products.rows.filter((row) => {
           const sku = String(row['sku']);
-          return !sku.includes(',') && (stock.get(sku) ?? 0) <= 0;
+          return !sku.includes(',') && (stock.get(sku) ?? NONE).here <= 0;
         });
         return {
-          summary: `${empty.length} of ${asked.length} enabled products on page ${page} have no stock.`,
+          summary: `${empty.length} of ${asked.length} enabled products on page ${page} have no quantity in a source marked in stock.`,
           notes: [
             ...(asked.length < skus.length ? ['Products with a comma in their SKU were not checked.'] : []),
             ...(products.hasMore ? [`There are more products: ask for page ${page + 1}.`] : []),
@@ -117,7 +130,7 @@ export default defineExtension({
     disable_product: {
       title: 'Disable a product without stock',
       description:
-        'Disables one product that has no quantity in any inventory source, so that shoppers no longer see it. Refuses a product with stock; to disable one anyway use update_product.',
+        'Disables one product that has no quantity in an inventory source marked in stock, so that shoppers no longer see it. Units in sources marked out of stock do not count. Refuses a product with stock; to disable one anyway use update_product.',
       input: { sku: { type: 'string', maxLength: 64, description: 'Exact SKU' } },
       reads: {
         products: { fields: ['sku', 'name', 'status', 'type_id'] },
@@ -128,7 +141,11 @@ export default defineExtension({
       write: {
         operation: 'save_product',
         scope: 'all',
-        shows: { name: 'Name', quantity: 'Quantity in all sources' },
+        shows: {
+          name: 'Name',
+          quantity: 'Quantity in sources marked in stock',
+          elsewhere: 'Quantity in sources marked out of stock',
+        },
       },
       async plan(input, store) {
         if (input.sku.includes(',')) return store.fail('A SKU with a comma cannot be checked.');
@@ -141,13 +158,13 @@ export default defineExtension({
           return store.fail('This type of product has no stock of its own.');
         if (Number(product['status']) === 2) return store.fail('This product is disabled already.');
         const sku = String(product['sku']);
-        const quantity = (await stockOf(store, [sku])).get(sku) ?? 0;
-        if (quantity > 0) return store.fail(`This product has stock: ${quantity}.`);
+        const { here, elsewhere } = (await stockOf(store, [sku])).get(sku) ?? NONE;
+        if (here > 0) return store.fail(`This product has ${here} in sources marked in stock.`);
         return {
           params: { sku },
           body: { product: { sku, status: 2 } },
           before: { 'product.status': product['status'] ?? null },
-          shows: { name: product['name'] ?? null, quantity },
+          shows: { name: product['name'] ?? null, quantity: here, elsewhere },
         };
       },
     },

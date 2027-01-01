@@ -18,7 +18,7 @@ cases:
         total_count: 3
     expect:
       rows: 2
-      shows: ['2 of 3 enabled products', TEE-1, CAP-1]
+      shows: ['2 of 3 enabled products on page 1 have no quantity', TEE-1, CAP-1]
       hides: [MUG-1]
 
   - name: a category without products
@@ -37,7 +37,10 @@ cases:
       source_items: { items: [{ sku: TEE-1, quantity: 0, status: 1 }], total_count: 1 }
       save_product: { sku: TEE-1 }
     expect:
-      shows: ['product.status: 1 -> 2', 'Quantity in all sources (from the extension): 0']
+      shows:
+        - 'product.status: 1 -> 2'
+        - 'Quantity in sources marked in stock (from the extension): 0'
+        - 'Quantity in sources marked out of stock (from the extension): 0'
       request:
         method: PUT
         path: /V1/products/TEE-1
@@ -52,4 +55,21 @@ cases:
       source_items: { items: [{ sku: MUG-1, quantity: 4, status: 1 }], total_count: 1 }
     expect:
       error: SAB_INPUT_INVALID
-      shows: ['This product has stock: 4']
+      shows: ['This product has 4 in sources marked in stock']
+
+  - name: units in a source marked out of stock are said
+    tool: disable_product
+    args: { sku: CAP-1 }
+    answers:
+      products: { items: [{ sku: CAP-1, name: Cap, status: 1, type_id: simple }], total_count: 1 }
+      source_items: { items: [{ sku: CAP-1, quantity: 9, status: 0 }], total_count: 1 }
+      save_product: { sku: CAP-1 }
+    expect:
+      shows:
+        - 'Quantity in sources marked in stock (from the extension): 0'
+        - 'Quantity in sources marked out of stock (from the extension): 9'
+      request:
+        method: PUT
+        path: /V1/products/CAP-1
+        scope: all
+        body: { product: { sku: CAP-1, status: 2 } }

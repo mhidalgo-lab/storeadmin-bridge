@@ -82,6 +82,19 @@ type ValueOf<A> = A extends { readonly type: 'enum'; readonly values: infer V ex
         ? readonly string[]
         : string;
 
+/** The keys of the kinds of argument whose `type` is this one. */
+type KeysFor<T, A = Argument> = A extends { readonly type: infer U }
+  ? T extends U
+    ? keyof A
+    : never
+  : never;
+/** A key that the argument's type does not have, such as a misspelled bound, is an error. */
+type Known<I> = {
+  readonly [K in keyof I]: {
+    readonly [P in Exclude<keyof I[K], I[K] extends { readonly type: infer T } ? KeysFor<T> : never>]: never;
+  };
+};
+
 /** The type of `input`, from the declared arguments. */
 export type Input<I> = {
   readonly [K in keyof I as I[K] extends { readonly optional: true } ? never : K]: ValueOf<I[K]>;
@@ -184,7 +197,7 @@ export interface Tool<I, Operations extends string = string> {
   readonly title: string;
   readonly description: string;
   /** `{}` for a tool without arguments. */
-  readonly input: I;
+  readonly input: I & NoInfer<Known<I>>;
   /** The operations that the function reads, with the fields it gets of each. */
   readonly reads?: {
     readonly [K in Operations]?: {
