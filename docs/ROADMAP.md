@@ -24,7 +24,7 @@
 | **8** | Cloud Service (SaaS) | Connect Adobe Commerce as a Cloud Service stores. Built from the documentation, marked experimental until checked on a real tenant | v0.8, experimental |
 | **9** | Opt-in writes | Order comments, shipments, stock, price and content changes: previewed, approved, audited; also from extensions | v0.9 |
 | **10** | Code extensions, power features | TypeScript extensions for multi-call logic; cache, deep links, doctor, keychain, telemetry | v0.10 |
-| **11** | Hardening + launch | Threat-model review, external review, docs site, support policy | **v1.0** |
+| **11** | Hardening + launch | Threat-model review, external review, docs site, support policy | v0.11, then **v1.0** |
 
 ```mermaid
 flowchart LR
@@ -52,9 +52,10 @@ Phase 8 blocks nothing: without a SaaS tenant it ships as experimental, or waits
 
 ## Task index
 
-Phases 0 to 10 are released. One item of them is open: trying real clients against a server on the internet (P6-03).
+Phases 0 to 10 are released. Phase 11 ships as 0.11.0; 1.0.0 waits for the external security review (P11-02). Open from before: trying
+real clients against a server on the internet (P6-03).
 
-Phases 0 to 10 have task files. Later phases get theirs when they start, so they can use what was learned.
+Every phase has task files.
 
 ### Phase 0: Foundations and spikes
 
@@ -189,10 +190,10 @@ Phases 0 to 10 have task files. Later phases get theirs when they start, so they
 
 | ID | Task | Priority | Depends on |
 |---|---|---|---|
-| P11-01 | Threat-model final review, with extensions as their own section | high | P10-06 |
-| P11-02 | External security review | high | P11-01 |
-| P11-03 | Docs site, support and deprecation policy, extension format compatibility promise | medium | P10-06 |
-| P11-04 | Launch checklist and 1.0.0 | high | P11-02, P11-03 |
+| P11-01 | [Threat-model final review, with extensions as their own section](tasks/phase-11/P11-01-threat-model-review.md) | high | P10-06 |
+| P11-02 | [External security review](tasks/phase-11/P11-02-external-review.md) | high | P11-01 |
+| P11-03 | [Docs site, support and deprecation policy, extension format compatibility promise](tasks/phase-11/P11-03-site-and-policy.md) | medium | P10-06 |
+| P11-04 | [Launch checklist, 0.11.0 and 1.0.0](tasks/phase-11/P11-04-launch.md) | high | P11-02, P11-03 |
 
 ## Non-goals
 
