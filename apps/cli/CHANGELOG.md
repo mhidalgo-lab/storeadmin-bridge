@@ -1,5 +1,49 @@
 # storeadmin-bridge
 
+## 0.10.0
+
+### Minor Changes
+
+- f037a5b: Links to records in the Admin: set `SAB_STORE_ADMIN_URL` (`store_admin_url` in a file), or on the team server the address of a
+  workspace (owner only; `--store-admin-url`, panel, admin API). Off until then. The database gets a migration.
+- a5b96b9: Code extensions on the team server and on Cloudflare. `serve` loads them from `SAB_CODE_EXTENSIONS`, and
+  `pnpm cf:setup --code-extensions` compiles them into the Worker. A new declaration pauses an extension in a workspace until an
+  admin accepts it. Their code is not contained: it has all the rights of the server.
+- ac91ff6: Code extensions (ADR-0024): name a TypeScript or JavaScript module in `code_extensions`, or by its full path in `SAB_CODE_EXTENSIONS`, and its tools run in the stdio server. Write it with `storeadmin-bridge/sdk`. A person still approves every change. The code is not sandboxed: it can do everything the server can. `extension check` and `extension test` take a module with `--run-code`.
+  
+  Control characters from U+0080 to U+009F in an argument that goes into a path, a parameter or a search are refused now, for every tool.
+- aa90634: Move the configuration of a team server: `admin config export` writes people, stores, workspaces, grants and manifest
+  extensions to a file without any secret, and `admin config import` merges it into another server (owners only, admin API too).
+  An import is a dry run until `--apply --plan <digest>`, and what widens access needs `--allow-switches` or
+  `--allow-wider-access`.
+- d174dd5: Secrets of a store can be kept in the keychain of your system (`keychain store`, then `keychain:<name>` in the
+  configuration), bound to the address of the store. `doctor --clients` checks the configuration files of MCP clients,
+  `doctor --server <url>` checks a team server, and `doctor` says why a tool is not offered. `config` also knows Windsurf,
+  GitHub Copilot CLI and Zed, and prints the form for a team server with `--remote`.
+- a0c5a5e: Experimental MCP Tasks, off by default (`SAB_TASKS`), over stdio and `serve`: for a client that asks, reports and the reading
+  tools of code extensions answer at once with a task, which it polls or cancels. Tasks and their results are kept in memory
+  only. Not on the Worker.
+  
+  New error codes record why work was stopped: `SAB_CALL_CANCELLED`, `SAB_CALL_STOPPED` and `SAB_ACCESS_ENDED`. A plain
+  call whose client goes away on `serve` is now recorded as cancelled, not as a time limit.
+- f037a5b: `SAB_CACHE=true` keeps answers that change rarely (websites and store views, categories, attributes, stock sources, group names)
+  for up to 10 minutes, per credential, on stdio, `serve` and the Worker. An answer that used it says so. Off by default.
+- d2e2d4f: Team server: only an owner can raise, lift or remove a quota, of a workspace or of one person. Admins can still set and lower
+  them. Removing someone's access and giving it again keeps their own quotas and what they had used.
+- 77442e7: Team server: optional quotas for each person, tool calls and requests to the store a day and a month (`--calls-per-day` and others,
+  `admin workspace usage`, `SAB_QUOTA_EXCEEDED`). Optional OpenTelemetry about the server itself (`SAB_OTEL`, off by default), over
+  stdio, `serve` and the Worker.
+- 1aac804: `config vscode` and the connect page give the configuration that VS Code reads from February 2027 on. A store on this computer with
+  `http` is refused at the start when Node would send its credential through a proxy of the environment.
+
+### Patch Changes
+
+- Dependency updates since 0.9.0:
+  
+  - `smol-toml` 1.9.1: new
+- 1aac804: `serve` stops within 10 seconds also when the telemetry collector does not answer. An import says when it lifts somebody out of
+  quotas that the workspace may get later, and then needs `--allow-wider-access`.
+
 ## 0.9.0
 
 ### Minor Changes
