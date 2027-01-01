@@ -9,17 +9,21 @@
 import { assuranceWarnings, KeyError, type Keyring, loadKeyring } from '@storeadmin-bridge/auth';
 import {
   createLogger,
+  createOtlpExporter,
   type Logger,
+  newTelemetryTally,
   noRedirects,
   redact,
   systemClock,
+  type TelemetrySettings,
+  type TelemetrySource,
   webCryptoRandom,
 } from '@storeadmin-bridge/core';
 import { type AppDeps, createApp } from '@storeadmin-bridge/http-app';
 import { type D1DriverOptions, openD1Storage } from '@storeadmin-bridge/storage-d1';
 import { BUNDLED_EXTENSIONS } from './bundled-extensions.ts';
 import { parseWorkerEnv, type WorkerConfig, WorkerConfigError, type WorkerEnv } from './env.ts';
-import { gateOptions } from './plans.ts';
+import { gateOptions, optionalShares } from './plans.ts';
 
 export interface WorkerRuntime {
   readonly config: WorkerConfig;
@@ -36,6 +40,45 @@ export interface BootOptions {
   readonly onUsage?: D1DriverOptions['onUsage'];
   readonly logger?: Logger;
   readonly clock?: AppDeps['clock'];
+  /** Reaches the OTLP endpoint. */
+  readonly telemetryFetch?: AppDeps['fetch'];
+}
+
+/**
+ * Self-monitoring on Workers (ADR-0029): a new exporter for each call, so nothing recorded outlives its request; the
+ * isolate keeps only counters (what was dropped). Delta temporality, sent with `waitUntil`.
+ */
+function requestTelemetry(
+  settings: TelemetrySettings,
+  host: { fetch: AppDeps['fetch']; clock: AppDeps['clock']; logger: Logger },
+): TelemetrySource {
+  const tally = newTelemetryTally();
+  return {
+    scope() {
+      const exporter = createOtlpExporter({
+        ...host,
+        settings,
+        tally,
+        random: webCryptoRandom,
+        host: 'worker',
+        temporality: 'delta',
+      });
+      return { observer: exporter.observer, done: () => exporter.flush() };
+    },
+  };
+}
+
+/** The settings with the signals this plan has room for; says which are not sent. */
+function fitted(config: WorkerConfig, logger: Logger): TelemetrySettings | undefined {
+  const settings = config.telemetry;
+  if (settings === undefined) return undefined;
+  const { telemetrySignals } = optionalShares(config.plan, settings.signals);
+  const unsent = settings.signals.filter((s) => !telemetrySignals.includes(s));
+  if (unsent.length > 0)
+    logger.warn(
+      `SAB_PLAN=${config.plan.name} has room for ${telemetrySignals.length} telemetry exports per request: ${unsent.join(', ')} not sent`,
+    );
+  return { ...settings, signals: telemetrySignals };
 }
 
 export async function bootRuntime(env: WorkerEnv, options: BootOptions = {}): Promise<WorkerRuntime> {
@@ -58,6 +101,8 @@ export async function bootRuntime(env: WorkerEnv, options: BootOptions = {}): Pr
   await storage.migrate();
 
   let warnedNoAddress = false;
+  const telemetry = fitted(config, logger);
+  const clock = options.clock ?? systemClock;
   const deps: AppDeps = {
     storage,
     keyring,
@@ -68,7 +113,16 @@ export async function bootRuntime(env: WorkerEnv, options: BootOptions = {}): Pr
     ...(options.clientMetadataFetch === undefined
       ? {}
       : { clientMetadataFetch: options.clientMetadataFetch }),
-    clock: options.clock ?? systemClock,
+    clock,
+    ...(telemetry === undefined
+      ? {}
+      : {
+          telemetry: requestTelemetry(telemetry, {
+            fetch: options.telemetryFetch ?? noRedirects(fetch),
+            clock,
+            logger,
+          }),
+        }),
     random: webCryptoRandom,
     logger,
     bundledExtensions: BUNDLED_EXTENSIONS,

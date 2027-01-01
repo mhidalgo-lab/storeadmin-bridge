@@ -2,7 +2,7 @@
 // Presets of `SAB_PLAN` (ADR-0018). One tool call is one invocation, and on the Free plan it may make 50 subrequests,
 // requests to a store and calls to D1 counted together. The preset picks a call budget whose heaviest invocation still
 // fits.
-import { DEFAULT_LIMITS, type Limits } from '@storeadmin-bridge/core';
+import { DEFAULT_LIMITS, type Limits, type TelemetrySignal } from '@storeadmin-bridge/core';
 import type { AppConfig, AppDeps } from '@storeadmin-bridge/http-app';
 
 export type PlanName = 'free' | 'paid';
@@ -19,6 +19,8 @@ export const D1_COST = Object.freeze({
   perStart: 2,
   /** A tool call that sends nothing to the store, on a token not seen for a minute, with one extension to read. */
   perCall: 9,
+  /** A call on a grant with a quota (ADR-0028): the charge. Its settlement goes in the batch of the audit row. */
+  perQuota: 1,
   /** Every request to the store: its slots taken and given back, with the pause when the store asks for one. */
   perStoreRequest: 2,
   /** Every time no slot is free, for a store request or for a sign-in. */
@@ -59,7 +61,7 @@ function signIn(gate: PlanGate, turns: number): number {
 
 /** The most subrequests one invocation can make, on a cold isolate: a tool call at its budget, or a look at the store. */
 export function heaviestCall(plan: PlanName, callBudget: number, gate: PlanGate): number {
-  const start = D1_COST.perStart + D1_COST.perCall;
+  const start = D1_COST.perStart + D1_COST.perCall + D1_COST.perQuota;
   const call = callBudget * PER_REQUEST + waiting(gate);
   // Its requests, the password it may be the one to send, and the write of what was found.
   const look = LOOK_REQUESTS[plan] * PER_REQUEST + 1 + 1 + waiting(gate);
@@ -90,6 +92,31 @@ export function derivedWriteCost(plan: PlanName, gate: PlanGate): number {
   return cost;
 }
 
+/**
+ * Subrequests no tool call can reach, on the largest budget and the dearest write: for work that may be left out
+ * (ADR-0029). It draws on the reserve: this work comes after everything a call needs, so running out only loses it.
+ */
+export function spareSubrequests(plan: PlanName, gate: PlanGate): number {
+  const call = heaviestCall(plan, plan === 'free' ? derivedCallBudget(plan, gate) : MOST_CALL_BUDGET, gate);
+  const write = heaviestCall(plan, derivedWriteCost(plan, gate), gate) + D1_COST.perWrite;
+  return SUBREQUESTS[plan] - Math.max(call, write);
+}
+
+/** Telemetry is sent in this order while there is room. */
+const SIGNAL_PRIORITY: readonly TelemetrySignal[] = ['traces', 'metrics', 'logs'];
+
+/**
+ * How the optional work of one invocation shares the spare subrequests. Telemetry is served first, one export per
+ * signal; `left` is for what else may be left out, such as a shared cache.
+ */
+export function optionalShares(
+  plan: Pick<PlanPreset, 'spareSubrequests'>,
+  signals: readonly TelemetrySignal[] = [],
+): { readonly telemetrySignals: readonly TelemetrySignal[]; readonly left: number } {
+  const sent = SIGNAL_PRIORITY.filter((s) => signals.includes(s)).slice(0, plan.spareSubrequests);
+  return { telemetrySignals: sent, left: plan.spareSubrequests - sent.length };
+}
+
 export interface PlanPreset {
   readonly name: PlanName;
   /** Default and most of `SAB_CALL_BUDGET`. Tools that need more requests are not offered. */
@@ -97,6 +124,8 @@ export interface PlanPreset {
   readonly maxCallBudget: number;
   /** The most a write tool may declare and still be offered. */
   readonly writeToolCost: number;
+  /** Subrequests of one invocation that no call can reach: shared with `optionalShares`. */
+  readonly spareSubrequests: number;
   /** Waiting for a slot. */
   readonly gate: PlanGate;
   /** Most bytes of one answer of a store. Reading JSON costs CPU, and Free has 10 ms. */
@@ -115,6 +144,7 @@ export const PLANS: Readonly<Record<PlanName, PlanPreset>> = Object.freeze({
     callBudget: derivedCallBudget('free', FREE_GATE),
     maxCallBudget: derivedCallBudget('free', FREE_GATE),
     writeToolCost: derivedWriteCost('free', FREE_GATE),
+    spareSubrequests: spareSubrequests('free', FREE_GATE),
     gate: FREE_GATE,
     responseBytes: FREE_BYTES,
     // The list of endpoints is megabytes of JSON.
@@ -125,6 +155,7 @@ export const PLANS: Readonly<Record<PlanName, PlanPreset>> = Object.freeze({
     callBudget: DEFAULT_LIMITS.callBudget,
     maxCallBudget: derivedCallBudget('paid', PAID_GATE),
     writeToolCost: derivedWriteCost('paid', PAID_GATE),
+    spareSubrequests: spareSubrequests('paid', PAID_GATE),
     gate: PAID_GATE,
     responseBytes: DEFAULT_LIMITS.maxResponseBytes,
   },
