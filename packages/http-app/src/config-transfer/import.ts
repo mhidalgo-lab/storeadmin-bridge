@@ -366,6 +366,8 @@ export async function planImport(input: PlanInput): Promise<Planned> {
   const said = new Map<string, string[]>();
   /** `from>to` of the reviews that are in an item already; `>to` is the whole of a version. */
   const reviews = new Set<string>();
+  /** Versions whose every text is in their item. */
+  const whole = new Set<string>();
   for (const e of doc.extensions) {
     const name = `${e.id} ${e.version}`;
     const reviewed = await installable(e.id, e.manifest);
@@ -400,7 +402,8 @@ export async function planImport(input: PlanInput): Promise<Planned> {
       reviews.add(`>${e.digest}`);
       wider.push(`extension ${name}: installed`);
       needsFlags(`extension ${name}`, risks(undefined, reviewed));
-      details.push(`title: ${title}`, e.digest, ...reviewLines(reviewed));
+      whole.add(e.digest);
+      details.push(e.digest, ...reviewLines(reviewed));
       item('extension', name, 'create', details);
     }
   }
@@ -451,26 +454,37 @@ export async function planImport(input: PlanInput): Promise<Planned> {
     state.versions.find((v) => v.digest === digest)?.version ??
     parsed.get(digest)?.extension.manifest.version;
 
-  /** The extensions of the file that can be on here, code among them. */
+  /**
+   * The extensions of the file that can be on here, code among them. Of one that cannot, what only tightens still
+   * counts: changes are switched off on the version that is there.
+   */
   function usable(w: FileWorkspace, workspaceId: string | undefined): Pin[] {
-    const manifests = w.extensions.filter((p) => {
-      if (installed.has(p.digest) && !code.isCode(p.digest)) return true;
-      missing.push(`extension ${p.id} of workspace ${w.slug}: not installed, so not switched on`);
-      return false;
-    });
-    const deployed = w.codeExtensions.filter((p) => {
-      const on = state.pins.find((x) => x.workspaceId === workspaceId && x.extensionId === p.id);
+    const there = (id: string) =>
+      state.pins.find((x) => x.workspaceId === workspaceId && x.extensionId === id);
+    const pins: Pin[] = [];
+    const left = (p: Pin, what: string) => {
+      const on = there(p.id);
+      const off = !p.writes && on?.writes === true;
+      if (off) pins.push({ id: p.id, digest: on.digest, writes: false });
+      missing.push(
+        `${what}, so not switched on${off ? '; its changes are switched off here, as the file says' : ''}`,
+      );
+    };
+    for (const p of w.extensions)
+      if (installed.has(p.digest) && !code.isCode(p.digest)) pins.push(p);
+      else left(p, `extension ${p.id} of workspace ${w.slug}: not installed`);
+    for (const p of w.codeExtensions) {
+      const on = there(p.id);
       // Accepting another declaration, which also ends a pause, is done where the difference is shown.
       const why =
         unavailable.get(`${p.id} ${p.digest}`) ??
         (on !== undefined && on.digest !== p.digest
           ? 'another declaration is accepted there: accept the deployed one yourself (workspace extension update)'
           : undefined);
-      if (why === undefined) return true;
-      missing.push(`code extension ${p.id} of workspace ${w.slug} (${p.digest}): ${why}, so not switched on`);
-      return false;
-    });
-    return [...manifests, ...deployed];
+      if (why === undefined) pins.push(p);
+      else left(p, `code extension ${p.id} of workspace ${w.slug} (${p.digest}): ${why}`);
+    }
+    return pins;
   }
 
   /** The tools a version has or would have: of code also when it is paused, since its names stay taken. */
@@ -583,13 +597,14 @@ export async function planImport(input: PlanInput): Promise<Planned> {
           from === undefined ? `${version}` : `${from.extension.manifest.version} -> ${version}`;
         if (!reviews.has(key)) {
           reviews.add(key);
-          said
-            .get(pin.digest)
-            ?.push(
-              ...(from === undefined
-                ? reviewLines(to)
-                : [`changes from ${from.extension.manifest.version}:`, ...changeLines(from, to)]),
-            );
+          const into = said.get(pin.digest);
+          if (from !== undefined)
+            into?.push(`changes from ${from.extension.manifest.version}:`, ...changeLines(from, to));
+          // A difference names what changed; the texts themselves are read in the version as it is.
+          if (!whole.has(pin.digest)) {
+            whole.add(pin.digest);
+            into?.push(...(from === undefined ? [] : ['as it is then:']), ...reviewLines(to));
+          }
           needsFlags(`extension ${pin.id} ${versions}`, risks(from, to));
         }
         lines = [

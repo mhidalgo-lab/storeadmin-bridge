@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // What a manifest of a configuration file can do, said in the plan (ADR-0031): an owner who imports it installs it, so
 // they read what installing shows, from the same code (`admin/extensions.ts`, `admin/diff.ts`).
-import { type CodeExtension, type Extension, parseCodeExtension, servedName } from '@storeadmin-bridge/core';
+import {
+  type CodeExtension,
+  type Extension,
+  type Manifest,
+  parseCodeExtension,
+  servedName,
+} from '@storeadmin-bridge/core';
 import { CODE_WARNING, codeToolViews } from '../admin/code.ts';
-import { describeWrite, diffExtensions, type ToolView, toolViews } from '../admin/diff.ts';
+import { describeWrite, diffExtensions, requestOf, type ToolView, toolViews } from '../admin/diff.ts';
 import { ApiError } from '../admin/errors.ts';
 import { accepted } from '../admin/extensions.ts';
 import { ConfigFileError } from './format.ts';
@@ -27,6 +33,18 @@ export async function installable(id: string, manifest: string): Promise<Reviewe
 const list = (items: readonly string[]): string => items.join(', ');
 const toolNames = (names: readonly string[]): string[] => [...new Set(names)];
 
+// Every text of a version that can reach the model or a person is printed: an instruction can hide in any of them.
+// A test puts a mark in each and looks for all of them.
+
+type Argument = ToolView['arguments'][number];
+
+const argumentLine = (a: Argument): string =>
+  `  argument ${a.name} (${a.required ? 'required' : 'optional'}${
+    a.sentAs === undefined ? '' : `, sent as ${a.sentAs}`
+  }): ${[a.values === undefined ? undefined : `one of ${list(a.values)}`, a.description]
+    .filter((x) => x !== undefined)
+    .join('; ')}`;
+
 const toolLines = (tools: readonly ToolView[]): string[] =>
   tools.flatMap((t) => [
     t.write === undefined
@@ -34,17 +52,51 @@ const toolLines = (tools: readonly ToolView[]): string[] =>
           t.personalData.length === 0 ? '' : `; customer data: ${list(t.personalData)}`
         }; store scope ${t.storeScope}`
       : `tool ${t.name}: CHANGES the store: ${describeWrite(t.write)}`,
+    `  title: ${t.title}`,
     `  the model reads: ${t.description}`,
+    ...t.arguments.map(argumentLine),
+    ...(t.write?.before === undefined || t.write.before.compare.length === 0
+      ? []
+      : [`  compares ${list(t.write.before.compare)}`]),
   ]);
+
+/** The head of a manifest or a declaration, and what its operations say beyond what a tool shows. */
+function declarationLines(d: Pick<Manifest, 'title' | 'requires' | 'platforms' | 'operations'>): string[] {
+  const about = (what: string, text: string | undefined) =>
+    text === undefined ? [] : [`  ${what}: ${text}`];
+  return [
+    `title: ${d.title}`,
+    ...(d.requires === undefined ? [] : [`requires modules: ${list(d.requires.modules)}`]),
+    ...(d.platforms === undefined ? [] : [`works on: ${list(d.platforms)}`]),
+    ...Object.entries(d.operations).flatMap(([name, op]) => [
+      `operation ${name}: ${requestOf(op)}`,
+      ...Object.entries(op.params ?? {}).flatMap(([param, p]) =>
+        about(`parameter ${param}`, 'use' in p ? undefined : p.description),
+      ),
+      ...Object.entries(('rest' in op ? op.body : undefined) ?? {}).flatMap(([key, f]) =>
+        about(`key ${key}`, 'value' in f ? undefined : f.description),
+      ),
+      ...about('sorted by', 'rest' in op && op.sort !== undefined ? list(op.sort) : undefined),
+      ...about('the rows are in', op.answer?.rows),
+      ...about('the total is in', op.answer?.total),
+      ...about('a failure is read from', op.answer?.error),
+    ]),
+  ];
+}
 
 /** Every tool with its request and fields, and every warning of the review. */
 export function reviewLines({ extension, warnings }: Reviewed): string[] {
   const { manifest: m } = extension;
   const lookups = Object.entries(m.lookups ?? {}).map(([field, l]) => {
     const op = m.operations[l.operation];
-    return `labels of ${field}: ${op === undefined ? l.operation : 'rest' in op ? op.rest : op.graphql}`;
+    return `labels of ${field}: ${op === undefined ? l.operation : requestOf(op)} (${l.label} for each ${l.key})`;
   });
-  return [...toolLines(toolViews(m)), ...lookups, ...warnings.map((w) => `warning: ${w}`)];
+  return [
+    ...declarationLines(m),
+    ...toolLines(toolViews(m)),
+    ...lookups,
+    ...warnings.map((w) => `warning: ${w}`),
+  ];
 }
 
 /**
@@ -65,7 +117,12 @@ export async function codeReview(
   const tools = codeToolViews(extension.declaration);
   const warnings = await declarationWarnings(extension);
   return {
-    lines: [CODE_WARNING, ...toolLines(tools), ...warnings.map((w) => `warning: ${w}`)],
+    lines: [
+      CODE_WARNING,
+      ...declarationLines(extension.declaration),
+      ...toolLines(tools),
+      ...warnings.map((w) => `warning: ${w}`),
+    ],
     writes: tools.filter((t) => t.write !== undefined).map((t) => t.name),
     personal: warnings.filter((w) => w.endsWith('may be personal data')),
   };

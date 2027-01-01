@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // A configuration moves from one server to another (ADR-0031): what the file holds and never holds, what an import
 // changes and refuses, and that a hostile file changes nothing.
-import type { CodeExtension } from '@storeadmin-bridge/core';
+import { type CodeExtension, parseCodeExtension } from '@storeadmin-bridge/core';
 import type { GrantQuotaSettings } from '@storeadmin-bridge/storage';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CLAIMS } from '../../core/test/harness/extension.ts';
@@ -606,6 +606,237 @@ tools:
     const res = await dry(t, file, { update: true });
     expect(res.status, res.text).toBe(422);
     expect(res.body.error.message).toMatch(/tools of "acme" cannot be offered next to what it has/);
+  });
+});
+
+describe('every text of an extension', () => {
+  // A mark in each text, and in each name, that a model or a person can be given.
+  const SHAPED = `apiVersion: storeadmin-bridge/v1
+id: marks
+version: 1.0.0
+title: mark01 (unofficial)
+requires: { modules: [Acme_Mark02] }
+platforms: [self-managed]
+operations:
+  mark03:
+    rest: GET /V1/mark04/{mark05}
+    params:
+      mark05: { type: integer, description: mark06 }
+    answer: { error: mark11.error }
+  mark12:
+    rest: GET /V1/mark13
+    params:
+      mark07: { enum: [mark08], in: query, optional: true, argument: mark09, description: mark10 }
+    search: { mark14: [eq] }
+    sort: [mark15]
+    answer: { rows: mark16, total: mark17 }
+  mark18: { rest: 'GET /V1/mark19', answer: { rows: items } }
+  mark20:
+    rest: PUT /V1/mark04/{mark05}
+    params: { mark05: { type: integer, description: mark21 } }
+    body:
+      mark22: { enum: [mark23, closed], description: mark24 }
+      mark25: { type: string, argument: mark26, optional: true, description: mark27 }
+      mark28: { value: mark29 }
+      mark30: { type: boolean }
+tools:
+  mark31:
+    title: mark32
+    description: mark33 shows one record of the shop by its number, and nothing else.
+    operation: mark03
+    fields: [mark34, mark35_id]
+    personalData: [mark34]
+    storeScope: global
+  mark36:
+    title: mark37
+    description: mark38 lists the records of the shop as they are now, all of them.
+    operation: mark12
+    fields: [mark39]
+    storeScope: global
+  mark40:
+    title: mark41
+    description: mark42 changes one record of the shop, after a person approves it.
+    operation: mark20
+    fields: [mark22]
+    storeScope: hidden
+    write:
+      scope: all
+      before: mark03
+      compare: { mark22: mark22 }
+      confirm: [{ title: mark43, when: mark30 }]
+lookups:
+  mark35_id: { operation: mark18, key: mark44, label: mark45 }
+`;
+
+  const marksOf = (...texts: string[]) => [...new Set(texts.join(' ').match(/[Mm]ark\d\d/g) ?? [])].sort();
+  const missingFrom = (marks: string[], body: { items: unknown }) => {
+    const plan = JSON.stringify(body.items);
+    return marks.filter((m) => !plan.includes(m));
+  };
+  /** A file of a server that runs `manifest`, and `workspaces` of them switched on. */
+  async function fileWith(manifest: string): Promise<{ file: string; digest: string }> {
+    const t = await server();
+    const digest = await t.addExtension(manifest);
+    const w = await t.addWorkspace('a', { mode: 'personal' });
+    await t.enableExtension(w.id, digest);
+    return { file: await exportFrom(t), digest };
+  }
+
+  it('of a manifest is in the plan that installs it, and in the one that only switches it on', async () => {
+    const { file } = await fileWith(SHAPED);
+    expect(marksOf(SHAPED)).toHaveLength(45);
+    const t = await server();
+    const shown = await dry(t, file);
+    expect(shown.status, shown.text).toBe(200);
+    expect(missingFrom(marksOf(SHAPED), shown.body)).toEqual([]);
+    // Installed and on nowhere: switching it on says it all again.
+    await t.addExtension(SHAPED);
+    const onlyOn = await dry(t, file);
+    expect(missingFrom(marksOf(SHAPED), onlyOn.body)).toEqual([]);
+  });
+
+  it('of the version a workspace moves to is in the plan', async () => {
+    const later = SHAPED.replace('version: 1.0.0', 'version: 1.1.0')
+      .replace('description: mark24', 'description: mark46')
+      .replace('[mark23, closed]', '[mark23, closed, mark47]');
+    const { file } = await fileWith(later);
+    const t = await server();
+    const w = await t.addWorkspace('a', { mode: 'personal' });
+    await t.enableExtension(w.id, await t.addExtension(SHAPED));
+    const shown = await dry(t, file, { update: true });
+    expect(shown.status, shown.text).toBe(200);
+    expect(shown.body.items.some((i: { action: string }) => i.action === 'update')).toBe(true);
+    // mark24 is gone; every other text is read as it will be.
+    expect(missingFrom(marksOf(later), shown.body)).toEqual([]);
+  });
+
+  it('of a code declaration is in the plan', async () => {
+    const declaration = {
+      apiVersion: 'storeadmin-bridge/code-v1',
+      id: 'marks',
+      version: '1.0.0',
+      title: 'mark01 (unofficial)',
+      requires: { modules: ['Acme_Mark02'] },
+      platforms: ['self-managed'],
+      operations: {
+        mark03: {
+          rest: 'GET /V1/mark04/{mark05}',
+          params: { mark05: { type: 'integer', description: 'mark06' } },
+          answer: { error: 'mark07.error' },
+        },
+        mark08: {
+          rest: 'PUT /V1/mark04/{mark05}',
+          params: { mark05: { type: 'integer', description: 'mark09' } },
+          body: {
+            mark10: { enum: ['mark11'], description: 'mark12' },
+            mark13: { value: 'mark14' },
+            mark15: { type: 'boolean' },
+          },
+        },
+      },
+      tools: {
+        mark16: {
+          title: 'mark17',
+          description: 'mark18 reads one record of the shop by its number, and no more.',
+          input: {
+            mark19: { type: 'string', description: 'mark20' },
+            mark21: { type: 'enum', values: ['mark22'] },
+          },
+          reads: { mark03: { fields: ['mark23'], personalData: ['mark23'] } },
+          maxRequests: 1,
+          storeScope: 'global',
+          run: () => ({}),
+        },
+        mark24: {
+          title: 'mark25',
+          description: 'mark26 changes one record of the shop, after a person approves it.',
+          input: { mark27: { type: 'integer', description: 'mark28' } },
+          maxRequests: 0,
+          storeScope: 'hidden',
+          write: {
+            operation: 'mark08',
+            scope: 'all',
+            confirm: [{ title: 'mark29', when: 'mark15' }],
+            shows: { held: 'mark30' },
+          },
+          plan: () => ({}),
+        },
+      },
+    };
+    const checked = await parseCodeExtension(declaration);
+    expect(checked.errors).toEqual([]);
+    const extension = checked.extension as CodeExtension;
+    const marks = marksOf(extension.text);
+    expect(marks).toHaveLength(30);
+    const from = await server({ deps: { codeExtensions: [extension] } });
+    await recordCodeExtensions(from.storage, [extension], 1);
+    const w = await from.addWorkspace('a', { mode: 'personal' });
+    await from.enableExtension(w.id, extension.digest);
+    const file = await exportFrom(from);
+    const t = await server({ deps: { codeExtensions: [extension] } });
+    await recordCodeExtensions(t.storage, [extension], 1);
+    const shown = await dry(t, file);
+    expect(shown.status, shown.text).toBe(200);
+    expect(missingFrom(marks, shown.body)).toEqual([]);
+  });
+});
+
+describe('a file that only tightens an extension that cannot be switched on', () => {
+  const off = (file: string) =>
+    edit(file, (doc) => {
+      for (const p of [...doc.workspaces[0].extensions, ...doc.workspaces[0].codeExtensions])
+        p.writes = false;
+    });
+
+  it.each(['another declaration', 'nothing'])('switches changes off: %s deployed', async (deployed) => {
+    const v1 = await codeExtension();
+    const v2 = await codeExtension({ description: 'Lists every tag there is, which is more than before.' });
+    const from = await server({ deps: { codeExtensions: [v1] } });
+    await recordCodeExtensions(from.storage, [v1], 1);
+    const w = await from.addWorkspace('a', { mode: 'personal' });
+    await from.enableExtension(w.id, v1.digest);
+    const file = off(await exportFrom(from));
+
+    const t = await server({ deps: { codeExtensions: deployed === 'nothing' ? [] : [v2] } });
+    await recordCodeExtensions(t.storage, [v1], 1);
+    const here = await t.addWorkspace('a', { mode: 'personal' });
+    await t.enableExtension(here.id, v1.digest);
+    await t.storage.workspaceExtensions.setWrites({
+      workspaceId: here.id,
+      extensionId: 'acme-tags',
+      digest: v1.digest,
+      writes: true,
+    });
+    const shown = await dry(t, file, { update: true });
+    expect(shown.body.missing.join('\n')).toContain('its changes are switched off here, as the file says');
+    const done = await apply(t, file, { update: true });
+    expect(done.status, done.text).toBe(200);
+    expect(await t.storage.workspaceExtensions.list(here.id)).toMatchObject([
+      { digest: v1.digest, writes: false },
+    ]);
+    // A file that leaves them on changes nothing there.
+    expect((await dry(t, file, { update: true })).body.missing.join('\n')).not.toContain('switched off');
+  });
+
+  it('switches changes off on the version that is there, when the one of the file cannot be installed', async () => {
+    const from = await server();
+    const w = await from.addWorkspace('harbor', { mode: 'personal' });
+    await from.enableExtension(w.id, await from.addExtension(CLAIMS));
+    const file = off(await exportFrom(from));
+    // The same version number with another content: the one of the file is refused.
+    const t = await server();
+    const digest = await t.addExtension(CLAIMS.replace('List jobs', 'List the jobs'));
+    const here = await t.addWorkspace('harbor', { mode: 'personal' });
+    await t.enableExtension(here.id, digest);
+    await t.storage.workspaceExtensions.setWrites({
+      workspaceId: here.id,
+      extensionId: 'acme-warranty',
+      digest,
+      writes: true,
+    });
+    const done = await apply(t, file, { ...ALLOW, update: true });
+    expect(done.status, done.text).toBe(200);
+    expect(await t.storage.workspaceExtensions.list(here.id)).toMatchObject([{ digest, writes: false }]);
   });
 });
 
