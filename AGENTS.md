@@ -12,6 +12,7 @@ Rules for anyone changing this repository, human or coding agent. They hold unle
 | `packages/storage-d1`, `apps/worker` | The D1 driver and the Cloudflare Worker (ADR-0018). **Web runtime only.** `pnpm cf:setup` deploys it. |
 | `apps/cli` | `storeadmin-bridge`, the published npm package. Bundles core. Node only code goes here. |
 | `plugins/storeadmin-bridge` | The Claude Code plugin: server entry, commands and skills. |
+| `examples/` | Reference code extensions (ADR-0024). Not part of the package. |
 | `docker/` | The container image (distroless, non-root). |
 | `scripts/` | Repository checks, version sync, smoke tests, routing questions (`evals/`). |
 | `dev/local-store` | A throwaway local store in Docker, for spikes and manual checks. |

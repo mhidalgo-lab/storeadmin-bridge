@@ -4,6 +4,8 @@ An extension gives the assistant tools for a module of your store. It is one YAM
 show. It holds no code. It reads, and it can declare changes that a person approves one by one. Every key is in the
 [reference](../reference/extensions.md).
 
+When a tool needs logic, such as comparing what two endpoints answer, write a [code extension](code-extensions.md) instead.
+
 The module must have a REST or GraphQL API. Many have none: then somebody has to add an endpoint to the store first.
 
 ## 1. Draft it from the store

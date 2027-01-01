@@ -34,9 +34,14 @@ The functions get `store`, and nothing else of the server: no credential, addres
 | `customerData`, `storeView`, `signal` | What the call may see, where it reads, when to stop |
 | `fail(message, hint)` | Ends the call with a message for the person |
 
+A reading function returns `{ summary?, notes?, record?, tables? }`, with plain values and caps on the size. It cannot shape the
+answer in another way. There are no `lookups`: the function reads the other list itself. The bounds of an argument have defaults,
+`input` is required (`{}` for none, which the types need), and `maxRequests` is 15 at most.
+
 The server does the rest, whatever the function asks for:
 
-- It counts requests, and refuses the one after `maxRequests`. That number is the declared cost (ADR-0010).
+- It counts requests, and refuses the one after `maxRequests`. That number is the declared cost (ADR-0010). Finding the id of
+  a store view, for an operation that takes one, is one of them.
 - An answer has the declared fields only. What is `personalData` is left out where customer data is off, and may then not be searched
   by. An object where a plain value was declared is left out, as in ADR-0015.
 - **All text a function returns goes into the envelope**, the summary too: the server cannot know which words came from the store.
@@ -55,7 +60,7 @@ each extension.
 value that is sent, and which boxes appear follows from the body. What the function adds (`before`, `shows`) is shown
 as a quoted value under a declared label, with the note that the code of the extension says so and the server did not check it. The function
 runs again before sending, and another result sends nothing. So a wrong or hostile text beside the request cannot change what is
-shown of the request.
+shown of the request. Nothing is read back after the change: the answer says what was sent and what the store replied.
 
 ### People limited to some stores
 
@@ -66,7 +71,8 @@ is always `hidden`. Filtering by store view stays with manifests, where the serv
 
 `storeadmin-bridge/sdk`, in the package that is published already: types, and `defineExtension`, which returns what it gets. An extension
 that is built with one version therefore runs in a server of another, as far as `apiVersion` (`storeadmin-bridge/code-v1`) is the
-same. Unknown keys are refused.
+same. Unknown keys are refused. A module that cannot find the package from where it is, such as in a folder mounted into a
+container, gets the SDK of the server that loads it.
 
 ### Loading
 
@@ -76,6 +82,10 @@ same. Unknown keys are refused.
 - **Workers**: `pnpm cf:setup --code-extensions ...` writes the imports to a file that is not in git, and the build compiles them in.
 - One that cannot be loaded or is refused stops the start, as in ADR-0015. Nothing is ever installed or fetched.
 - While they are loaded, and afterwards, `console` writes to stderr: stdout is the protocol.
+- A promise that an extension leaves rejected is logged, and the server goes on.
+- The message of an error at loading is not printed at the start, because it may hold anything of the environment.
+  `extension check --run-code` shows it.
+- A digest cannot be pinned (`#sha256:`): it does not cover the code.
 - With stdio a connection then names the ids in `extensions`, like any other.
 - `extension check` and `extension test` take a code extension only with `--run-code`, because loading it runs it.
 

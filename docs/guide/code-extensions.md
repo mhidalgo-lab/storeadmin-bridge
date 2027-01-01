@@ -1,0 +1,124 @@
+# Writing a code extension
+
+A code extension adds tools that a [manifest](extensions.md) cannot: comparing two lists, following an id from one answer into
+the next request, adding things up. It is a TypeScript or JavaScript module that you give to the server.
+
+## What code may do
+
+**Everything the server can.** A code extension is not sandboxed. It runs in the process of the server with its full rights: it
+can read every secret and setting, the data of every store and workspace, and files, and it can open any connection. Install
+only code that you would put into the server yourself, and read the code of what it imports too.
+
+The server holds an **honest** extension to its rules, so that a mistake cannot break them:
+
+- It reads through operations that the extension declares, and gets only the declared fields.
+- Customer data is left out where it is off.
+- It makes no more requests than the tool declares.
+- All the text it returns reaches the assistant marked as data, not as instructions.
+- It cannot send a change. It proposes one, the server shows exactly what would be sent, and a person approves it.
+
+Code that goes around `store` is outside all of this. Nothing in the server can stop it. Use a manifest when one is enough.
+
+## 1. Write it
+
+```sh
+npm install storeadmin-bridge
+```
+
+```ts
+import { defineExtension } from 'storeadmin-bridge/sdk';
+
+export default defineExtension({
+  apiVersion: 'storeadmin-bridge/code-v1',
+  id: 'acme-warranty',
+  version: '1.0.0',
+  title: 'Warranty claims (unofficial)',
+  operations: {
+    claims: { rest: 'GET /V1/acme/claims', search: { status: ['eq'] } },
+  },
+  tools: {
+    count_claims: {
+      title: 'Count warranty claims',
+      description: 'Counts the warranty claims with one status.',
+      input: { status: { type: 'enum', values: ['open', 'closed'] } },
+      reads: { claims: { fields: ['id'] } },
+      maxRequests: 1,
+      storeScope: 'hidden',
+      async run(input, store) {
+        const { total } = await store.read('claims', {
+          filters: [{ field: 'status', condition: 'eq', value: input.status }],
+          limit: 1,
+        });
+        return { record: { status: input.status, claims: total ?? null } };
+      },
+    },
+  },
+});
+```
+
+Everything except the functions is the **declaration**: the same ideas as a manifest, and checked by the same rules. The types
+give `input` from the declared arguments, and refuse the name of an operation that you did not declare. Every key, and what a
+function gets and returns, is in the [reference](../reference/code-extensions.md).
+
+[examples/out-of-stock](../../examples/out-of-stock/extension.ts) is a complete one, for Magento with its inventory modules. It
+lists products without stock, which takes two reads, and disables one of them.
+
+## 2. Check and test it
+
+Both commands load the module, which runs it. That is why they want `--run-code`.
+
+```sh
+storeadmin-bridge extension check ./extension.ts --run-code            # what it declares
+storeadmin-bridge extension check ./extension.ts staging --run-code    # tries each read on a store
+storeadmin-bridge extension test ./extension.ts --run-code             # the cases of tests.yaml next to it
+```
+
+`tests.yaml` is the [same file as for a manifest](extensions.md#5-test-it-without-a-store): invented answers, and what must
+come of them. No store is needed. A write is tested the same way.
+
+## 3. Turn it on
+
+```sh
+SAB_CODE_EXTENSIONS=./extension.ts        # files and package names, separated by commas
+```
+
+or, with `SAB_CONFIG`:
+
+```yaml
+code_extensions: [./extension.ts]         # paths start at this file
+connections:
+  staging:
+    # ...
+    extensions: [acme-warranty]           # ids, as for manifests
+```
+
+The module is loaded once, when the server starts. One that cannot be loaded or used stops the start. Restart after a change.
+`whoami` and `doctor` show that an extension is code. Writes stay off until you allow them, as for a
+[manifest](extensions.md#6-turn-it-on).
+
+`console` writes to stderr, so it does not disturb the protocol. Do not write to `process.stdout`.
+
+Node runs `.ts` files itself, by removing the types: do not use `enum`, `namespace` or parameter properties. It does not do
+this inside `node_modules`, so a package has to ship JavaScript.
+
+## Writes
+
+A tool with `write` has `plan` in place of `run`. It returns the request to propose:
+
+```ts
+write: { operation: 'save_claim', scope: 'all', shows: { customer: 'Opened by' } },
+async plan(input, store) {
+  const { rows } = await store.read('claim', { params: { id: input.claim_id } });
+  if (rows[0]?.['status'] === 'closed') return store.fail('This claim is closed already.');
+  return {
+    params: { id: input.claim_id },
+    body: { claim: { status: 'closed' } },
+    before: { 'claim.status': rows[0]?.['status'] ?? null },
+    shows: { customer: rows[0]?.['name'] ?? null },
+  };
+},
+```
+
+The person sees every parameter and every key of the body with the value that is sent, written by the server. `before` and
+`shows` are shown as what the code says. `plan` runs again just before sending, and another result sends nothing: put nothing
+in it that depends on time or chance. Nothing is read back after the change.
