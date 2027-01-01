@@ -92,13 +92,14 @@ describe('client snippets', () => {
     expect(entry.args.join(' ')).not.toContain(input.token);
   });
 
-  it('VS Code: top-level servers, type http, url and headers', () => {
+  it('VS Code: the form of the Copilot CLI, since its own goes away in February 2027', () => {
     const cfg = JSON.parse(snip('vscode'));
-    expect(Object.keys(cfg)).toEqual(['servers']);
-    expect(cfg.servers['storeadmin-harbor-lane']).toEqual({
+    expect(Object.keys(cfg)).toEqual(['mcpServers']);
+    expect(cfg.mcpServers['storeadmin-harbor-lane']).toEqual({
       type: 'http',
       url: input.url,
       headers: { Authorization: `Bearer ${input.token}` },
+      tools: ['*'],
     });
   });
 
@@ -150,7 +151,7 @@ describe('client snippets', () => {
       input.url,
     ]);
     expect(JSON.parse(codeOf('vscode'))).toEqual({
-      servers: { [input.name]: { type: 'http', url: input.url } },
+      mcpServers: { [input.name]: { type: 'http', url: input.url, tools: ['*'] } },
     });
     expect(JSON.parse(codeOf('cursor'))).toEqual({ mcpServers: { [input.name]: { url: input.url } } });
     for (const s of all) expect(s.code).not.toMatch(/sabd_|Authorization/);

@@ -2,7 +2,6 @@
 // The team server as one Hono app: `/healthz`, `/w/<slug>/mcp`, `/admin/api/v1` (ADR-0016) and, with a sign-in, the panel
 // (ADR-0019). Built from `AppDeps` only; the host serves `app.fetch`.
 
-import { PANEL_CSP } from '@storeadmin-bridge/admin-ui';
 import { Stop } from '@storeadmin-bridge/core';
 import { Hono } from 'hono';
 import { ADMIN_PATH, adminApi } from './admin/index.ts';

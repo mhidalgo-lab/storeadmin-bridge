@@ -27,8 +27,8 @@ You need Node 24 or later, and an integration in the store with the
 npx -y storeadmin-bridge config claude-code
 ```
 
-prints the command for Claude Code, with placeholders for your store. Other clients: `claude-desktop`, `cursor`, `vscode`, `codex`,
-`gemini-cli`. Then, with the same settings in the environment, check the connection and every permission:
+prints the command for Claude Code, with placeholders for your store. Other clients: `claude-desktop`, `cursor`, `vscode`,
+`windsurf`, `codex`, `copilot-cli`, `gemini-cli`, `zed`. Then, with the same settings in the environment, check the connection and every permission:
 
 ```sh
 npx -y storeadmin-bridge doctor
@@ -61,7 +61,8 @@ product's stock, price or content (`catalog-writes`), coupons (`promotion-writes
 [How approval works](docs/guide/writes.md).
 
 **Modules.** Extensions for Mage-OS RMA, Magefan Blog and Cron Job Manager come with the package, off by default.
-[Write your own](docs/guide/extensions.md), starting from a draft made from your store.
+[Write your own](docs/guide/extensions.md), starting from a draft made from your store. What takes several calls
+or some logic can be a [code extension](docs/guide/code-extensions.md) in TypeScript.
 
 ## For a team
 

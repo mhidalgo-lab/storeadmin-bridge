@@ -187,6 +187,7 @@ interface Draft {
 interface References {
   /** NODE_TLS_REJECT_UNAUTHORIZED=0: whoever is in the way of the connection could read what is sent. */
   readonly unverified: boolean;
+  readonly env: Env;
   readonly keychain: Keychain;
   readonly items: Map<string, StoredSignIn | undefined>;
   readonly used: { where: string; name: string }[];
@@ -289,6 +290,11 @@ function connectionFrom(d: Draft, refs: References): Connection {
   if (credential === undefined && d.mayWait !== true)
     throw new ConfigError(
       `The connection "${d.name}" has no credential: set ${platform === 'saas' ? 'the client id, client secret and organization id of an Adobe credential' : 'the four values of an integration, or an admin user name'}.`,
+    );
+  // Only a store on this computer may be http, and Node takes the proxy for it too.
+  if (credential !== undefined && proxied(url.url, refs.env))
+    throw new ConfigError(
+      `A proxy of the environment would get the credential of "${d.name}" in clear text. Name the host of ${d.at('url')} in NO_PROXY.`,
     );
   if (credential !== undefined && !fitsPlatform(credential.kind, platform))
     throw new ConfigError(
@@ -717,7 +723,7 @@ export const writeLimitsFrom = (env: Env): Config['writeLimits'] => ({
 export function loadConfig(env: Env, keychain: Keychain = new Keychain()): Config {
   const used = new Set<string>();
   const unverified = env['NODE_TLS_REJECT_UNAUTHORIZED'] === '0';
-  const refs: References = { unverified, keychain, items: new Map(), used: [] };
+  const refs: References = { unverified, env, keychain, items: new Map(), used: [] };
   const path = env['SAB_CONFIG'];
   let stores: Stores;
   if (present(path)) {

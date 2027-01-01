@@ -14,7 +14,9 @@ import { parseServeEnv } from './env.ts';
 import { createNodeServer } from './node-http.ts';
 
 const PURGE_EVERY_MS = 60 * 60 * 1000;
-/** Together less than the 10 s that Docker gives a container to stop. */
+/** All of the stop: less than the 10 s that Docker gives a container. The last export gets what the others leave. */
+const STOP_MS = 9_000;
+const LAST_EXPORT_MIN_MS = 500;
 const SHUTDOWN_GRACE_MS = 5_000;
 const ABORTED_GRACE_MS = 3_000;
 
@@ -115,6 +117,7 @@ export async function startServe(env: Env, options: Partial<OpenOptions> = {}): 
     let closing: Promise<void> | undefined;
     const close = (): Promise<void> => {
       closing ??= (async () => {
+        const started = performance.now();
         clearInterval(timer);
         // At once: results are lost with the process, so there is nothing to wait for. Each task records what it did.
         if (tasks !== undefined) context.waitUntil(tasks.close());
@@ -139,7 +142,7 @@ export async function startServe(env: Env, options: Partial<OpenOptions> = {}): 
         ]);
         clearTimeout(late);
         // Last: what the calls above made is then in it.
-        await telemetry?.shutdown();
+        await telemetry?.shutdown(Math.max(LAST_EXPORT_MIN_MS, STOP_MS - (performance.now() - started)));
         await runtime.close();
       })();
       return closing;

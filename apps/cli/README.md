@@ -17,14 +17,16 @@ see [self-hosting](https://github.com/mhidalgo-lab/storeadmin-bridge/blob/main/d
 npx -y storeadmin-bridge config claude-code
 ```
 
-prints what to add to your MCP client, with placeholders. Other clients: `claude-desktop`, `cursor`, `vscode`, `codex`,
-`gemini-cli`. Connect with an integration or an admin user; `npx -y storeadmin-bridge doctor` checks the connection and
+prints what to add to your MCP client, with placeholders. Other clients: `claude-desktop`, `cursor`, `vscode`,
+`windsurf`, `codex`, `copilot-cli`, `gemini-cli`, `zed`. Connect with an integration or an admin user; `npx -y storeadmin-bridge doctor` checks the connection and
 every permission and says what to fix.
 
 The server finds out which Magento version a store runs and which tools it can offer there, and looks again after an upgrade.
 
 Modules of your store get tools too, from a small YAML file. Those for Mage-OS RMA, Magefan Blog and Cron Job Manager are
 included, off by default: see [extensions](https://github.com/mhidalgo-lab/storeadmin-bridge/blob/main/docs/guide/extensions.md).
+What takes several calls or some logic can be a
+[code extension](https://github.com/mhidalgo-lab/storeadmin-bridge/blob/main/docs/guide/code-extensions.md) in TypeScript.
 
 Start here: [getting started](https://github.com/mhidalgo-lab/storeadmin-bridge/blob/main/docs/guide/getting-started.md).
 Tools, configuration and source: https://github.com/mhidalgo-lab/storeadmin-bridge

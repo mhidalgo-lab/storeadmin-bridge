@@ -46,6 +46,7 @@ export function snippet(client: Client): string {
     case 'cursor':
       return json({ mcpServers: { storeadmin: { type: 'stdio', ...NPX, env: ENV } } });
     case 'copilot-cli':
+    case 'vscode':
       return json({ mcpServers: { storeadmin: { type: 'local', ...NPX, env: ENV, tools: ['*'] } } });
     case 'zed':
       return json({ context_servers: { storeadmin: { ...NPX, env: ENV } } });
@@ -58,28 +59,6 @@ export function snippet(client: Client): string {
         '[mcp_servers.storeadmin.env]',
         ...Object.entries(ENV).map(([k, v]) => `${k} = ${JSON.stringify(v)}`),
       ].join('\n');
-    case 'vscode': {
-      // VS Code asks for these once and keeps them itself.
-      const id = (k: string) => k.toLowerCase().replaceAll('_', '-');
-      return json({
-        inputs: Object.entries(SECRETS).map(([k, label]) => ({
-          type: 'promptString',
-          id: id(k),
-          description: `Integration: ${label}`,
-          password: true,
-        })),
-        servers: {
-          storeadmin: {
-            type: 'stdio',
-            ...NPX,
-            env: {
-              SAB_URL: ENV['SAB_URL'],
-              ...Object.fromEntries(Object.keys(SECRETS).map((k) => [k, `\${input:${id(k)}}`])),
-            },
-          },
-        },
-      });
-    }
   }
 }
 

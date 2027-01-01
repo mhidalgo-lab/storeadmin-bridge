@@ -371,7 +371,7 @@ it('writes the audit row and gives the slots back of a call that is cut off at t
     await reached;
     const before = Date.now();
     await h.close();
-    expect(Date.now() - before).toBeLessThan(9_000);
+    expect(Date.now() - before).toBeLessThan(10_000);
     await call;
     const storage = openSqliteStorage(s.database);
     expect((await storage.audit.list()).items.map((r) => r.action)).toContain('search_orders');
