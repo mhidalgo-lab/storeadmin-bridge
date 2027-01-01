@@ -183,6 +183,21 @@ storeadmin-bridge admin audit list --workspace staging --remote
 
 Names of tools and of arguments, never values. Kept 90 days.
 
+### Quotas
+
+A workspace can hold how much each person may use in a day and a month (UTC): tool calls and requests to the store
+([ADR-0028](../adr/0028-grant-quotas.md)). A grant can set its own, or `unlimited`. None is set by default.
+
+<!-- check-guide -->
+```sh
+storeadmin-bridge admin workspace update staging --calls-per-day 200 --upstream-per-month 20000 --remote
+storeadmin-bridge admin workspace usage staging --remote
+```
+
+`none` removes one from the workspace; on a grant, `inherit` goes back to the workspace. A call that no longer fits answers
+`SAB_QUOTA_EXCEEDED` with when it resets. A call is admitted only while its tool's declared requests still fit. To send traces,
+metrics and logs of the server to your collector: [observability](observability.md).
+
 ## 10. When somebody leaves
 
 <!-- check-guide -->

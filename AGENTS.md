@@ -44,11 +44,12 @@ pnpm smoke:docker  # builds the image and tests it (skips without Docker locally
    a secret: wrap it in `Secret`.
 6. **stdout is the protocol.** Logs go to stderr through the redacting logger.
 7. **Outbound requests only through `outbound.ts`**, only to configured stores. No redirects followed; responses capped
-   before parsing. Four more paths exist: `doctor --server`, to the address the person
+   before parsing. Five more paths exist: `doctor --server`, to the address the person
    types (`apps/cli/src/checks/server.ts`, ADR-0032); sign-in, to the hosts of the enabled identity providers only
    (`packages/auth/src/identity/http.ts`, ADR-0019), the documents that describe OAuth clients
-   (`packages/auth/src/oauth/client-fetch.ts`, ADR-0020), and
-   Adobe's token address, which is fixed (`packages/core/src/commerce/ims.ts`, ADR-0022).
+   (`packages/auth/src/oauth/client-fetch.ts`, ADR-0020),
+   Adobe's token address, which is fixed (`packages/core/src/commerce/ims.ts`, ADR-0022), and telemetry, to the
+   configured endpoint only and off by default (`packages/core/src/telemetry/exporter.ts`, ADR-0029).
 8. **Every upstream string goes inside the envelope** (ADR-0009). Use `shapeResult`.
 9. **Declared cost is a ceiling** (ADR-0010): the most upstream requests one call makes, retries excluded. For a write: what
    it plans with, the write, and what it reads back.
