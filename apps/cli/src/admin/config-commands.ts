@@ -5,6 +5,7 @@ import {
   closeSync,
   constants,
   fstatSync,
+  linkSync,
   openSync,
   readFileSync,
   realpathSync,
@@ -28,7 +29,24 @@ const sameFile = (a: string, b: string): boolean => {
   }
 };
 
-/** Mode 0600, whole or not at all. Never over the database of the server, whatever name leads to it. */
+/** A new file only. What a failed write leaves of it is removed; a file that was there is not touched. */
+function writeNew(path: string, text: string): void {
+  const fd = openSync(path, 'wx', 0o600);
+  try {
+    writeFileSync(fd, text);
+  } catch (error) {
+    rmSync(path, { force: true });
+    throw error;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Whole or not at all, and over an existing file only with `force`: written beside it, then renamed over it or linked to
+ * its name. Where there are no hard links, it is created directly, which still refuses an existing file. Mode 0600;
+ * Windows has no such modes, there the file has the permissions of its folder. Never over the database of the server.
+ */
 export function writeConfigFile(
   path: string,
   text: string,
@@ -41,18 +59,24 @@ export function writeConfigFile(
         throw new UsageError('--out is the database of the server.');
   const temporary = `${path}.${process.pid}.tmp`;
   try {
-    if (!force) writeFileSync(path, text, { mode: 0o600, flag: 'wx' });
-    else {
-      writeFileSync(temporary, text, { mode: 0o600, flag: 'wx' });
-      renameSync(temporary, path);
-    }
+    writeNew(temporary, text);
+    if (force) renameSync(temporary, path);
+    else
+      try {
+        linkSync(temporary, path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw error;
+        writeNew(path, text);
+      }
   } catch (error) {
-    if (force) rmSync(temporary, { force: true });
     throw new UsageError(
       (error as NodeJS.ErrnoException).code === 'EEXIST' && !force
         ? 'The file exists already. Choose another name or pass --force to replace it.'
         : 'The file could not be written.',
     );
+  } finally {
+    // After a rename it is gone already.
+    rmSync(temporary, { force: true });
   }
 }
 
@@ -90,6 +114,7 @@ function showPlan(c: Ctx, plan: Row): void {
     for (const line of list(item['details'])) c.out(`    ${oneLine(line)}`);
   }
   section(c, 'Not on this server:', list(plan['missing']));
+  section(c, 'Look twice:', list(plan['warnings']));
   section(c, 'Switched on by this file (--allow-switches):', list(plan['switches']));
   section(c, 'More access given by this file (--allow-wider-access):', list(plan['wider']));
 }

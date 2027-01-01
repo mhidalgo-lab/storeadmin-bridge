@@ -549,7 +549,8 @@ describe('admin config', () => {
     expect(said).toContain('shop/main');
     const text = readFileSync(file, 'utf8');
     for (const secret of Object.values(SECRETS)) expect(text).not.toContain(secret);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // Windows has no such modes.
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
     expect((await run(from, `config export --out ${file}`)).err).toContain('--force');
     await ok(from, `config export --out ${file} --force`);
     // Never over the database.
