@@ -296,3 +296,12 @@ describe('the address of the Admin', () => {
     );
   });
 });
+
+describe('MCP Tasks', () => {
+  it('are off unless SAB_TASKS says so', () => {
+    expect(loadConfig({ ...URL_ }).tasks).toBeUndefined();
+    expect(loadConfig({ ...URL_, SAB_TASKS: 'false' }).tasks).toBeUndefined();
+    expect(loadConfig({ ...URL_, SAB_TASKS: 'true' }).tasks).toBe(true);
+    expect(problem({ SAB_TASKS: 'yes' })).toMatch(/SAB_TASKS must be one of/);
+  });
+});

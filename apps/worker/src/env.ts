@@ -76,6 +76,8 @@ const NOT_ON_WORKERS: Readonly<Record<string, string>> = {
   SAB_TRUSTED_PROXIES: 'the client address comes from the CF-Connecting-IP header Cloudflare sets',
   SAB_ALLOW_PRIVATE_ADDRESSES: 'a Worker does not reach private networks',
   SAB_OTEL_INTERVAL_MS: 'a Worker sends what it recorded at the end of each request',
+  SAB_TASKS:
+    'MCP Tasks need a process that outlives the request, and a Worker may cancel work 30 seconds after its response (ADR-0030); use "storeadmin-bridge serve" for tasks',
 };
 
 export interface WorkerConfig {
