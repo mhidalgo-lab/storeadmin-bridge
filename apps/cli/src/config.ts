@@ -20,6 +20,7 @@ import {
   KEYCHAIN_PREFIX,
   type Limits,
   MAX_CONCURRENCY,
+  normaliseAdminUrl,
   normaliseStoreUrl,
   PACK_NAME_RE,
   PLATFORMS,
@@ -59,6 +60,7 @@ export const CONNECTION_KEYS = [
   'SAB_IMS_CLIENT_SECRET',
   'SAB_IMS_ORG_ID',
   'SAB_STORE_VIEW',
+  'SAB_STORE_ADMIN_URL',
   'SAB_PACKS',
   'SAB_CUSTOMER_DATA',
   'SAB_EXTENSIONS',
@@ -167,6 +169,7 @@ interface Draft {
   /** Of an Adobe OAuth Server-to-Server credential (ADR-0022). */
   readonly ims: Readonly<Record<'client_id' | 'client_secret' | 'org_id', string | undefined>>;
   readonly storeView: string | undefined;
+  readonly storeAdminUrl: string | undefined;
   readonly packs: readonly string[] | undefined;
   readonly extensions?: readonly string[] | undefined;
   readonly customerData: boolean;
@@ -270,6 +273,9 @@ function connectionFrom(d: Draft, refs: References): Connection {
   checkStoreView(d.at('store_view'), d.storeView);
   if (d.packs?.some((p) => !PACK_NAME_RE.test(p)))
     throw new ConfigError(`${d.at('packs')} must be a list of pack names, such as "catalog".`);
+  const admin = d.storeAdminUrl === undefined ? undefined : normaliseAdminUrl(d.storeAdminUrl);
+  if (admin !== undefined && 'problem' in admin)
+    throw new ConfigError(`${d.at('store_admin_url')} ${admin.problem}.`);
   const packs = BUILT_IN_PACKS.map((p) => p.id);
   const unknown = d.packs?.filter((p) => !packs.includes(p)) ?? [];
   if (unknown.length > 0)
@@ -293,6 +299,7 @@ function connectionFrom(d: Draft, refs: References): Connection {
     platform,
     ...(credential === undefined ? {} : { credential }),
     ...(d.storeView === undefined ? {} : { storeView: d.storeView }),
+    ...(admin === undefined ? {} : { storeAdminUrl: admin.url }),
     ...(d.packs === undefined ? {} : { packs: d.packs }),
     ...(d.extensions === undefined ? {} : { extensions: d.extensions }),
     customerData: d.customerData,
@@ -417,6 +424,7 @@ function fromEnv(env: Env, refs: References): Connection[] {
           org_id: env['SAB_IMS_ORG_ID'],
         },
         storeView: present(env['SAB_STORE_VIEW']) ? env['SAB_STORE_VIEW'] : undefined,
+        storeAdminUrl: present(env['SAB_STORE_ADMIN_URL']) ? env['SAB_STORE_ADMIN_URL'] : undefined,
         packs: present(env['SAB_PACKS']) ? env['SAB_PACKS'].split(',').map((p) => p.trim()) : undefined,
         customerData:
           oneOf('SAB_CUSTOMER_DATA', env['SAB_CUSTOMER_DATA'], ['true', 'false'], 'false') === 'true',
@@ -614,6 +622,7 @@ function fromFile(path: string, env: Env, used: Set<string>, refs: References): 
       'admin',
       'ims',
       'store_view',
+      'store_admin_url',
       'packs',
       'extensions',
       'customer_data',
@@ -658,6 +667,7 @@ function fromFile(path: string, env: Env, used: Set<string>, refs: References): 
         org_id: plain('ims', ims, 'org_id'),
       },
       storeView: text(`${where}.store_view`, c['store_view']),
+      storeAdminUrl: text(`${where}.store_admin_url`, c['store_admin_url']),
       packs: names(`${where}.packs`, c['packs'], 'pack names, such as [catalog]'),
       extensions: names(`${where}.extensions`, c['extensions'], 'ids of extensions'),
       customerData: c['customer_data'] === true,
