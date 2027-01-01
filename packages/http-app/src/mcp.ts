@@ -56,7 +56,7 @@ import { createLineThrottle, suppressedField } from './line-throttle.ts';
 import { issuedHere } from './oauth/issued.ts';
 import { oauthServed } from './oauth/settings.ts';
 import { auditQuotaRefusal, openQuota, type QuotaGate } from './quotas.ts';
-import { LEFT_OUT } from './registries.ts';
+import { type Composed, LEFT_OUT } from './registries.ts';
 import { capResponse, failureBucket, parsePublicUrl } from './security.ts';
 import { type AppServices, WINDOW_MS } from './services.ts';
 import { taskAuditRow, taskView } from './tasks.ts';
@@ -251,14 +251,15 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
     }
     const { connection } = access;
     if (storeUrlProblems(connection.url, config).length > 0) return undefined;
+    const composed = await services.registries.compose(
+      row.extensions.filter((e) => connection.extensions?.includes(e.extensionId)),
+    );
     const toolset = new Toolset({
-      registry: await services.registries.for(
-        row.extensions.filter((e) => connection.extensions?.includes(e.extensionId)),
-      ),
+      registry: composed.registry,
       stores: services.access.storesFor(connection, caller),
       maxCost: config.limits.callBudget,
     });
-    return taskView(row, access, toolset);
+    return taskView(row, access, composed, toolset);
   };
 
   /**
@@ -374,12 +375,13 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
 
     let access: ResolvedAccess;
     let registry: ToolRegistry;
+    let composed: Composed;
     let leftOut: Array<{ id: string; reason: string }>;
     try {
       access = await resolveAccess(row, deps.keyring, now, writeSettings);
       if (storeUrlProblems(access.connection.url, config).length > 0)
         throw new ResolveError('invalid-connection', 'The store is outside this server’s policy.');
-      const composed = await services.registries.compose(
+      composed = await services.registries.compose(
         row.extensions.filter((e) => access.connection.extensions?.includes(e.extensionId)),
       );
       registry = composed.registry;
@@ -495,7 +497,7 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
     const tasks = deps.tasks?.forRequest({
       person: access.userId,
       key: JSON.stringify([access.userId, access.tokenId, access.workspaceId, row.grant.id]),
-      ...(await taskView(row, access, toolset)),
+      ...(await taskView(row, access, composed, toolset)),
       workspace: access.workspaceId,
       recheck: recheckFor(row, slug, callerKey),
       onCreate: (work) =>

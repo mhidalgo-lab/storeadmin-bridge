@@ -37,7 +37,10 @@ Route one client to one process, or leave the setting off.
 
 **Binding.** A task belongs to the person, the token (for an app, its device), the grant and the workspace, and to a
 digest of what decides what it may read: the credential and its revision, the store address, the store view, the packs,
-the pinned extensions, the customer-data switch and the store limit. Each `tasks/*` request signs in and resolves access
+the pinned extensions, each with whether this server runs it or why not (paused, not deployed, names taken, unreadable),
+the customer-data switch and the store limit. So a code extension (ADR-0024) that is paused, accepted with another
+declaration, switched off or changed by a deployment stops running tasks and drops results, those of other tools included.
+A deployment itself restarts the process, and its tasks end with it. Each `tasks/*` request signs in and resolves access
 as any request does. Unknown, foreign, expired and out-of-scope ids get the same answer ("Task not found"). A task
 whose owner asks and no longer has the same access is dropped, and does not come back if the access does. Ids are random
 UUIDs. Over stdio there is one person and one process.

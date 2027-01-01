@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // MCP Tasks (ADR-0030) with real processes and ports: stdio and `serve`, with and without `SAB_TASKS`, and what a stop
 // does to a task that still runs.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -251,5 +251,73 @@ describe('tasks on serve', () => {
       'tasks.create.report_orders_at_risk:ok',
     ]);
     expect(lines.join('\n')).not.toContain(s.token);
+  });
+});
+
+const NOTES = `
+export default {
+  apiVersion: 'storeadmin-bridge/code-v1',
+  id: 'acme-notes',
+  version: '1.0.0',
+  title: 'Notes for Acme (unofficial)',
+  operations: { notes: { rest: 'GET /V1/acme/notes', search: {} } },
+  tools: {
+    list_notes: {
+      title: 'List notes',
+      description: 'Lists every note of the module, for tests.',
+      input: {},
+      reads: { notes: { fields: ['id'] } },
+      maxRequests: 1,
+      storeScope: 'global',
+      run: async () => ({ summary: 'no notes' }),
+    },
+  },
+};
+`;
+
+describe('tasks on serve with a code extension', () => {
+  it('runs its reading tool as a task', async () => {
+    const s = await seed();
+    const port = await freePort();
+    const file = join(scratch(), 'notes.mjs');
+    writeFileSync(file, NOTES);
+    const handle = await startServe(
+      {
+        SAB_DATABASE: s.database,
+        SAB_MASTER_KEY: s.key,
+        SAB_PUBLIC_URL: `http://127.0.0.1:${port}`,
+        SAB_LISTEN: `127.0.0.1:${port}`,
+        SAB_TEST_MODE: 'true',
+        SAB_TASKS: 'true',
+        SAB_CODE_EXTENSIONS: file,
+      },
+      { logger: createLogger({ sink: () => {} }) },
+    );
+    const c = client();
+    try {
+      // Recorded by the start above; now switched on and granted.
+      const storage = openSqliteStorage(s.database);
+      const [recorded] = (await storage.extensions.list({ limit: 10 })).items;
+      const [workspace] = (await storage.workspaces.list({ limit: 1 })).items;
+      const [grant] = (await storage.grants.list({ limit: 1 })).items;
+      await storage.workspaceExtensions.set(
+        { workspaceId: workspace?.id ?? '', digest: recorded?.digest ?? '', expect: null },
+        Date.now(),
+      );
+      await storage.grants.update(grant?.id ?? '', { extensions: ['acme-notes'] });
+      await storage.close();
+      await c.mcp.connect(
+        new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/w/harbor/mcp`), {
+          requestInit: { headers: { authorization: `Bearer ${s.token}` } },
+        }),
+      );
+      const outcome = await c.tasks.callTool({ name: 'acme_notes_list_notes', arguments: {} });
+      if (outcome.kind !== 'task') throw new Error(`expected a task: ${JSON.stringify(outcome)}`);
+      const done = await c.tasks.waitFor(outcome.task.taskId, { pollIntervalMs: 20 });
+      expect(JSON.stringify(done)).toContain('no notes');
+    } finally {
+      await c.mcp.close();
+      await handle.close();
+    }
   });
 });

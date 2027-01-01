@@ -15,9 +15,13 @@ import {
 } from '@storeadmin-bridge/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CLAIMS } from '../../core/test/harness/extension.ts';
+import { storeFetch } from '../../core/test/harness/fake-store.ts';
 import { shopData, shopHandler } from '../../core/test/harness/shop.ts';
+import { recordCodeExtensions } from '../src/index.ts';
+import { codeExtension, deployment, SET, TAGS, tagStore } from './code-harness.ts';
 import { call, type Person, PUBLIC_URL, type TestApp, type TestOptions, testApp } from './helpers.ts';
 import { connectApp, SLUG, scene } from './oauth-harness.ts';
+import { writeToken } from './writes-harness.ts';
 
 const REPORT = { name: 'report_orders_at_risk', arguments: {} };
 const PACKS = ['orders', 'reports'];
@@ -480,5 +484,116 @@ describe('a task of an app', () => {
     shop.again();
     await until(async () => (await actions(s.p)).includes('report_orders_at_risk:ok'));
     await expect(c.tasks.get(id)).rejects.toThrow();
+  });
+});
+
+describe('a task and a code extension', () => {
+  /** A deployment with one code extension, on for a person who also has the reports. The tag read can be held. */
+  async function withCode(limits: Partial<TaskLimits> = {}) {
+    const one = await codeExtension();
+    const tags = { held: false, waiting: 0 };
+    const answer = storeFetch(tagStore, []);
+    const shop = heldShop();
+    const fetch: FetchLike = async (url, init) => {
+      if (!new URL(url).pathname.startsWith('/rest/V1/acme/')) return shop.fetch(url, init);
+      if (tags.held) {
+        tags.waiting++;
+        await new Promise((_, reject) =>
+          init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))),
+        );
+      }
+      return answer(url, init);
+    };
+    const tasks = host({ recheckMs: 10, ...limits });
+    const t = await testApp({
+      deps: { fetch, tasks, codeExtensions: [one] },
+      config: { writes: { experimental: false } },
+    });
+    opened.push({ t, tasks });
+    await recordCodeExtensions(t.storage, [one], t.deps.clock.now());
+    const workspace = await t.addWorkspace('harbor', { packs: PACKS, writes: true, writeApproval: 'panel' });
+    const person = await t.person(workspace, { packs: PACKS, writes: true });
+    const me = { ...person, ...(await writeToken(t, person.userId, workspace.id)) };
+    await t.enableExtension(workspace.id, one.digest);
+    await t.storage.workspaceExtensions.setWrites({
+      workspaceId: workspace.id,
+      extensionId: 'acme-tags',
+      digest: one.digest,
+      writes: true,
+    });
+    await t.storage.grants.update(me.grant.id, { extensions: ['acme-tags'] });
+    return { t, one, tags, shop, tasks, me, workspace };
+  }
+  type Setup = Awaited<ReturnType<typeof withCode>>;
+
+  const startTool = async (c: Awaited<ReturnType<typeof of>>, name: string) => {
+    const outcome = await c.tasks.callTool({ name, arguments: {} });
+    if (outcome.kind !== 'task') throw new Error(`expected a task: ${JSON.stringify(outcome)}`);
+    return outcome.task.taskId;
+  };
+
+  it('runs a reading tool as a task, and never a writing one', async () => {
+    const s = await withCode();
+    const c = await of(s.t, s.me);
+    expect((await c.client.listTools()).tools.map((t) => t.name)).toEqual(
+      expect.arrayContaining([TAGS, SET]),
+    );
+    const done = await c.done(await startTool(c, TAGS));
+    expect(done.result?.content[0]?.text).toContain('blue');
+    expect((await c.tasks.callTool({ name: SET, arguments: { id: 7, label: 'new' } })).kind).toBe('result');
+    expect(await actions(s.t)).not.toContain(`tasks.create.${SET}:ok`);
+  });
+
+  const endings: Array<[string, (s: Setup) => Promise<unknown>]> = [
+    [
+      'another declaration is accepted',
+      async (s) => {
+        const next = await codeExtension({
+          version: '1.1.0',
+          description: 'Lists each tag, said otherwise.',
+        });
+        await recordCodeExtensions(s.t.storage, [next], s.t.deps.clock.now());
+        await s.t.storage.workspaceExtensions.set(
+          { workspaceId: s.workspace.id, digest: next.digest, expect: s.one.digest },
+          s.t.deps.clock.now(),
+        );
+      },
+    ],
+    ['it is switched off', (s) => s.t.storage.workspaceExtensions.remove(s.workspace.id, 'acme-tags')],
+    ['it is taken from the grant', (s) => s.t.storage.grants.update(s.me.grant.id, { extensions: [] })],
+    ['the grant is removed', (s) => s.t.storage.grants.delete(s.me.grant.id, s.t.deps.clock.now())],
+  ];
+
+  it.each(endings)('stops a running one and keeps no result when %s', async (_name, end) => {
+    const s = await withCode();
+    const c = await of(s.t, s.me);
+    s.tags.held = true;
+    const id = await startTool(c, TAGS);
+    await until(() => s.tags.waiting > 0);
+    await end(s);
+    await until(async () => (await actions(s.t)).includes(`${TAGS}:error`));
+    expect(s.tasks.kept().bytes).toBe(0);
+    await expect(c.tasks.get(id)).rejects.toThrow();
+  });
+
+  it.each(endings)('drops a finished one when %s', async (_name, end) => {
+    const s = await withCode({ sweepMs: 20 });
+    const c = await of(s.t, s.me);
+    const id = await startTool(c, TAGS);
+    await c.done(id);
+    await end(s);
+    await until(() => s.tasks.kept().tasks === 0);
+    await expect(c.tasks.get(id)).rejects.toThrow();
+  });
+
+  it('loses every result where the extension is paused, those of built-in reports too', async () => {
+    const s = await withCode();
+    const c = await of(s.t, s.me);
+    const ids = [await startTool(c, TAGS), await c.start()];
+    for (const id of ids) await c.done(id);
+    // The same tasks asked of a deployment that declares something else: the workspace has the extension paused there.
+    const next = await codeExtension({ version: '1.1.0', description: 'Lists each tag, said otherwise.' });
+    const there = await of(deployment(s.t, [next]), s.me);
+    for (const id of ids) await expect(there.tasks.get(id)).rejects.toThrow(/Task not found/);
   });
 });

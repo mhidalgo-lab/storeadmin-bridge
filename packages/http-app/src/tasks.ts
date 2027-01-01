@@ -6,24 +6,35 @@ import { hashToken, type ResolvedAccess } from '@storeadmin-bridge/auth';
 import { isTaskCapable, type TaskView, type Toolset } from '@storeadmin-bridge/core';
 import type { AccessRow, NewAuditRecord } from '@storeadmin-bridge/storage';
 import type { ToolAuditContext } from './audit.ts';
+import type { Composed } from './registries.ts';
 
 const sorted = (list: readonly string[] = []): string[] => [...list].sort();
 
 /**
- * What a result depends on in the extensions of a workspace: the pinned version of each one that is in use. Anything
- * else that changes what an extension does for a workspace, like a pause, goes here.
+ * What a result depends on in the extensions of a workspace: for each one that is in use, the version that is pinned and
+ * whether this server runs it, or why not (paused, not deployed, and so on). Anything else that changes what an
+ * extension does for a workspace goes here.
  */
-const extensionState = (row: AccessRow, { connection }: ResolvedAccess): string[] =>
+const extensionState = (
+  row: AccessRow,
+  { connection }: ResolvedAccess,
+  leftOut: Composed['leftOut'],
+): string[] =>
   row.extensions
     .filter((e) => connection.extensions?.includes(e.extensionId))
-    .map((e) => `${e.extensionId}@${e.digest}`)
+    .map((e) => `${e.extensionId}@${e.digest}:${leftOut.get(e.extensionId) ?? 'runs'}`)
     .sort();
 
 /**
  * Everything of an access that decides what a task may have read. A result is only given to a request that computes the
  * same, so any change of it, wider or narrower, loses the result.
  */
-export async function taskView(row: AccessRow, access: ResolvedAccess, toolset: Toolset): Promise<TaskView> {
+export async function taskView(
+  row: AccessRow,
+  access: ResolvedAccess,
+  { leftOut }: Composed,
+  toolset: Toolset,
+): Promise<TaskView> {
   const { connection } = access;
   const limit = connection.storeLimit;
   const scope = await hashToken(
@@ -34,7 +45,7 @@ export async function taskView(row: AccessRow, access: ResolvedAccess, toolset: 
       connection.platform,
       connection.storeView ?? null,
       sorted(connection.packs),
-      extensionState(row, access),
+      extensionState(row, access, leftOut),
       connection.customerData === true,
       limit === undefined ? null : [sorted(limit.websites), sorted(limit.storeViews)],
     ]),
