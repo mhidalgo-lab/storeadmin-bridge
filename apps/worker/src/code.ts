@@ -17,7 +17,7 @@ export async function deployCode(
   modules: readonly CodeModule[],
   storage: Storage,
   now: number,
-): Promise<CodeExtension[]> {
+): Promise<{ readonly extensions: CodeExtension[]; readonly wrote: boolean }> {
   const extensions: CodeExtension[] = [];
   for (const { name, module } of modules) {
     const { extension, errors } = await parseCodeExtension((module as { default?: unknown }).default);
@@ -25,13 +25,14 @@ export async function deployCode(
       throw new WorkerConfigError(`The code extension "${name}" cannot be used: ${errors[0]}`);
     extensions.push(extension);
   }
+  let wrote = false;
   try {
-    await recordCodeExtensions(storage, extensions, now);
+    wrote = await recordCodeExtensions(storage, extensions, now);
   } catch (error) {
     // Names ids and versions only.
     if (error instanceof Error && error.name === 'DeploymentError')
       throw new WorkerConfigError(error.message);
     throw error;
   }
-  return extensions;
+  return { extensions, wrote };
 }

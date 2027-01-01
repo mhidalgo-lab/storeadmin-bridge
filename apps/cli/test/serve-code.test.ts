@@ -98,8 +98,21 @@ describe('SAB_CODE_EXTENSIONS of a team server', () => {
     const busy = { ...env, SAB_CODE_EXTENSIONS: notes, SAB_LISTEN: `127.0.0.1:${port}` };
     await expect(serve(busy)).rejects.toThrow(/Cannot listen/);
     taken.close();
-    const list = await run({ ...env, SAB_CODE_EXTENSIONS: notes }, 'admin', 'extension', 'list', '--json');
-    expect(list.out, list.err).not.toContain('acme-notes');
+    const list = () => run({ ...env, SAB_CODE_EXTENSIONS: notes }, 'admin', 'extension', 'list', '--json');
+    expect((await list()).out).not.toContain('acme-notes');
+
+    // Refused by what the database holds: the one that is new beside it is not recorded either.
+    await serve({ ...env, SAB_CODE_EXTENSIONS: notes });
+    const other = write(
+      'other.mjs',
+      source('Another module that is new here.').replace('acme-notes', 'acme-other'),
+    );
+    await expect(serve({ ...env, SAB_CODE_EXTENSIONS: `${other},${changed}` })).rejects.toThrow(
+      /new version number/,
+    );
+    const after = await run({ ...env, SAB_CODE_EXTENSIONS: other }, 'admin', 'extension', 'list', '--json');
+    expect(after.out, after.err).toContain('acme-notes');
+    expect(after.out).not.toContain('acme-other');
   });
 
   it('loads modules for the commands that need them only, and says so when one fails', async () => {

@@ -77,6 +77,8 @@ describe('the names of a code extension that is paused or not deployed', () => {
   it('stay with the accepted code when both are on all the same, and the other is said to be left out', async () => {
     const s = await setup();
     const manifest = (await parseExtension(TAKES_THE_NAME)).extension;
+    // By digest the manifest would come first: only the rule gives the names to the code.
+    expect((manifest?.digest ?? '') < s.one.digest).toBe(true);
     await t.api(t.owner, 'POST', '/extensions', { manifest: TAKES_THE_NAME });
     // As two changes at once could leave it: past the check of the API.
     await t.storage.workspaceExtensions.set(
@@ -158,6 +160,43 @@ describe('the record of a deployed code extension', () => {
     expect(await t.storage.extensions.byDigest(s.one.digest)).toBeUndefined();
     const listed = (await t.api(t.owner, 'GET', '/extensions')).body.items;
     expect(listed).toMatchObject([{ extensionId: 'acme-tags', deployed: true }]);
+  });
+});
+
+describe('an id that was code', () => {
+  it('is refused at the review of a manifest too, also when no record of it is left', async () => {
+    const s = await setup();
+    await t.api(t.admin, 'DELETE', `${s.path}/acme-tags`);
+    const without = redeployed([]);
+    expect((await without('DELETE', `/extensions/${s.one.digest}`)).status).toBe(204);
+    const manifest = TAKES_THE_NAME.replace('id: acme\n', 'id: acme-tags\n');
+    const reviewed = await without('POST', '/extensions/review', { manifest });
+    expect(reviewed.status, reviewed.text).toBe(409);
+    expect(reviewed.body.error.message).toContain('code extension');
+  });
+});
+
+describe('the number that a record shows', () => {
+  it('is not set back when an older instance restores records on a read', async () => {
+    const s = await setup();
+    const renumbered = await codeExtension({ version: '1.5.0' });
+    await recordCodeExtensions(t.storage, [renumbered], 2);
+    const shown = async () => (await t.storage.extensions.byDigest(s.one.digest))?.version;
+    // The older instance, with 1.0.0, reads its library.
+    expect((await t.api(t.owner, 'GET', '/extensions')).status).toBe(200);
+    expect(await shown()).toBe('1.5.0');
+  });
+});
+
+describe('the tool list beside the database', () => {
+  it('counts the code extensions that are on, from what was recorded', async () => {
+    const s = await setup();
+    const packs = `/workspaces/${s.workspace.id}/catalogue`;
+    const server = (await t.api(t.admin, 'GET', packs)).body.characters;
+    const local = redeployed([], { deploymentUnknown: true });
+    expect((await local('GET', packs)).body.characters).toBe(server);
+    // The control: a server without the module offers no tool of it.
+    expect((await redeployed([])('GET', packs)).body.characters).toBeLessThan(server);
   });
 });
 

@@ -25,7 +25,7 @@ import { BUNDLED_EXTENSIONS } from './bundled-extensions.ts';
 import { cacheApiTier } from './cache.ts';
 import { type CodeModule, deployCode } from './code.ts';
 import { parseWorkerEnv, type WorkerConfig, WorkerConfigError, type WorkerEnv } from './env.ts';
-import { gateOptions, optionalShares, sharedCacheCalls } from './plans.ts';
+import { D1_COST, gateOptions, optionalShares, sharedCacheCalls } from './plans.ts';
 
 export interface WorkerRuntime {
   readonly config: WorkerConfig;
@@ -104,9 +104,12 @@ export async function bootRuntime(env: WorkerEnv, options: BootOptions = {}): Pr
   const storage = openD1Storage(env.DB, options.onUsage === undefined ? {} : { onUsage: options.onUsage });
   await storage.migrate();
 
-  const sharedCalls = sharedCacheCalls(config.plan, config.telemetry?.signals);
+  const code = await deployCode(options.codeModules ?? [], storage, (options.clock ?? systemClock).now());
+  // A start that wrote used the calls that the shared cache draws on: this isolate goes on without it.
+  const written = code.wrote ? D1_COST.perNewDeclaration : 0;
+  const sharedCalls = sharedCacheCalls(config.plan, config.telemetry?.signals, written);
   const sharedCache = config.app.cache === true ? cacheApiTier(config.app.publicUrl, sharedCalls) : undefined;
-  if (config.app.cache === true && sharedCalls === 0)
+  if (config.app.cache === true && sharedCalls === 0 && written === 0)
     logger.warn(
       `SAB_PLAN=${config.plan.name} leaves no room for the Cache API beside telemetry: answers are kept in each isolate only`,
     );
@@ -114,12 +117,6 @@ export async function bootRuntime(env: WorkerEnv, options: BootOptions = {}): Pr
     logger.warn(
       'SAB_CACHE is on: the Cache API does nothing on a workers.dev address, so answers are kept in each isolate only',
     );
-
-  const codeExtensions = await deployCode(
-    options.codeModules ?? [],
-    storage,
-    (options.clock ?? systemClock).now(),
-  );
 
   let warnedNoAddress = false;
   const telemetry = fitted(config, logger);
@@ -147,7 +144,7 @@ export async function bootRuntime(env: WorkerEnv, options: BootOptions = {}): Pr
     random: webCryptoRandom,
     logger,
     bundledExtensions: BUNDLED_EXTENSIONS,
-    codeExtensions,
+    codeExtensions: code.extensions,
     // Cloudflare sets this on every request through its edge and overwrites a client's own. A Worker that calls this
     // one through a service binding chooses its headers, and then the failed sign-in limit blocks nobody.
     clientAddress: (request) => {

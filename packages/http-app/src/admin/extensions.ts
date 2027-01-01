@@ -13,14 +13,13 @@ import {
   servedName,
 } from '@storeadmin-bridge/core';
 import type { ExtensionVersionRecord, WorkspaceExtensionRecord } from '@storeadmin-bridge/storage';
-import { codeState, deployedCode, recordCodeExtensions } from '../code.ts';
+import { codePackOf, codeState, deployedCode, recordCodeExtensions } from '../code.ts';
 import { LEFT_OUT } from '../registries.ts';
 import { catalogueChars, type Pinned, refuseOversize } from './catalogue.ts';
 import {
   CODE_WARNING,
   codeCustomerFields,
   codeInspection,
-  codePackOf,
   declarationOf,
   diffCode,
   pinnedState,
@@ -88,7 +87,7 @@ async function restoreRecords(q: Req): Promise<void> {
   const { codeExtensions, deploymentUnknown, storage, logger } = q.deps;
   if (deploymentUnknown === true || codeExtensions === undefined || codeExtensions.length === 0) return;
   try {
-    await recordCodeExtensions(storage, codeExtensions, q.now);
+    await recordCodeExtensions(storage, codeExtensions, q.now, { restore: true });
   } catch (error) {
     // Names ids and versions only.
     logger.warn('code extensions could not be recorded again', { error });

@@ -8,11 +8,12 @@ import {
   extensionPack,
   type Pack,
   parseExtension,
+  readCodeDeclaration,
   type ToolRegistry,
   TtlCache,
 } from '@storeadmin-bridge/core';
 import type { ExtensionVersionRecord, WorkspaceExtensionRecord } from '@storeadmin-bridge/storage';
-import { deployedCode } from './code.ts';
+import { codePackOf, deployedCode } from './code.ts';
 import type { AppDeps } from './deps.ts';
 import { createLineThrottle, suppressedField } from './line-throttle.ts';
 
@@ -46,8 +47,15 @@ export interface Registries {
   compose(extensions: readonly Pinned[]): Promise<Composed>;
 }
 
+/** A code extension as it was recorded: names and sizes only. */
+interface Recorded {
+  readonly digest: string;
+  readonly id: string;
+  readonly pack: Pack;
+}
+
 export function createRegistries(
-  deps: Pick<AppDeps, 'storage' | 'logger' | 'clock' | 'codeExtensions'>,
+  deps: Pick<AppDeps, 'storage' | 'logger' | 'clock' | 'codeExtensions' | 'deploymentUnknown'>,
 ): Registries {
   const { storage, logger, clock } = deps;
   const forever = Number.POSITIVE_INFINITY;
@@ -71,7 +79,7 @@ export function createRegistries(
     e: Pinned,
     known: ReadonlyMap<string, Extension>,
     records: ReadonlyMap<string, ExtensionVersionRecord>,
-  ): Promise<Extension | LeftOut> => {
+  ): Promise<Extension | LeftOut | Recorded> => {
     const out = (left: LeftOut, why: string): LeftOut => {
       unusable(e.extensionId, why);
       return left;
@@ -80,11 +88,18 @@ export function createRegistries(
     if (extension === undefined) {
       const record = records.get(e.digest);
       if (record === undefined) return out('unreadable', 'its version is not installed');
-      if (record.kind === 'code')
+      if (record.kind === 'code') {
+        // Beside the database no module may be loaded: what is on still counts against the limit of the tool list.
+        if (deps.deploymentUnknown === true) {
+          const declared = await readCodeDeclaration(record.manifest, record.digest);
+          if (declared !== undefined)
+            return { digest: e.digest, id: e.extensionId, pack: codePackOf(declared, e.digest) };
+        }
         return out(
           deployedCode(deps, e.extensionId) === undefined ? 'not-deployed' : 'declaration-changed',
           'this deployment has not the declaration that the workspace accepted',
         );
+      }
       const read = (await parseExtension(record.manifest)).extension;
       if (read === undefined) return out('unreadable', 'its manifest is not accepted any more');
       // The stored text must be the reviewed one.
@@ -117,14 +132,18 @@ export function createRegistries(
         : (await storage.extensions.byDigests(missing)).map((r) => [r.digest, r] as const),
     );
     const loaded: Extension[] = [];
+    const recorded: Recorded[] = [];
     for (const [i, result] of (await Promise.all(manifests.map((e) => load(e, known, records)))).entries())
       if (typeof result === 'string') leftOut.set(manifests[i]?.extensionId ?? '', result);
+      else if ('pack' in result) recorded.push(result);
       else loaded.push(result);
     type Entry = { readonly digest: string; readonly id: string; readonly pack: () => Pack };
     const byId = (a: Entry, b: Entry) => (a.id < b.id ? -1 : 1);
     // Code first, so that a manifest installed later cannot push out what was accepted. Never the order of digests.
     const packs: Entry[] = [
-      ...deployed.map((e) => ({ digest: e.digest, id: e.id, pack: () => e.pack })).sort(byId),
+      ...[...deployed, ...recorded]
+        .map((e) => ({ digest: e.digest, id: e.id, pack: () => e.pack }))
+        .sort(byId),
       ...loaded
         .map((e) => ({ digest: e.digest, id: e.manifest.id, pack: () => extensionPack(e) }))
         .sort(byId),

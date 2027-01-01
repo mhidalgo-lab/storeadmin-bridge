@@ -3,8 +3,6 @@
 // that the same pages show both.
 import {
   type CodeDeclaration,
-  type CodeExtension,
-  codeExtensionPack,
   forTerminal,
   readCodeDeclaration,
   servedDescription,
@@ -69,18 +67,6 @@ export async function declarationOf(
   const found = deployedCode(deps, record.extensionId);
   if (found?.digest === record.digest) return found.declaration;
   return readCodeDeclaration(record.manifest, record.digest);
-}
-
-/** The tools of a declaration that is not deployed, for their names and sizes only: nothing can be called. */
-export function codePackOf(declaration: CodeDeclaration, digest: string) {
-  const none = () => undefined;
-  const extension: CodeExtension = {
-    declaration,
-    digest,
-    text: '',
-    functions: new Map(Object.keys(declaration.tools).map((name) => [name, none] as const)),
-  };
-  return codeExtensionPack(extension);
 }
 
 type Tool = CodeDeclaration['tools'][string];

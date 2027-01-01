@@ -17,9 +17,11 @@ export const SUBREQUESTS: Readonly<Record<PlanName, number>> = { free: 50, paid:
 export const D1_COST = Object.freeze({
   /**
    * The first request of an isolate: the migrations are checked with one query, and with code extensions one more
-   * finds what is recorded, whatever their number. The first start of a new declaration writes too, out of the reserve.
+   * finds what is recorded, whatever their number.
    */
   perStart: 2,
+  /** What the first start of a new declaration adds: one batch and a read of what came of it, out of the reserve. */
+  perNewDeclaration: 2,
   /** A tool call that sends nothing to the store, on a token not seen for a minute, with one extension to read. */
   perCall: 9,
   /** A call on a grant with a quota (ADR-0028): the charge. Its settlement goes in the batch of the audit row. */
@@ -169,13 +171,15 @@ const MAX_SHARED_CACHE_CALLS = 20;
 
 /**
  * Calls to the Cache API that one tool call may make for the query cache (ADR-0025): each is a subrequest, so they get
- * what telemetry leaves of the spare ones. A read takes two, to look and to store: with fewer the shared tier is off.
+ * what telemetry leaves of the spare ones, less what the start of this isolate `used` of them. A read takes two, to
+ * look and to store: with fewer the shared tier is off.
  */
 export function sharedCacheCalls(
   plan: Pick<PlanPreset, 'spareSubrequests'>,
   signals: readonly TelemetrySignal[] = [],
+  used = 0,
 ): number {
-  const { left } = optionalShares(plan, signals);
+  const left = optionalShares(plan, signals).left - used;
   return left < 2 ? 0 : Math.min(MAX_SHARED_CACHE_CALLS, left);
 }
 
