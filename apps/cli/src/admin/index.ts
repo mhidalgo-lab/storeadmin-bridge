@@ -52,7 +52,14 @@ async function openDatabase(env: Env, io: Io, loadCode = false): Promise<Runtime
   if (!present(own['SAB_PUBLIC_URL'])) own['SAB_PUBLIC_URL'] = 'http://localhost';
   const config = parseServeEnv(own);
   const logger = createLogger({ level: 'warn', sink: (line) => io.err(line) });
-  return openRuntime(config, { logger, verify: false, loadCode });
+  try {
+    return await openRuntime(config, { logger, verify: false, loadCode });
+  } catch (error) {
+    if (!loadCode || config.codeExtensions.length === 0 || !(error instanceof ConfigError)) throw error;
+    throw new ConfigError(
+      `${error.message}\nThis command needs the code extensions of SAB_CODE_EXTENSIONS. Commands about people, tokens, grants and stores run without them.`,
+    );
+  }
 }
 
 const usesServerSettings = (env: Env): boolean =>
@@ -157,7 +164,9 @@ async function run(argv: readonly string[], deps: AdminDeps): Promise<number> {
   const out = (text: string) => io.out(forTerminal(text));
   const err = (text: string) => io.err(forTerminal(text));
   const api =
-    target(args, env) === 'remote' ? openRemote(env) : await openLocal(await openDatabase(env, io, true));
+    target(args, env) === 'remote'
+      ? openRemote(env)
+      : await openLocal(await openDatabase(env, io, command.code === true));
   try {
     const stdin: TtyLike | undefined = io.stdin ?? process.stdin;
     return await command.run({ args, env, stdin, api, out, err });

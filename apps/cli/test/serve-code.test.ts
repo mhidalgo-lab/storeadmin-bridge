@@ -2,6 +2,7 @@
 // Code extensions of `serve` and `admin` (ADR-0024). The modules import nothing, so that they load here as anywhere:
 // what Node does with a real one is in code-extension.test.ts and the tests of the loader.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { type AddressInfo, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateMasterKey } from '@storeadmin-bridge/auth';
@@ -81,10 +82,53 @@ describe('SAB_CODE_EXTENSIONS of a team server', () => {
     const list = await run({ SAB_CODE_EXTENSIONS: notes }, 'admin', 'extension', 'list', '--json');
     expect(list.out, list.err).toContain('"kind": "code"');
     expect(list.out).toContain('"deployed": true');
-    expect((await run({}, 'admin', 'extension', 'list', '--json')).out).toContain('"deployed": false');
+    expect((await run({}, 'admin', 'extension', 'list', '--json')).out).not.toContain('"deployed"');
 
     const other = await run({ SAB_CODE_EXTENSIONS: changed }, 'serve');
     expect(other.code, other.err).toBe(2);
     expect(other.err).toContain('new version number');
+  });
+
+  it('records nothing when its port is taken, and nothing of a start that fails', async () => {
+    const env = { SAB_DATABASE: join(dir, 'port.db') };
+    expect((await run(env, 'admin', 'init', '--name', 'Ada', '--email', 'ada@example.com')).code).toBe(0);
+    const taken = createServer();
+    await new Promise<void>((resolve) => taken.listen(0, '127.0.0.1', resolve));
+    const { port } = taken.address() as AddressInfo;
+    const busy = { ...env, SAB_CODE_EXTENSIONS: notes, SAB_LISTEN: `127.0.0.1:${port}` };
+    await expect(serve(busy)).rejects.toThrow(/Cannot listen/);
+    taken.close();
+    const list = await run({ ...env, SAB_CODE_EXTENSIONS: notes }, 'admin', 'extension', 'list', '--json');
+    expect(list.out, list.err).not.toContain('acme-notes');
+  });
+
+  it('loads modules for the commands that need them only, and says so when one fails', async () => {
+    const env = { SAB_DATABASE: join(dir, 'broken.db'), SAB_CODE_EXTENSIONS: broken };
+    expect((await run(env, 'admin', 'init', '--name', 'Ada', '--email', 'ada@example.com')).code).toBe(0);
+    for (const command of [
+      ['user', 'list'],
+      ['token', 'list'],
+    ]) {
+      const urgent = await run(env, 'admin', ...command);
+      expect(urgent.code, urgent.err).toBe(0);
+    }
+    const needs = await run(env, 'admin', 'extension', 'list');
+    expect(needs.code).toBe(2);
+    expect(needs.err).toContain('SAB_CODE_EXTENSIONS');
+    expect(needs.err).toContain('run without');
+  });
+
+  it('shows in the list what is deployed, as far as it knows', async () => {
+    const env = { SAB_DATABASE: join(dir, 'shown.db') };
+    expect((await run(env, 'admin', 'init', '--name', 'Ada', '--email', 'ada@example.com')).code).toBe(0);
+    await serve({ ...env, SAB_CODE_EXTENSIONS: notes });
+    const there = await run({ ...env, SAB_CODE_EXTENSIONS: notes }, 'admin', 'extension', 'list');
+    expect(there.out, there.err).toMatch(/acme-notes\s+code\s+yes/);
+    const blind = await run(env, 'admin', 'extension', 'list');
+    expect(blind.out, blind.err).toMatch(/acme-notes\s+code\s+unknown/);
+    // Beside the database nobody removes the record of what a server may have.
+    const removed = await run(env, 'admin', 'extension', 'uninstall', 'acme-notes@1.0.0');
+    expect(removed.code).toBe(1);
+    expect(removed.err).toContain('not known beside the database');
   });
 });

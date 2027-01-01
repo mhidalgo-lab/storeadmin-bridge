@@ -38,6 +38,11 @@ import { publicFetch } from './public-fetch.ts';
 
 export interface Runtime {
   readonly deps: AppDeps;
+  /**
+   * Records what is deployed; a `ConfigError` when that must not start. A server calls it once its port is its own,
+   * and serves nothing before it is done.
+   */
+  recordDeployment(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -161,8 +166,9 @@ export async function openRuntime(config: ServeConfig, options: OpenOptions): Pr
   const { logger } = options;
   const keyring = await loadKeys(config);
   // Before the database is opened: a wrong one changes nothing.
-  const codeExtensions = options.loadCode === false ? [] : await loadCode(config.codeExtensions);
+  let codeExtensions: CodeExtension[] = [];
   try {
+    if (options.loadCode !== false) codeExtensions = await loadCode(config.codeExtensions);
     checkCodeExtensions(codeExtensions);
   } catch (error) {
     throw asSetting(error);
@@ -192,6 +198,7 @@ export async function openRuntime(config: ServeConfig, options: OpenOptions): Pr
       logger,
       bundledExtensions: await bundledExtensionInfos(),
       codeExtensions,
+      ...(options.verify === false ? { deploymentUnknown: true } : {}),
       ...(config.app.allowPrivateAddresses
         ? {}
         : { resolvesToPrivate: privateAddressCheck(config, options.resolve) }),
@@ -212,12 +219,11 @@ export async function openRuntime(config: ServeConfig, options: OpenOptions): Pr
       throw new ConfigError(
         `The server does not start: ${problems.length} problem(s) with what is stored.\n${problems.map((p) => `  - ${p}`).join('\n')}`,
       );
-    // Last: a server that does not start says nothing about what is deployed.
-    if (options.verify !== false)
-      await recordCodeExtensions(storage, codeExtensions, deps.clock.now()).catch((error: unknown) => {
+    const recordDeployment = (): Promise<void> =>
+      recordCodeExtensions(storage, codeExtensions, deps.clock.now()).catch((error: unknown) => {
         throw asSetting(error);
       });
-    return { deps, close: () => storage.close() };
+    return { deps, recordDeployment, close: () => storage.close() };
   } catch (error) {
     await storage.close().catch(() => undefined);
     throw error;
