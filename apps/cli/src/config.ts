@@ -62,6 +62,7 @@ export const CONNECTION_KEYS = [
   'SAB_PACKS',
   'SAB_CUSTOMER_DATA',
   'SAB_EXTENSIONS',
+  'SAB_CODE_EXTENSIONS',
   'SAB_WRITES',
   'SAB_WRITES_EXPERIMENTAL',
   'SAB_WRITE_EXTENSIONS',
@@ -111,6 +112,13 @@ export interface Config {
   readonly telemetry?: TelemetrySettings;
   readonly connections: readonly Connection[];
   readonly extensions: readonly ExtensionRef[];
+  /**
+   * Code extensions (ADR-0024): files and package names, looked up from `codeBase`. A setting of its own, so that a name in
+   * a list of manifests never makes the server run code.
+   */
+  readonly codeExtensions: readonly string[];
+  /** The folder of the file of SAB_CONFIG, else the working folder. */
+  readonly codeBase: string;
   /** The one connection of the environment has all of them on; in a file each connection names its own. */
   readonly extensionsOnEverywhere: boolean;
   readonly defaultConnection: string | undefined;
@@ -381,7 +389,8 @@ const ENV_NAME: Readonly<Record<string, string>> = {
 };
 
 function fromEnv(env: Env, refs: References): Connection[] {
-  if (!CONNECTION_KEYS.some((k) => k !== 'SAB_EXTENSIONS' && present(env[k]))) return [];
+  const lists = ['SAB_EXTENSIONS', 'SAB_CODE_EXTENSIONS'];
+  if (!CONNECTION_KEYS.some((k) => !lists.includes(k) && present(env[k]))) return [];
   return [
     connectionFrom(
       {
@@ -458,6 +467,26 @@ export const extensionsFromEnv = (written: string): ExtensionRef[] =>
     .filter((e) => e.trim() !== '')
     .map((e) => extensionRef('SAB_EXTENSIONS', e.trim(), undefined));
 
+/** A file of code, by how it ends. A manifest never ends like this. */
+export const CODE_FILE_RE = /\.[mc]?[jt]s$/;
+/** An npm package, or a path inside one. */
+const PACKAGE_RE = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*(?:\/[\w.-]+)*$/;
+const isPath = (name: string): boolean => /^\.{1,2}(?:[\\/]|$)/.test(name) || isAbsolute(name);
+
+/** The path of a file, or the name of a package: the loader tells them apart the same way. */
+export function codeExtensionRef(where: string, written: string, base: string): string {
+  const name = written.trim();
+  if (isPath(name) || CODE_FILE_RE.test(name)) {
+    if (!CODE_FILE_RE.test(name)) throw new ConfigError(`${where}: name the file itself, such as ./acme.ts.`);
+    return resolve(base, name);
+  }
+  if (/\.ya?ml$/i.test(name))
+    throw new ConfigError(`${where} has a manifest. Name it in extensions (or SAB_EXTENSIONS).`);
+  if (!PACKAGE_RE.test(name))
+    throw new ConfigError(`${where} must hold paths of .ts or .js files, or names of packages.`);
+  return name;
+}
+
 type Fields = Readonly<Record<string, unknown>>;
 
 function object(where: string, v: unknown, keys?: readonly string[]): Fields {
@@ -501,12 +530,12 @@ function secret(where: string, v: unknown, env: Env, used: Set<string>): string 
   return env[name];
 }
 
-function fromFile(
-  path: string,
-  env: Env,
-  used: Set<string>,
-  refs: References,
-): Pick<Config, 'connections' | 'defaultConnection' | 'extensions'> {
+type Stores = Pick<
+  Config,
+  'connections' | 'defaultConnection' | 'extensions' | 'codeExtensions' | 'codeBase'
+>;
+
+function fromFile(path: string, env: Env, used: Set<string>, refs: References): Stores {
   let raw: string;
   try {
     raw = readFileSync(path, 'utf8');
@@ -525,7 +554,16 @@ function fromFile(
       throw new ConfigError('The file in SAB_CONFIG may not use YAML aliases.');
     },
   });
-  const root = object('The file in SAB_CONFIG', doc.toJS(), ['default', 'extensions', 'connections']);
+  const root = object('The file in SAB_CONFIG', doc.toJS(), [
+    'default',
+    'extensions',
+    'code_extensions',
+    'connections',
+  ]);
+  const codeBase = dirname(resolve(path));
+  const codeExtensions = (
+    names('code_extensions', root['code_extensions'], 'paths of files or names of packages') ?? []
+  ).map((e) => codeExtensionRef('code_extensions', e, codeBase));
   const extensions = (names('extensions', root['extensions'], 'ids or paths of extensions') ?? []).map((e) =>
     extensionRef('extensions', e, dirname(resolve(path))),
   );
@@ -602,6 +640,8 @@ function fromFile(
   return {
     connections,
     extensions,
+    codeExtensions,
+    codeBase,
     defaultConnection: named ?? (connections.length === 1 ? connections[0]?.name : undefined),
   };
 }
@@ -632,7 +672,7 @@ export function loadConfig(env: Env, keychain: Keychain = new Keychain()): Confi
   const unverified = env['NODE_TLS_REJECT_UNAUTHORIZED'] === '0';
   const refs: References = { unverified, keychain, items: new Map(), used: [] };
   const path = env['SAB_CONFIG'];
-  let stores: Pick<Config, 'connections' | 'defaultConnection' | 'extensions'>;
+  let stores: Stores;
   if (present(path)) {
     const both = CONNECTION_KEYS.filter((k) => present(env[k]));
     stores = fromFile(path, env, used, refs);
@@ -642,7 +682,13 @@ export function loadConfig(env: Env, keychain: Keychain = new Keychain()): Confi
   } else {
     const connections = fromEnv(env, refs);
     const extensions = present(env['SAB_EXTENSIONS']) ? extensionsFromEnv(env['SAB_EXTENSIONS']) : [];
-    stores = { connections, extensions, defaultConnection: connections[0]?.name };
+    // The folder that the server is started in.
+    const codeBase = resolve('.');
+    const codeExtensions = (env['SAB_CODE_EXTENSIONS'] ?? '')
+      .split(',')
+      .filter((e) => e.trim() !== '')
+      .map((e) => codeExtensionRef('SAB_CODE_EXTENSIONS', e, codeBase));
+    stores = { connections, extensions, codeExtensions, codeBase, defaultConnection: connections[0]?.name };
   }
   const known = new Set<string>([...ENV_KEYS, ...used]);
   const unknown = Object.keys(env).filter((k) => k.startsWith('SAB_') && !known.has(k));

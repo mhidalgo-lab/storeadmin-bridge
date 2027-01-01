@@ -5,8 +5,11 @@ import { closeSync, existsSync, fstatSync, openSync, readFileSync } from 'node:f
 import { fileURLToPath } from 'node:url';
 import {
   builtInRegistry,
+  type CodeExtension,
   type Connection,
   catalogueSize,
+  codeExtensionInfo,
+  codeExtensionPack,
   type Extension,
   type ExtensionCheck,
   type ExtensionInfo,
@@ -14,11 +17,13 @@ import {
   extensionPack,
   MAX_CATALOGUE_CHARS,
   MAX_MANIFEST_CHARS,
+  type Pack,
   parseExtension,
   RegistryError,
   type ToolRegistry,
 } from '@storeadmin-bridge/core';
 import { type Config, ConfigError } from '../config.ts';
+import { loadCodeExtension } from './code.ts';
 
 /** Come with this package, and are off until a connection names them. */
 export const BUNDLED = ['cronjob-manager', 'magefan-blog', 'mage-os-rma'] as const;
@@ -27,7 +32,10 @@ export const BUNDLED = ['cronjob-manager', 'magefan-blog', 'mage-os-rma'] as con
 export const isBundled = (id: string): boolean => (BUNDLED as readonly string[]).includes(id);
 
 export interface LoadedExtensions {
+  /** The manifests. */
   readonly loaded: readonly Extension[];
+  /** Those that are code (ADR-0024). */
+  readonly code: readonly CodeExtension[];
   /** With the built-in tools. */
   readonly registry: ToolRegistry;
   /** What a person could switch on: those of the package and those of the configuration. */
@@ -80,6 +88,16 @@ export async function bundledExtensionInfos(
   return read.filter((e) => e !== undefined).map(extensionInfo);
 }
 
+/** An id or a tool name that is taken, by another extension or a built-in pack. */
+function register(registry: ToolRegistry, where: string, pack: Pack): void {
+  try {
+    registry.registerPack(pack);
+  } catch (error) {
+    if (!(error instanceof RegistryError)) throw error;
+    throw new ConfigError(`${where} cannot be used: ${error.message}`);
+  }
+}
+
 export async function loadExtensions(config: Config): Promise<LoadedExtensions> {
   const loaded: Extension[] = [];
   const registry = builtInRegistry();
@@ -98,15 +116,21 @@ export async function loadExtensions(config: Config): Promise<LoadedExtensions> 
       throw new ConfigError(
         `${where} is not the version that was pinned: it changed. Review it with "storeadmin-bridge extension check", then update the digest.`,
       );
-    try {
-      registry.registerPack(extensionPack(extension));
-    } catch (error) {
-      if (!(error instanceof RegistryError)) throw error;
-      throw new ConfigError(`${where} cannot be used: ${error.message}`);
-    }
+    register(registry, where, extensionPack(extension));
     loaded.push(extension);
   }
-  const ids = loaded.map((e) => e.manifest.id);
+  const code: CodeExtension[] = [];
+  for (const ref of config.codeExtensions) {
+    const extension = await loadCodeExtension(ref, config.codeBase);
+    const where = `The code extension "${ref}"`;
+    const { id } = extension.declaration;
+    // Also one that is off: its name must mean one thing.
+    if ((BUNDLED as readonly string[]).includes(id))
+      throw new ConfigError(`${where} cannot be used: "${id}" comes with this package.`);
+    register(registry, where, codeExtensionPack(extension));
+    code.push(extension);
+  }
+  const ids = [...loaded.map((e) => e.manifest.id), ...code.map((e) => e.declaration.id)];
   const connections = config.connections.map((c): Connection => {
     const unknown = c.extensions?.filter((id) => !ids.includes(id)) ?? [];
     if (unknown.length > 0)
@@ -126,7 +150,7 @@ export async function loadExtensions(config: Config): Promise<LoadedExtensions> 
     .filter((p) => connections.some((c) => registry.packOn(p.id, c)))
     .flatMap((p) => p.tools);
   const size = catalogueSize(tools);
-  if (loaded.length > 0 && size > MAX_CATALOGUE_CHARS)
+  if (ids.length > 0 && size > MAX_CATALOGUE_CHARS)
     throw new ConfigError(
       `The tools would take ${size} characters of every conversation, and ${MAX_CATALOGUE_CHARS} is the most. Switch off a pack or an extension.`,
     );
@@ -134,8 +158,9 @@ export async function loadExtensions(config: Config): Promise<LoadedExtensions> 
   const others = await bundledExtensionInfos(own);
   return {
     loaded,
+    code,
     registry,
-    available: [...loaded.map(extensionInfo), ...others],
+    available: [...loaded.map(extensionInfo), ...code.map(codeExtensionInfo), ...others],
     switched: { connections },
   };
 }

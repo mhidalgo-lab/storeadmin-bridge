@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "isolatedDeclarations": false,
+    "declaration": false,
+    "paths": { "storeadmin-bridge/sdk": ["../packages/core/src/extensions/code/sdk.ts"] }
+  },
+  "include": ["."]
+}

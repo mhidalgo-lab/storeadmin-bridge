@@ -132,6 +132,8 @@ export async function startStdio(config: Config, env: Env): Promise<void> {
   host.profiles.start();
   for (const { manifest: m, digest } of extensions.loaded)
     logger.info('extension', { id: m.id, version: m.version, digest });
+  for (const { declaration: d, digest } of extensions.code)
+    logger.info('extension', { id: d.id, version: d.version, digest, code: true });
   logger.info('serving', { tools: offered().length, stores: config.connections.length });
   serveStdio(() => {
     const built = buildChangingServer({

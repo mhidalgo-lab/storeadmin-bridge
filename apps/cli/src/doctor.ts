@@ -138,6 +138,12 @@ export async function doctor(
       );
     for (const e of extensions.loaded)
       if (connection.extensions?.includes(e.manifest.id)) await probeExtension(host, connection, e, say);
+    for (const e of extensions.code) {
+      const { id, version } = e.declaration;
+      if (!connection.extensions?.includes(id)) continue;
+      say('note', `${id} ${version} is a code extension: it runs in this server, with all its rights.`);
+      await probeExtension(host, connection, e, say);
+    }
   }
   io.out(problems === 0 ? 'Everything works.' : `${problems} problem(s) found.`);
   return problems === 0 ? 0 : 1;

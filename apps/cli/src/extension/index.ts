@@ -12,12 +12,16 @@ const USAGE = `Usage:
   storeadmin-bridge extension init --from-store [connection] --module Vendor_Module [--out file.yaml]
                               Draft one
   storeadmin-bridge extension test <file or id> [tests file]
-                              Run the cases of tests.yaml, with invented answers and no store`;
+                              Run the cases of tests.yaml, with invented answers and no store
+
+check and test take a code extension (a .ts or .js file, or a package) only with --run-code, because loading it runs it.`;
 
 export async function extension(argv: readonly string[], deps: ExtensionDeps): Promise<number> {
-  const [command, ...args] = argv;
-  if (command === 'check' && (args.length === 1 || args.length === 2)) return check(args, deps);
-  if (command === 'test') return test(args, deps);
+  const [command, ...given] = argv;
+  const runCode = given.includes('--run-code');
+  const args = given.filter((a) => a !== '--run-code');
+  if (command === 'check' && (args.length === 1 || args.length === 2)) return check(args, deps, runCode);
+  if (command === 'test') return test(args, deps, runCode);
   if (command === 'init') return init(args, deps);
   if (command === undefined || command === 'help') {
     deps.io.out(USAGE);

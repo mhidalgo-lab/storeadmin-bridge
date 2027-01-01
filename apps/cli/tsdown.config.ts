@@ -6,7 +6,7 @@ import { defineConfig } from 'tsdown';
 /** Read as text, so that the build does not load the sources of the server. */
 const BUNDLED = readdirSync(new URL('../../extensions/', import.meta.url));
 
-export default defineConfig({
+const server = {
   entry: ['src/index.ts'],
   format: 'esm',
   platform: 'node',
@@ -33,4 +33,17 @@ export default defineConfig({
   },
   deps: { alwaysBundle: [/^@storeadmin-bridge\//] },
   outputOptions: { inlineDynamicImports: true },
-});
+};
+
+export default defineConfig([
+  server,
+  // `storeadmin-bridge/sdk`: what an extension imports, with types that need no other package (ADR-0024).
+  {
+    entry: ['src/sdk.ts'],
+    format: 'esm',
+    platform: 'neutral',
+    fixedExtension: true,
+    dts: true,
+    clean: false,
+  },
+]);
