@@ -10,14 +10,21 @@ import type { ToolAuditContext } from './audit.ts';
 const sorted = (list: readonly string[] = []): string[] => [...list].sort();
 
 /**
+ * What a result depends on in the extensions of a workspace: the pinned version of each one that is in use. Anything
+ * else that changes what an extension does for a workspace, like a pause, goes here.
+ */
+const extensionState = (row: AccessRow, { connection }: ResolvedAccess): string[] =>
+  row.extensions
+    .filter((e) => connection.extensions?.includes(e.extensionId))
+    .map((e) => `${e.extensionId}@${e.digest}`)
+    .sort();
+
+/**
  * Everything of an access that decides what a task may have read. A result is only given to a request that computes the
  * same, so any change of it, wider or narrower, loses the result.
  */
-export async function taskView(
-  row: AccessRow,
-  { connection }: ResolvedAccess,
-  toolset: Toolset,
-): Promise<TaskView> {
+export async function taskView(row: AccessRow, access: ResolvedAccess, toolset: Toolset): Promise<TaskView> {
+  const { connection } = access;
   const limit = connection.storeLimit;
   const scope = await hashToken(
     JSON.stringify([
@@ -27,11 +34,7 @@ export async function taskView(
       connection.platform,
       connection.storeView ?? null,
       sorted(connection.packs),
-      // The pinned version of each extension: another one, or one that is paused or gone, is another scope.
-      row.extensions
-        .filter((e) => connection.extensions?.includes(e.extensionId))
-        .map((e) => `${e.extensionId}@${e.digest}`)
-        .sort(),
+      extensionState(row, access),
       connection.customerData === true,
       limit === undefined ? null : [sorted(limit.websites), sorted(limit.storeViews)],
     ]),

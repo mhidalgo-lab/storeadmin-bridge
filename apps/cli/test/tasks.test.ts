@@ -124,6 +124,27 @@ describe('tasks over stdio', () => {
     expect(s.stderr()).not.toContain('fake-token-for-the-test');
   });
 
+  it('tells a client of 2025 nothing of tasks', async () => {
+    const mcp = new Client({ name: 'test', version: '0.0.0' });
+    await mcp.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: ['--conditions=source', fileURLToPath(new URL('stdio-entry.ts', import.meta.url))],
+        env: {
+          PATH: process.env['PATH'] ?? '',
+          SAB_STATE_DIR: scratch(),
+          SAB_URL: shopUrl,
+          SAB_BEARER_TOKEN: 'fake-token-for-the-test',
+          SAB_PACKS: 'reports',
+          SAB_TASKS: 'true',
+        },
+        stderr: 'ignore',
+      }),
+    );
+    expect(mcp.getServerCapabilities()?.extensions).toBeUndefined();
+    await mcp.close();
+  });
+
   it('answers as before without SAB_TASKS', async () => {
     const s = await stdio({});
     expect(s.mcp.getServerCapabilities()?.extensions).toBeUndefined();

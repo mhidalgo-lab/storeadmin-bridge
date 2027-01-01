@@ -229,11 +229,18 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
    * The access behind a running task, read again as a request of its person would read it (ADR-0030). Undefined: it
    * ended. Throws when it cannot be read.
    */
-  const viewAgain = async (first: AccessRow, slug: string, caller: string) => {
+  /** The ids that `viewAgain` needs: a kept task holds no more than these. */
+  const idsOf = (row: AccessRow) => ({
+    tokenHash: row.token.hash,
+    tokenId: row.token.id,
+    grantId: row.grant.id,
+  });
+
+  const viewAgain = async (first: ReturnType<typeof idsOf>, slug: string, caller: string) => {
     const at = clock.now();
     // By the token's own record: the access token of an app changes while its device stays.
-    const row = await storage.access(first.token.hash, slug, at);
-    if (row === undefined || row.token.id !== first.token.id || row.grant.id !== first.grant.id)
+    const row = await storage.access(first.tokenHash, slug, at);
+    if (row === undefined || row.token.id !== first.tokenId || row.grant.id !== first.grantId)
       return undefined;
     let access: ResolvedAccess;
     try {
@@ -476,11 +483,12 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
     // Tasks (ADR-0030): bound to this person, token, grant, workspace and what they can reach now. What the work of one
     // records is written when it ends, after this request.
     let taskEnded: ToolCallEvent | undefined;
-    const who = row;
+    const who = idsOf(row);
     const tasks = deps.tasks?.forRequest({
       person: access.userId,
       key: JSON.stringify([access.userId, access.tokenId, access.workspaceId, row.grant.id]),
       ...(await taskView(row, access, toolset)),
+      workspace: access.workspaceId,
       recheck: () => viewAgain(who, slug, callerKey),
       onCreate: (work) =>
         appendAudit(
@@ -496,7 +504,8 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
       },
     });
     const handler = createMcpHandler(
-      () =>
+      // The Tasks extension exists for clients of 2026-07-28 only, so only they are told of it.
+      ({ era }) =>
         buildMcpServer({
           tools: needed(parsedBody, offered),
           writes: offered.some((t) => t.kind !== 'read'),
@@ -525,7 +534,7 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
             ...(quota?.allowed === true ? { quota: quota.status } : {}),
             ...services.access.callExtras(),
           }),
-          ...(tasks === undefined ? {} : { tasks: tasks.hosting }),
+          ...(tasks === undefined || era !== 'modern' ? {} : { tasks: tasks.hosting }),
           onToolCall: (event) => {
             // A task answers before its work ends: the event is written then, and not with this request.
             if (tasks?.started() === true) taskEnded = event;

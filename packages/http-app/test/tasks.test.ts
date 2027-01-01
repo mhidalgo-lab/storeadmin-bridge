@@ -240,19 +240,42 @@ describe('with a task host', () => {
     await expect(c.tasks.get(id)).rejects.toThrow(/Task not found/);
   });
 
-  it('gives no result to a revoked token or a removed grant', async () => {
-    for (const end of [
-      (t: TestApp, me: Person) => t.storage.tokens.revoke(me.tokenId, t.deps.clock.now()),
-      (t: TestApp, me: Person) => t.storage.grants.delete(me.grant.id, t.deps.clock.now()),
-    ]) {
-      const a = await app();
-      const me = await a.person();
-      const c = await of(a.t, me);
-      const id = await c.start();
-      await c.done(id);
-      await end(a.t, me);
-      await expect(c.tasks.get(id)).rejects.toThrow();
-    }
+  it.each<[string, (t: TestApp, me: Person) => Promise<string>]>([
+    [
+      'a revoked token',
+      async (t, me) => {
+        await t.storage.tokens.revoke(me.tokenId, t.deps.clock.now());
+        return (await t.addToken(me.userId, me.workspace.id)).token;
+      },
+    ],
+    [
+      'a removed grant',
+      async (t, me) => {
+        await t.storage.grants.delete(me.grant.id, t.deps.clock.now());
+        await t.addGrant(me.workspace.id, me.userId, { packs: PACKS });
+        return (await t.addToken(me.userId, me.workspace.id)).token;
+      },
+    ],
+    [
+      'a person who was disabled for a while',
+      async (t, me) => {
+        await t.storage.users.update(me.userId, { disabledAt: 1 });
+        await pause(60);
+        await t.storage.users.update(me.userId, { disabledAt: null });
+        return me.token;
+      },
+    ],
+  ])('keeps no result for %s', async (_name, end) => {
+    const a = await app({ tasks: host({ sweepMs: 20 }) });
+    const me = await a.person();
+    const c = await of(a.t, me);
+    const id = await c.start();
+    await c.done(id);
+    expect(a.tasks.kept().tasks).toBe(1);
+    const token = await end(a.t, me);
+    await until(() => a.tasks.kept().tasks === 0);
+    const again = await connect(a.t, 'harbor', token);
+    await expect(again.tasks.get(id)).rejects.toThrow(/Task not found/);
   });
 
   it.each<[string, (t: TestApp, me: Person) => Promise<unknown>]>([
@@ -260,7 +283,7 @@ describe('with a task host', () => {
     ['the grant is removed', (t, me) => t.storage.grants.delete(me.grant.id, t.deps.clock.now())],
     ['the person is disabled', (t, me) => t.storage.users.update(me.userId, { disabledAt: 1 })],
     ['the packs change', (t, me) => t.storage.grants.update(me.grant.id, { packs: ['orders'] })],
-  ])('stops running work when %s, and records it', async (_name, change) => {
+  ])('stops running work when %s, and records why', async (_name, change) => {
     const a = await app({ tasks: host({ recheckMs: 10 }) });
     const me = await a.person();
     const c = await of(a.t, me);
@@ -270,6 +293,8 @@ describe('with a task host', () => {
     await change(a.t, me);
     await until(async () => (await actions(a.t)).includes('report_orders_at_risk:error'));
     expect(a.shop.state.aborted).toBeGreaterThan(0);
+    const ended = (await rows(a.t)).find((r) => r.action === 'report_orders_at_risk');
+    expect(ended?.errorCode).toBe('SAB_ACCESS_ENDED');
   });
 
   it('cancels the requests to the store, and records the cancel and the call', async () => {
@@ -289,6 +314,7 @@ describe('with a task host', () => {
       'tasks.create.report_orders_at_risk:ok',
     ]);
     const ended = (await rows(a.t)).find((r) => r.action === 'report_orders_at_risk');
+    expect(ended?.errorCode).toBe('SAB_CALL_CANCELLED');
     expect(await usage(a.t, me)).toMatchObject({ upstreamDay: ended?.upstreamRequests });
   });
 
@@ -305,22 +331,64 @@ describe('with a task host', () => {
       'tasks.create.report_orders_at_risk:ok',
       'report_orders_at_risk:error',
     ]);
+    expect((await rows(a.t))[1]?.errorCode).toBe('SAB_CALL_STOPPED');
     expect((await usage(a.t, me))?.upstreamDay).toBe((await rows(a.t))[1]?.upstreamRequests);
   });
 
-  it('refuses over the limit as a call that ran nothing', async () => {
-    const a = await app({ tasks: host({ runningPerPerson: 1 }) });
+  it('answers a call past the running limit of a person, or of a workspace, in its request', async () => {
+    for (const limits of [{ runningPerPerson: 1 }, { runningPerWorkspace: 1 }]) {
+      const a = await app({ tasks: host(limits) });
+      const me = await a.person();
+      const next = limits.runningPerWorkspace ? await a.t.person(me.workspace, { packs: PACKS }) : me;
+      const c = await of(a.t, me);
+      a.shop.state.held = true;
+      await c.start();
+      await until(() => a.shop.state.waiting > 0);
+      a.shop.state.held = false;
+      const plain = await (await of(a.t, next)).tasks.callTool(REPORT);
+      // It ran as a call does: what may stop it is what stops any call, like the share of a person of one store.
+      expect(plain.kind).toBe('result');
+      expect(JSON.stringify(plain)).not.toContain('tasks-');
+      // One task was made, and the second call is recorded as a plain one.
+      const seen = await actions(a.t);
+      expect(seen.filter((x) => x.startsWith('tasks.create.'))).toHaveLength(1);
+      expect(seen.some((x) => x.startsWith('report_orders_at_risk:'))).toBe(true);
+    }
+  });
+
+  it('records a plain call whose client went away as cancelled', async () => {
+    const a = await app();
     const me = await a.person();
-    await a.t.storage.workspaces.update(me.workspace.id, { quotas: { upstreamPerDay: 100 } });
-    const c = await of(a.t, me);
+    const gone = new AbortController();
     a.shop.state.held = true;
-    await c.start();
+    const request = a.t.app.request(`${PUBLIC_URL}/w/harbor/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${me.token}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify(call(REPORT.name)),
+      signal: gone.signal,
+    });
     await until(() => a.shop.state.waiting > 0);
-    const refused = await c.tasks.callTool(REPORT);
-    expect(JSON.stringify(refused)).toContain('SAB_RATE_LIMITED');
-    expect(await actions(a.t)).toContain('report_orders_at_risk:refused');
-    // The first still holds its reservation, the refused one gave its own back.
-    expect(await usage(a.t, me)).toMatchObject({ upstreamDay: 6 });
+    gone.abort();
+    await Promise.resolve(request).catch(() => undefined);
+    await until(async () => (await rows(a.t)).length === 1);
+    expect((await rows(a.t))[0]?.errorCode).toBe('SAB_CALL_CANCELLED');
+  });
+
+  it('tells a client of 2025 nothing of tasks', async () => {
+    const a = await app();
+    const me = await a.person();
+    const client = new Client({ name: 'test', version: '0.0.0' });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`${PUBLIC_URL}/w/harbor/mcp`), {
+        fetch: async (url, init) => a.t.app.request(String(url), init),
+        requestInit: { headers: { authorization: `Bearer ${me.token}` } },
+      }),
+    );
+    expect(client.getServerCapabilities()?.extensions).toBeUndefined();
   });
 
   it('writes no result to the database or the log', async () => {

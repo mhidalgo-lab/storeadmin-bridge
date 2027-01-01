@@ -150,13 +150,13 @@ export async function startStdio(config: Config, env: Env): Promise<void> {
     // The client is gone: stop reading, or the process would go on until the work ends.
     process.stdin.once('end', () => void tasks.close());
   }
-  serveStdio(() => {
+  serveStdio(({ era }) => {
     const built = buildChangingServer({
       tools: host.toolset.possible(),
       offered: offered(),
       contextFor: host.contextFor,
       sessionful: true,
-      ...(hosting === undefined ? {} : { tasks: hosting }),
+      ...(hosting === undefined || era !== 'modern' ? {} : { tasks: hosting }),
       ...(telemetry === undefined ? {} : { telemetry: telemetry.observer }),
       onToolCall: (e) => logger.info('tool call', { ...e }),
       onPrompt: (e) => logger.info('prompt', { ...e }),
