@@ -32,10 +32,10 @@ import {
   type WorkspaceRecord,
 } from '@storeadmin-bridge/storage';
 import { refuseOversize } from '../admin/catalogue.ts';
-import { codePackOf } from '../admin/code.ts';
 import { toolViews } from '../admin/diff.ts';
 import type { AuditNote } from '../admin/frame.ts';
 import { storeProblems } from '../boot.ts';
+import { codePackOf } from '../code.ts';
 import type { AppDeps } from '../deps.ts';
 import { plainAscii, shownAddress, skeleton } from './addresses.ts';
 import type { CodeExtensions } from './code.ts';
