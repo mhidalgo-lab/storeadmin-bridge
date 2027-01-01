@@ -49,7 +49,7 @@ export * from './extensions/manifest.ts';
 export { extensionInfo, extensionPack, servedDescription } from './extensions/runtime.ts';
 export * from './extensions/text.ts';
 export * from './http/limiter.ts';
-export { readCapped } from './http/read.ts';
+export { readCapped, Stop, type StopReason, stoppedError } from './http/read.ts';
 export * from './http/upstream-gate.ts';
 export * from './logger.ts';
 export { type FetchLike, noRedirects, outboundFetch } from './outbound.ts';
@@ -93,6 +93,16 @@ export {
   type StoreToolSpec,
   type StoreWriteToolSpec,
 } from './store-tool.ts';
+export {
+  isTaskCapable,
+  TASK_LIMITS,
+  TASK_STATUS,
+  type TaskControl,
+  type TaskHosting,
+  type TaskLimits,
+  type TaskWork,
+} from './tasks/common.ts';
+export { createTaskHost, type TaskBinding, type TaskHost, type TaskView } from './tasks/host.ts';
 export {
   createOtlpExporter,
   newTelemetryTally,

@@ -49,6 +49,8 @@ export interface ToolDefinition<I extends InputSchema = InputSchema, O = unknown
   readonly cost: number;
   /** The same for a person limited to some stores, who pays for reading what they may see. Default: `cost`. */
   readonly limitedCost?: number;
+  /** It can take long: a client that asks may run it as a task (ADR-0030). Only for a tool that reads. */
+  readonly task?: true;
   /** What the store must offer for this tool to be listed (ADR-0013). Absent: it needs no store. */
   readonly needs?: ReadonlyArray<Operation | WriteOperation>;
   readonly inputSchema: I;

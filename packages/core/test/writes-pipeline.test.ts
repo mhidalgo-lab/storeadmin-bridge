@@ -8,6 +8,7 @@ import {
   defineStoreWriteTool,
   defineWriteOperation,
   PENDING_TTL_MS,
+  Stop,
   ToolRegistry,
   Toolset,
 } from '../src/index.ts';
@@ -180,6 +181,24 @@ describe('approval on a page', () => {
     s.clock.now += PENDING_TTL_MS;
     expect((await s.call({ ...ARGS, approval_id: id })).text).toMatch(/^SAB_APPROVAL_INVALID.*expired/);
     expect(s.writes()).toEqual([]);
+  });
+});
+
+describe('a client that goes away while an approved change is sent', () => {
+  it('leaves the outcome recorded as unknown, not as cancelled', async () => {
+    const gone = new AbortController();
+    const codes: Array<string | null> = [];
+    const s = await setup({
+      context: { signal: gone.signal },
+      onToolCall: (e) => codes.push(e.errorCode),
+      fetch: async (_url, init) => {
+        if (init.method === 'GET') return Response.json({ label: 'old' });
+        gone.abort(new Stop('cancelled'));
+        throw new TypeError('socket hang up');
+      },
+    });
+    expect((await s.call(ARGS)).text).toMatch(/^SAB_WRITE_OUTCOME_UNKNOWN/);
+    expect(codes.at(-1)).toBe('SAB_WRITE_OUTCOME_UNKNOWN');
   });
 });
 

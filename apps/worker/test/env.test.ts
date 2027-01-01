@@ -126,3 +126,10 @@ describe('the query cache', () => {
     expect(refused({ SAB_CACHE: 'on' })).toContain('SAB_CACHE must be one of');
   });
 });
+
+describe('MCP Tasks', () => {
+  it('are refused: a Worker may stop work soon after its response', () => {
+    for (const value of ['true', 'false'])
+      expect(refused({ SAB_TASKS: value })).toContain('MCP Tasks need a process that outlives the request');
+  });
+});

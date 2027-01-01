@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Limiter, LimiterSource } from '../context.ts';
-import { throwIfStopped, timeLimitError } from './read.ts';
+import { stoppedError, throwIfStopped } from './read.ts';
 
 /** Default upstream calls in flight per credential (ADR-0010). */
 export const DEFAULT_CONCURRENCY = 3;
@@ -31,7 +31,7 @@ export function createSemaphoreLimiter(max: number = DEFAULT_CONCURRENCY): Limit
           // Leaves the queue: the slot goes to the next caller.
           const leave = () => {
             waiting.splice(waiting.indexOf(turn), 1);
-            reject(timeLimitError());
+            reject(stoppedError(signal));
           };
           waiting.push(turn);
           signal?.addEventListener('abort', leave, { once: true });

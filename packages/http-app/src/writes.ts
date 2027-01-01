@@ -10,6 +10,7 @@ import {
   PENDING_TTL_MS,
   type PendingWrite,
   SabError,
+  stoppedError,
   type WriteApprovals,
   type WriteOutcome,
   writesOff,
@@ -205,7 +206,7 @@ export function storageWriteApprovals(o: StorageApprovalsOptions): WriteApproval
       // Nothing can be sent once the time of this call is over, so the approval is not used up.
       if (ctx.signal?.aborted)
         throw new SabError(
-          ErrorCode.UpstreamTimeout,
+          stoppedError(ctx.signal).code,
           'This server stopped the call before anything was sent: its time limit was reached.',
           { hint: 'Call the same tool again with the same arguments and approval_id.' },
         );

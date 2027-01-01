@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // One request to a configured store: the address is built here, redirects are reported, failures become our errors.
 import { ErrorCode, SabError } from '../errors.ts';
-import { discard, throwIfStopped, timeLimitError } from '../http/read.ts';
+import { discard, stoppedError, throwIfStopped } from '../http/read.ts';
 import { type FetchLike, noRedirects } from '../outbound.ts';
 import { USER_AGENT } from '../version.ts';
 import type { Connection } from './connection.ts';
@@ -42,7 +42,7 @@ export const graphqlUrl = (connection: Connection): string => `${connection.url}
 
 /** A failure to send a request or to read its answer. */
 export function transportError(cause: unknown, signal: AbortSignal | undefined): SabError {
-  if (signal?.aborted) return timeLimitError();
+  if (signal?.aborted) return stoppedError(signal);
   if ((cause as { name?: unknown } | null)?.name === 'TimeoutError')
     return new SabError(ErrorCode.UpstreamTimeout, 'The store did not answer in time.', {
       hint: 'Ask for less data, or try again later.',

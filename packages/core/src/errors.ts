@@ -32,6 +32,12 @@ export const ErrorCode = {
   UpstreamUnavailable: 'SAB_UPSTREAM_UNAVAILABLE',
   UpstreamRejected: 'SAB_UPSTREAM_REJECTED',
   UpstreamError: 'SAB_UPSTREAM_ERROR',
+  /** The client cancelled the call, or went away before it ended. */
+  CallCancelled: 'SAB_CALL_CANCELLED',
+  /** This server stopped the call for a reason of its own: shutdown, or access it could not check. */
+  CallStopped: 'SAB_CALL_STOPPED',
+  /** The access behind the call ended while it ran. */
+  AccessEnded: 'SAB_ACCESS_ENDED',
   Internal: 'SAB_INTERNAL',
 } as const;
 
@@ -65,6 +71,9 @@ const FAULT: Readonly<Record<ErrorCode, FaultClass>> = {
   SAB_UPSTREAM_UNAVAILABLE: 'upstream',
   SAB_UPSTREAM_REJECTED: 'upstream',
   SAB_UPSTREAM_ERROR: 'upstream',
+  SAB_CALL_CANCELLED: 'caller',
+  SAB_CALL_STOPPED: 'server',
+  SAB_ACCESS_ENDED: 'caller',
   SAB_INTERNAL: 'server',
 };
 

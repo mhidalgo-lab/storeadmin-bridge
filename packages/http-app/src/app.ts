@@ -3,6 +3,7 @@
 // (ADR-0019). Built from `AppDeps` only; the host serves `app.fetch`.
 
 import { PANEL_CSP } from '@storeadmin-bridge/admin-ui';
+import { Stop } from '@storeadmin-bridge/core';
 import { Hono } from 'hono';
 import { ADMIN_PATH, adminApi } from './admin/index.ts';
 import type { AppDeps } from './deps.ts';
@@ -74,7 +75,7 @@ export function createApp(
     c.set('signal', controller.signal);
     // The client went away, or the host is closing.
     const { signal: gone } = c.req.raw;
-    const stop = () => controller.abort();
+    const stop = () => controller.abort(new Stop('cancelled'));
     if (gone.aborted) stop();
     else gone.addEventListener('abort', stop, { once: true });
     let timer: ReturnType<typeof setTimeout> | undefined;

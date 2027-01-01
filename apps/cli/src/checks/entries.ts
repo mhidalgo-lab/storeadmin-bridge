@@ -173,6 +173,7 @@ const CHOICES: Readonly<Record<string, readonly string[]>> = {
   SAB_WRITES_EXPERIMENTAL: ['true', 'false'],
   SAB_LOG_LEVEL: LOG_LEVELS,
   SAB_CACHE: ['true', 'false'],
+  SAB_TASKS: ['true', 'false'],
 };
 const NUMBERS: Readonly<Record<string, number>> = {
   SAB_CALL_BUDGET: 100,

@@ -2,7 +2,7 @@
 // Sign-in at Adobe IMS for Adobe Commerce as a Cloud Service (ADR-0022). The third way out of this server (AGENTS.md
 // rule 7): one fixed address that no setting changes. What Adobe answers to a refusal is never shown or logged.
 import { ErrorCode, SabError } from '../errors.ts';
-import { discard, readJsonPrefix, throwIfStopped, timeLimitError } from '../http/read.ts';
+import { discard, readJsonPrefix, stoppedError, throwIfStopped } from '../http/read.ts';
 import { noRedirects } from '../outbound.ts';
 import { Secret } from '../secret.ts';
 import { USER_AGENT } from '../version.ts';
@@ -104,7 +104,7 @@ async function ask(
     });
   } catch {
     // Without the cause: it could hold the request.
-    if (o.signal?.aborted) throw timeLimitError();
+    if (o.signal?.aborted) throw stoppedError(o.signal);
     throw timeout.aborted
       ? fail(ErrorCode.UpstreamTimeout, 'The sign-in of Adobe did not answer in time.', 'Try again later.')
       : fail(

@@ -4,7 +4,7 @@
 // the job of a reverse proxy.
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createLogger, type Logger } from '@storeadmin-bridge/core';
+import { createLogger, createTaskHost, type Logger } from '@storeadmin-bridge/core';
 import { createApp, isLoopbackHost, purgeAudit } from '@storeadmin-bridge/http-app';
 import { ConfigError, type Env } from '../config.ts';
 import type { Io } from '../main.ts';
@@ -34,14 +34,20 @@ export async function startServe(env: Env, options: Partial<OpenOptions> = {}): 
     config.telemetry === undefined
       ? undefined
       : startProcessTelemetry(config.telemetry, { host: 'serve', logger });
+  const tasks = config.tasks === true ? createTaskHost({ logger, clock: runtime.deps.clock }) : undefined;
   const deps = {
     ...runtime.deps,
     stopping: stopping.signal,
+    ...(tasks === undefined ? {} : { tasks }),
     ...(telemetry === undefined ? {} : { telemetry }),
   };
   let server: Server | undefined;
   try {
     const app = createApp(deps);
+    if (tasks !== undefined)
+      logger.warn(
+        'SAB_TASKS is on: reports and code extensions may run as MCP Tasks for clients that ask (experimental). They are kept in the memory of this process.',
+      );
     const publicUrl = new URL(config.app.publicUrl);
     if (publicUrl.protocol === 'http:' && !isLoopbackHost(publicUrl.hostname))
       logger.warn(
@@ -110,6 +116,8 @@ export async function startServe(env: Env, options: Partial<OpenOptions> = {}): 
     const close = (): Promise<void> => {
       closing ??= (async () => {
         clearInterval(timer);
+        // At once: results are lost with the process, so there is nothing to wait for. Each task records what it did.
+        if (tasks !== undefined) context.waitUntil(tasks.close());
         const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
         http.closeIdleConnections();
         const force = setTimeout(() => http.closeAllConnections(), SHUTDOWN_GRACE_MS);

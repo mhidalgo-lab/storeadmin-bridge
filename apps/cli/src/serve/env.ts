@@ -52,6 +52,8 @@ export const SERVE_ENV_KEYS = [
   'SAB_AUDIT_RETENTION_DAYS',
   'SAB_TEST_MODE',
   'SAB_CACHE',
+  // MCP Tasks (ADR-0030, experimental).
+  'SAB_TASKS',
   'SAB_CALL_BUDGET',
   'SAB_CONCURRENCY',
   'SAB_LOG_LEVEL',
@@ -79,6 +81,8 @@ export interface ServeConfig {
   readonly masterKeyPrevious: string | undefined;
   readonly listen: { readonly host: string; readonly port: number };
   readonly app: AppConfig;
+  /** `SAB_TASKS` (ADR-0030, experimental): offer MCP Tasks. Absent: off. */
+  readonly tasks?: boolean;
   /** Absent: telemetry is off. */
   readonly telemetry?: TelemetrySettings;
   /** Reverse proxies whose X-Forwarded-For and X-Forwarded-Proto are believed. */
@@ -193,6 +197,7 @@ export function parseServeEnv(env: Env): ServeConfig {
   };
   const telemetry = telemetryFrom(env);
   return {
+    ...(flag(env, 'SAB_TASKS') ? { tasks: true } : {}),
     ...(telemetry === undefined ? {} : { telemetry }),
     database: database.trim(),
     codeExtensions: codeExtensionsFromEnv(env['SAB_CODE_EXTENSIONS'] ?? ''),

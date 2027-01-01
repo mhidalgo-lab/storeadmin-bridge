@@ -10,6 +10,7 @@ import {
   createBudget,
   createLogger,
   createStores,
+  createTaskHost,
   type FetchLike,
   LimiterPool,
   type Logger,
@@ -139,12 +140,23 @@ export async function startStdio(config: Config, env: Env): Promise<void> {
   for (const { declaration: d, digest } of extensions.code)
     logger.info('extension', { id: d.id, version: d.version, digest, code: true });
   logger.info('serving', { tools: offered().length, stores: config.connections.length });
-  serveStdio(() => {
+  // One person and one process: every task is theirs, and ends with the process.
+  const tasks = config.tasks === true ? createTaskHost({ logger }) : undefined;
+  const hosting = tasks?.forRequest({ person: 'local', key: 'local', scope: '' }).hosting;
+  if (tasks !== undefined) {
+    logger.info(
+      'SAB_TASKS is on: reports and code extensions may run as MCP Tasks for clients that ask (experimental)',
+    );
+    // The client is gone: stop reading, or the process would go on until the work ends.
+    process.stdin.once('end', () => void tasks.close());
+  }
+  serveStdio(({ era }) => {
     const built = buildChangingServer({
       tools: host.toolset.possible(),
       offered: offered(),
       contextFor: host.contextFor,
       sessionful: true,
+      ...(hosting === undefined || era !== 'modern' ? {} : { tasks: hosting }),
       ...(telemetry === undefined ? {} : { telemetry: telemetry.observer }),
       onToolCall: (e) => logger.info('tool call', { ...e }),
       onPrompt: (e) => logger.info('prompt', { ...e }),
