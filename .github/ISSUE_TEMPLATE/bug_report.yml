@@ -9,19 +9,19 @@ body:
         Never paste credentials, store addresses you cannot share, or data of customers and orders.
   - type: input
     id: version
-    attributes: { label: storeadmin-bridge version, placeholder: "0.1.0" }
+    attributes: { label: storeadmin-bridge version, placeholder: "0.11.0" }
     validations: { required: true }
   - type: dropdown
     id: mode
     attributes:
       label: Deployment mode
-      options: [stdio (npx), Claude Code plugin, Docker]
+      options: [stdio (npx), Claude Code plugin, Team server with Node, Team server with Docker, Cloudflare Worker]
     validations: { required: true }
   - type: dropdown
     id: platform
     attributes:
       label: Store platform
-      options: [Adobe Commerce, Magento Open Source, Mage-OS, Don't know]
+      options: [Adobe Commerce, Adobe Commerce as a Cloud Service, Magento Open Source, Mage-OS, Don't know]
   - type: input
     id: store_version
     attributes: { label: Store version, placeholder: "2.4.9" }
