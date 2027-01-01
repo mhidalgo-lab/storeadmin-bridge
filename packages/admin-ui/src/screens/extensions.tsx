@@ -3,6 +3,7 @@
 // The extension library and the change of a workspace. What was reviewed is what is installed (digest), and what was
 // shown is what is switched on (`digest` and `expect`).
 import {
+  Badge,
   Button,
   DangerForm,
   EmptyState,
@@ -22,7 +23,15 @@ import { DiffView, type ExtensionDiff, type Inspection, InspectionView } from '.
 const LIBRARY = '/admin/extensions';
 const enc = encodeURIComponent;
 
+/** What a person reads wherever code is named: nothing on a page contains it. */
+export const CODE_IS_NOT_CONTAINED =
+  'Code is not contained: it runs with all the rights of this server and can reach every secret and the data of every workspace. Only whoever deploys the server can add or change it.';
+
 export interface LibraryVersion {
+  /** Absent or `manifest`: installed by an owner. `code`: part of a deployment. */
+  readonly kind?: 'manifest' | 'code' | undefined;
+  /** Of code: this server has it. */
+  readonly deployed?: boolean | undefined;
   readonly extensionId: string;
   readonly version: string;
   readonly digest: string;
@@ -51,6 +60,7 @@ export function libraryPage(props: LibraryProps): string {
         title="Extensions"
         lead="Installed versions. Installing switches nothing on: each workspace chooses."
       />
+      {props.versions.some((v) => v.kind === 'code') ? <p class="warning">{CODE_IS_NOT_CONTAINED}</p> : null}
       {groups.size === 0 ? (
         <EmptyState>
           No extension is installed.{' '}
@@ -63,7 +73,18 @@ export function libraryPage(props: LibraryProps): string {
             <ul class="items">
               {versions.map((v) => (
                 <li>
-                  <a href={`${LIBRARY}/${enc(v.digest)}`}>{`${v.title} ${v.version}`}</a> installed{' '}
+                  <a href={`${LIBRARY}/${enc(v.digest)}`}>{`${v.title} ${v.version}`}</a>{' '}
+                  {v.kind === 'code' ? (
+                    <>
+                      <Badge tone="error">code</Badge>{' '}
+                      <Badge tone={v.deployed === true ? 'ok' : 'muted'}>
+                        {v.deployed === true ? 'deployed' : 'not deployed'}
+                      </Badge>{' '}
+                      first deployed
+                    </>
+                  ) : (
+                    'installed'
+                  )}{' '}
                   <Time at={v.installedAt} /> <code>{v.digest}</code>
                 </li>
               ))}
@@ -209,8 +230,9 @@ export function extensionPage(props: ExtensionDetailProps): string {
       <Facts
         items={[
           ['Extension', <code>{v.extensionId}</code>],
+          ...(v.kind === 'code' ? ([['Kind', 'code of the deployment']] as const) : []),
           ['Digest', <code>{v.digest}</code>],
-          ['Installed', <Time at={v.installedAt} />],
+          [v.kind === 'code' ? 'First deployed' : 'Installed', <Time at={v.installedAt} />],
           ['Characters', String(props.characters)],
         ]}
       />
@@ -228,7 +250,7 @@ export function extensionPage(props: ExtensionDetailProps): string {
         </ul>
       )}
       <InspectionView inspection={props.inspection} />
-      {props.user.role === 'owner' ? (
+      {props.user.role === 'owner' && !(v.kind === 'code' && v.deployed === true) ? (
         <>
           <h2>Uninstall</h2>
           <DangerForm
@@ -249,6 +271,9 @@ export interface ExtensionPreview extends ExtensionDiff {
   readonly extensionId: string;
   readonly from?: { readonly version: string; readonly digest: string } | undefined;
   readonly to: { readonly version: string; readonly digest: string; readonly title: string };
+  /** A code extension; `unreadable`: what was accepted cannot be compared with. */
+  readonly code?: boolean | undefined;
+  readonly unreadable?: boolean | undefined;
   readonly catalogue: { readonly before: number; readonly after: number; readonly limit: number };
 }
 
@@ -274,6 +299,20 @@ export function extensionPreviewPage(props: ExtensionPreviewProps): string {
         title={`${p.to.title}: what changes in ${props.workspace.name}`}
         lead={p.from === undefined ? 'It is switched on: everything is new.' : undefined}
       />
+      {p.code === true ? (
+        <p class="warning">
+          {CODE_IS_NOT_CONTAINED} What is compared is what it declares: a change of code alone does not show.
+        </p>
+      ) : null}
+      {p.unreadable === true ? (
+        <p class="warning">The accepted declaration cannot be read any more: everything counts as new.</p>
+      ) : null}
+      {p.code === true && p.from !== undefined ? (
+        <p>
+          Until it is accepted it has no tools here. Accepting leaves its changes off until an owner allows
+          them.
+        </p>
+      ) : null}
       <Facts
         items={[
           ['Extension', <code>{p.extensionId}</code>],
@@ -304,7 +343,13 @@ export function extensionPreviewPage(props: ExtensionPreviewProps): string {
         <Form action={`${back}/extensions/${enc(p.extensionId)}`} csrf={props.user.csrf} label="Confirm">
           <input type="hidden" name="digest" value={p.to.digest} />
           <input type="hidden" name="expect" value={p.from?.digest ?? ''} />
-          <Button>{p.from === undefined ? 'Switch on' : 'Change version'}</Button>
+          <Button>
+            {p.from === undefined
+              ? 'Switch on'
+              : p.code === true
+                ? 'Accept this declaration'
+                : 'Change version'}
+          </Button>
         </Form>
       )}
       <p>
