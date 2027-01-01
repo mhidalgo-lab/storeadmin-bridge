@@ -52,7 +52,7 @@ Phase 8 blocks nothing: without a SaaS tenant it ships as experimental, or waits
 
 ## Task index
 
-Phases 0 to 9 are released. One item of them is open: trying real clients against a server on the internet (P6-03).
+Phases 0 to 10 are released. One item of them is open: trying real clients against a server on the internet (P6-03).
 
 Phases 0 to 10 have task files. Later phases get theirs when they start, so they can use what was learned.
 

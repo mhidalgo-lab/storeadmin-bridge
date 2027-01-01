@@ -67,12 +67,13 @@ or some logic can be a [code extension](docs/guide/code-extensions.md) in TypeSc
 ## For a team
 
 One server holds the store credentials, and each person gets their own access: which packs and extensions, which websites
-or store views, and whether customer data is shown. Every call is in an audit log.
+or store views, whether customer data is shown, and how many calls a day. Every call is in an audit log.
 
 - [Self-hosting](docs/guide/self-hosting.md) with Node or Docker
 - [On Cloudflare](docs/guide/cloudflare.md): the same server on a Worker with D1
 - [The panel](docs/guide/admin-panel.md): sign in and manage it in the browser
 - [Moving a server](docs/guide/moving-a-server.md): the configuration as a file, without secrets
+- [Observability](docs/guide/observability.md): telemetry to your own collector, off by default
 - [Apps with OAuth](docs/guide/connect-apps.md): claude.ai, mobile and IDE clients, without a token to paste
 - [Threat model](docs/THREAT-MODEL.md): what it protects, and what not
 

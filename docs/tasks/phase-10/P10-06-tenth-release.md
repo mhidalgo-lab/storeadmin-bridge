@@ -1,7 +1,7 @@
 ---
 id: P10-06
 title: Review, release
-status: doing
+status: done
 priority: high
 depends: [P10-01, P10-02, P10-03, P10-04, P10-05]
 adr: []
@@ -12,7 +12,7 @@ adr: []
 - [x] Code reviews and security audit; findings fixed
 - [x] Live check on both local stores
 - [x] Guides, configuration reference, threat model
-- [ ] 0.10.0 released (the owner merges the version pull request)
+- [x] 0.10.0 released (2027-01-01)
 
 ## Review (2027-01-01)
 
@@ -48,6 +48,12 @@ Then a code review and a security audit of the phase as a whole, for what falls 
   Commerce it was only asked for a SKU that does not exist, and refused.
 - Admin links: see ADR-0026.
 - The query cache answered a repeated question on Adobe Commerce and said so.
+
+## Release check (2027-01-01)
+
+- npm has 0.10.0 as `latest`, with provenance. Installed in an empty folder, the command starts and `storeadmin-bridge/sdk` loads.
+- The tarball of the GitHub release is the one on npm, its checksums match and its attestation verifies.
+- The MCP Registry lists 0.10.0 as the latest. The image is there for amd64 and arm64, and the amd64 one starts.
 
 ## Not done
 
