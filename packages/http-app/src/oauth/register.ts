@@ -13,7 +13,7 @@ import { type OAuthClientRecord, StorageError } from '@storeadmin-bridge/storage
 import { readBody, tookTooLong } from '../http.ts';
 import type { OAuthApp, OAuthKit } from './context.ts';
 import { isJsonType, oauthError, oauthJson, tooMany } from './http.ts';
-import { clientOf, OAUTH_LIMITS, overLimit, recordRefusal, WINDOWS } from './limits.ts';
+import { clientOf, OAUTH_LIMITS, overOpenLimit, recordRefusal, WINDOWS } from './limits.ts';
 import { OAuthAudit, selfRegistrationOn } from './settings.ts';
 
 const MAX_BODY_BYTES = 16 * 1024;
@@ -27,13 +27,13 @@ export function mountRegister(app: OAuthApp, kit: OAuthKit): void {
     try {
       const client = clientOf(deps, c);
       // Without a usable address all callers share one count, so that registration cannot be flooded.
-      const wait = await overLimit(
-        deps,
+      const wait = await overOpenLimit(
+        kit,
         'oa-reg',
         client.bucket ?? 'none',
         OAUTH_LIMITS.registerPerHour,
         WINDOWS.hour,
-        now,
+        true,
       );
       if (wait !== undefined) {
         await recordRefusal(kit, 'rate_limited_register', client, requestId);

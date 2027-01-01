@@ -7,7 +7,7 @@ products themselves: `to verify` until somebody does.
 
 | Client | Local (stdio) | Team server | Source | Read on | Real client |
 |---|---|---|---|---|---|
-| Claude Code | `claude mcp add ... -- npx -y storeadmin-bridge` | `claude mcp add --transport http` with `--header` | <https://code.claude.com/docs/en/mcp> | 2027-01-01 | to verify |
+| Claude Code | `claude mcp add ... -- npx --prefix / -y storeadmin-bridge` | `claude mcp add --transport http` with `--header` | <https://code.claude.com/docs/en/mcp> | 2027-01-01 | to verify |
 | Claude Desktop | `mcpServers`, `command`, `args`, `env` | the third-party `mcp-remote` bridge | <https://modelcontextprotocol.io/docs/develop/connect-local-servers> (local; `mcp-remote` not read again) | 2027-01-01 | to verify |
 | Cursor | `mcpServers`, `type: "stdio"`, `command`, `args`, `env` | `mcpServers`, `url`, `headers` | <https://cursor.com/docs/context/mcp> (redirected to <https://docs.grok.com/build/agents-window/mcp>) | 2027-01-01 | to verify |
 | VS Code | as GitHub Copilot CLI | as GitHub Copilot CLI | <https://code.visualstudio.com/docs/agents/reference/mcp-configuration>. Its older `servers` form in `.vscode/mcp.json` goes away in February 2027; `doctor` still reads it | 2027-01-01 | to verify |

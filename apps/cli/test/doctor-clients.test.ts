@@ -58,7 +58,11 @@ async function run(deprecated?: Parameters<typeof checkClients>[2]) {
   return { code, out: lines.join('\n') };
 }
 
-const local = (env: Record<string, string>) => ({ command: 'npx', args: ['-y', 'storeadmin-bridge'], env });
+const local = (env: Record<string, string>) => ({
+  command: 'npx',
+  args: ['--prefix', '/', '-y', 'storeadmin-bridge'],
+  env,
+});
 const cursor = () => join(home, '.cursor', 'mcp.json');
 
 describe('doctor --clients', () => {
@@ -363,6 +367,30 @@ describe('doctor --clients', () => {
     );
     expect(code).toBe(1);
     expect(out.join('\n')).toContain('More than one kind of credential');
+  });
+});
+
+describe('npx and the open folder', () => {
+  const warned = (entry: object) =>
+    checkEntry(entry, 'local server', 'cursor', []).some((f) => f.message.includes('"--prefix", "/"'));
+  it.each([
+    [{ command: 'npx', args: ['-y', 'storeadmin-bridge'] }, true],
+    [{ command: 'npx -y storeadmin-bridge' }, true],
+    [{ command: 'cmd', args: ['/c', 'npx', '-y', 'storeadmin-bridge@0.10.0'] }, true],
+    [{ command: 'C:\\nodejs\\npx.cmd', args: ['--prefix', '.', '-y', 'storeadmin-bridge'] }, true],
+    [{ command: 'npx', args: ['--prefix', '/', '-y', 'storeadmin-bridge'] }, false],
+    [{ command: 'npx', args: ['--prefix=C:\\tools', '-y', 'storeadmin-bridge'] }, false],
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the client fills it in.
+    [{ command: 'npx', args: ['--prefix', '${CLAUDE_PLUGIN_ROOT}', '-y', 'storeadmin-bridge'] }, false],
+    [{ command: 'storeadmin-bridge' }, false],
+  ])('%j: warns %s', (entry, expected) => expect(warned(entry)).toBe(expected));
+
+  it('no entry of ours starts npx in it: the snippets and the plugin', () => {
+    for (const client of CLIENTS) expect(snippet(client)).toMatch(/--prefix"?,?\s*"?\//);
+    const plugin = JSON.parse(
+      readFileSync(new URL('../../../plugins/storeadmin-bridge/.mcp.json', import.meta.url), 'utf8'),
+    );
+    expect(warned(plugin.mcpServers.storeadmin)).toBe(false);
   });
 });
 

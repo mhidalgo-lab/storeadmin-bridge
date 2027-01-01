@@ -25,8 +25,8 @@ not all of them.
 | `SAB_IMS_CLIENT_SECRET` | Client secret |
 | `SAB_IMS_ORG_ID` | Organization id |
 
-`npx -y storeadmin-bridge config claude-code` prints an entry for an integration: replace its address and its four values with these. For
-several stores, see [the file](../reference/configuration.md#several-stores). Then run `npx -y storeadmin-bridge doctor` with the same settings.
+`npx --prefix / -y storeadmin-bridge config claude-code` prints an entry for an integration: replace its address and its four values with these. For
+several stores, see [the file](../reference/configuration.md#several-stores). Then run `npx --prefix / -y storeadmin-bridge doctor` with the same settings.
 
 ## On the team server
 

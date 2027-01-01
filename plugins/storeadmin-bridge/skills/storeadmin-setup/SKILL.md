@@ -13,7 +13,7 @@ Without a store the server only has `whoami`. The settings are filled in by the 
    <https://github.com/mhidalgo-lab/storeadmin-bridge/blob/main/docs/guide/getting-started.md> lists the exact ones.
 3. For this plugin the user opens `/plugin`, the installed plugin, Configure, and fills in the store address and the
    four values. Then `/reload-plugins` or a new session.
-4. For several stores, an admin user, or a store on Adobe Commerce as a Cloud Service, the plugin is not enough: `npx -y storeadmin-bridge config claude-code` prints an
+4. For several stores, an admin user, or a store on Adobe Commerce as a Cloud Service, the plugin is not enough: `npx --prefix / -y storeadmin-bridge config claude-code` prints an
    entry to add by hand, and docs/reference/configuration.md explains the file.
-5. `npx -y storeadmin-bridge doctor`, run by the user with the same settings, says what is wrong.
+5. `npx --prefix / -y storeadmin-bridge doctor`, run by the user with the same settings, says what is wrong.
 6. `SAB_SIGN_IN_REQUIRED`: the user runs the `login` command that the message names, in a terminal.

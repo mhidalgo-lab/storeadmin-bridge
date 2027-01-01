@@ -2,6 +2,7 @@
 // What one app keeps for the life of the process, shared by its routes: caches of definitions and completed values,
 // and the helpers of the limits. No request data.
 import { TtlCache } from '@storeadmin-bridge/core';
+import type { WindowHit } from '@storeadmin-bridge/storage';
 import type { AppDeps } from './deps.ts';
 import { rateLimited, retryAfterSeconds } from './http.ts';
 import { createRegistries, type Registries } from './registries.ts';
@@ -18,6 +19,12 @@ export interface FailedSignIns {
   blocked(address: string | undefined): Promise<Response | undefined>;
   /** Counts a failure. True when the caller should write its audit row: at most one per address and minute. */
   failed(address: string | undefined): Promise<boolean>;
+  /**
+   * Counts a request that anybody can send. A full window is remembered, so a refusal writes nothing. Where writes are
+   * counted (`failureWrites`) this process goes on by itself once its share is used: the limit then holds for each
+   * process and no longer over all of them. `exact`: every one that is let through is counted for all.
+   */
+  hit(key: string, limit: number, windowMs: number, exact?: boolean): Promise<WindowHit>;
   /** True at most once a minute for `key`, within what may be written: for the row of a refusal that is not counted. */
   once(key: string): Promise<boolean>;
 }
@@ -49,8 +56,27 @@ function failedSignIns(deps: AppDeps): FailedSignIns {
   const mayWrite = writes();
   // Apart, so that refusals which count nothing never use up what counting guesses needs.
   const mayNote = writes();
+  const mayCount = writes();
+  const counted = new TtlCache<WindowHit>({ max: 5_000, ttlMs: 60 * WINDOW_MS, clock });
   const noted = new TtlCache<true>({ max: 5_000, ttlMs: WINDOW_MS, clock });
   return {
+    async hit(key, limit, windowMs, exact = false) {
+      const now = clock.now();
+      const seen = counted.get(key);
+      if (seen !== undefined && !seen.allowed) return seen;
+      let next: WindowHit;
+      if (exact || mayCount(now)) next = await storage.limits.hit(key, limit, windowMs, now);
+      else {
+        const count = (seen?.count ?? 0) + 1;
+        next = {
+          allowed: count <= limit,
+          count: Math.min(count, limit),
+          resetAt: seen?.resetAt ?? now + windowMs,
+        };
+      }
+      counted.set(key, next, next.resetAt - now);
+      return next;
+    },
     async once(key) {
       const now = clock.now();
       // Known here already: a repeat must not use up what the first row of another key needs.

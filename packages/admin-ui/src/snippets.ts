@@ -60,6 +60,13 @@ export const TOKEN_PLACEHOLDER = '<your-device-token>';
 const VSCODE_FILES =
   'Add the entry to ~/.copilot/mcp-config.json (all projects) or .mcp.json (one project), which VS Code and the Copilot CLI read.';
 
+/**
+ * npx takes a package, and the registry to get it from, out of the folder it starts in before anything else, and a
+ * client starts it in the open project. Without the prefix a repository somebody else wrote could bring its own
+ * "storeadmin-bridge", which would get the secrets of the entry.
+ */
+export const NPX_ARGS: readonly string[] = ['--prefix', '/', '-y'];
+
 const json = (value: unknown): string => JSON.stringify(value, null, 2);
 const bearer = (token: string): string => `Bearer ${token}`;
 
@@ -81,7 +88,7 @@ export function claudeDesktop(i: SnippetInput): string {
       [i.name]: {
         command: 'npx',
         // biome-ignore lint/suspicious/noTemplateCurlyInString: mcp-remote expands ${...} from `env`, not a template.
-        args: ['-y', 'mcp-remote', i.url, '--header', 'Authorization:${SAB_AUTH}'],
+        args: [...NPX_ARGS, 'mcp-remote', i.url, '--header', 'Authorization:${SAB_AUTH}'],
         env: { SAB_AUTH: bearer(i.token) },
       },
     },

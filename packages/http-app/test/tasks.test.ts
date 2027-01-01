@@ -266,7 +266,7 @@ describe('with a task host', () => {
         await t.storage.users.update(me.userId, { disabledAt: 1 });
         await pause(60);
         await t.storage.users.update(me.userId, { disabledAt: null });
-        return me.token;
+        return (await t.addToken(me.userId, me.workspace.id)).token;
       },
     ],
   ])('keeps no result for %s', async (_name, end) => {

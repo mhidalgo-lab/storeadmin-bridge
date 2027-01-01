@@ -131,6 +131,26 @@ describe('commands', () => {
       /not the pinned version/,
     );
     expect((await command('check', write('bad.yaml', 'id: x'))).code).toBe(1);
+    // A change can show a text of the store when it fails: whoever reviews it has to see where that comes from.
+    const writes = `apiVersion: storeadmin-bridge/v1
+id: demo
+version: 1.0.0
+title: Demo, unofficial
+operations:
+  close:
+    rest: POST /V1/demo/{id}/close
+    params: { id: { type: integer } }
+    body: { done: { value: true } }
+    answer: { error: errors }
+tools:
+  close:
+    title: Close demo
+    description: Close one demo record of the store, named by its id.
+    operation: close
+    storeScope: hidden
+    write: { scope: all }
+`;
+    expect((await command('check', write('writes.yaml', writes))).text).toContain('failure in errors');
     expect((await command('nope')).code).toBe(2);
   });
 

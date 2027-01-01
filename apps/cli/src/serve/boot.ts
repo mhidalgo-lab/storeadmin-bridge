@@ -31,7 +31,7 @@ import { looseFileModes, openSqliteStorage } from '@storeadmin-bridge/storage-sq
 import { ConfigError } from '../config.ts';
 import { loadCodeExtension } from '../extension/code.ts';
 import { bundledExtensionInfos } from '../extension/load.ts';
-import { clientAddress, proxyReportsHttp } from './client-address.ts';
+import { clientAddress, looksLikeUnknownProxy, proxyReportsHttp } from './client-address.ts';
 import { dnsCheckedFetch, type Resolver, resolveAll } from './dns-fetch.ts';
 import type { ServeConfig } from './env.ts';
 import { publicFetch } from './public-fetch.ts';
@@ -181,6 +181,7 @@ export async function openRuntime(config: ServeConfig, options: OpenOptions): Pr
         files: loose.map((f) => `${f.file} (${f.mode})`),
         hint: 'They hold sealed secrets and personal data: chmod 600 them, unless a group needs them on purpose.',
       });
+    let proxyWarned = false;
     const deps: AppDeps = {
       storage,
       keyring,
@@ -203,8 +204,19 @@ export async function openRuntime(config: ServeConfig, options: OpenOptions): Pr
         ? {}
         : { resolvesToPrivate: privateAddressCheck(config, options.resolve) }),
       // The socket's address; forwarding headers only from a configured reverse proxy.
-      clientAddress: (request, env) =>
-        clientAddress(socketAddress(env), request.headers.get('x-forwarded-for'), config.trustedProxies),
+      clientAddress: (request, env) => {
+        const socket = socketAddress(env);
+        const forwarded = request.headers.get('x-forwarded-for');
+        // Once: anybody can send the header.
+        if (!proxyWarned && looksLikeUnknownProxy(socket, forwarded, config.trustedProxies)) {
+          proxyWarned = true;
+          logger.warn(
+            'a request with X-Forwarded-For came from an address that is not in SAB_TRUSTED_PROXIES. If it is your proxy, add it: until then everybody behind it counts as one client, and wrong tokens of one lock out all',
+            { address: socket },
+          );
+        }
+        return clientAddress(socket, forwarded, config.trustedProxies);
+      },
       reportsPlainHttp: (request, env) =>
         proxyReportsHttp(socketAddress(env), request.headers.get('x-forwarded-proto'), config.trustedProxies),
     };

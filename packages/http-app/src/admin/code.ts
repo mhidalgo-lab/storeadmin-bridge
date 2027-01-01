@@ -17,6 +17,7 @@ import {
   type Described,
   diffDescribed,
   type ExtensionDiff,
+  headChanges,
   operationViews,
   requestOf,
   type ToolView,
@@ -200,12 +201,7 @@ function valuesOf(from: CodeDeclaration | undefined, to: CodeDeclaration, diff: 
 /** From what was accepted (nothing, when it is off or cannot be read) to what is deployed. */
 export function diffCode(from: CodeDeclaration | undefined, to: CodeDeclaration): ExtensionDiff {
   const diff = diffDescribed(from === undefined ? undefined : described(from), described(to));
-  const head =
-    from === undefined
-      ? []
-      : (['title', 'requires', 'platforms'] as const).filter(
-          (k) => JSON.stringify(from[k]) !== JSON.stringify(to[k]),
-        );
+  const head = headChanges(from, to);
   const full = head.length === 0 ? diff : { ...diff, extension: head };
   return { ...full, values: valuesOf(from, to, full) };
 }

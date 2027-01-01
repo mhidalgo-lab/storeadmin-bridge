@@ -1322,9 +1322,15 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
         await s.users.update(user.id, { disabledAt: T0 });
         expect(await get()).toBeUndefined();
         await s.users.update(user.id, { disabledAt: null });
-        expect(await get()).toBeDefined();
-        await s.grants.delete(grantId, T0 + 2);
+        // Revoked for good: a person who is enabled again makes a new one.
         expect(await get()).toBeUndefined();
+        await s.tokens.create(
+          { kind: 'device', userId: user.id, workspaceId: ws.id, name: 'new', hash: hex(12) },
+          T0,
+        );
+        expect(await get(hex(12))).toBeDefined();
+        await s.grants.delete(grantId, T0 + 2);
+        expect(await get(hex(12))).toBeUndefined();
         const bo = await mkUser('bo@example.com');
         await s.tokens.create(
           { kind: 'device', userId: bo.id, workspaceId: ws.id, name: 'x', hash: hex(11) },

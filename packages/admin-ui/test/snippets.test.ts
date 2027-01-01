@@ -82,12 +82,12 @@ describe('client snippets', () => {
     expect(Object.keys(cfg)).toEqual(['mcpServers']);
     const entry = cfg.mcpServers['storeadmin-harbor-lane'];
     expect(entry.command).toBe('npx');
-    expect(entry.args.slice(0, 3)).toEqual(['-y', 'mcp-remote', input.url]);
-    expect(entry.args[3]).toBe('--header');
+    expect(entry.args.slice(0, 5)).toEqual(['--prefix', '/', '-y', 'mcp-remote', input.url]);
+    expect(entry.args[5]).toBe('--header');
     // The header argument has no space; the value with "Bearer " is in env and referenced by name.
     // biome-ignore lint/suspicious/noTemplateCurlyInString: mcp-remote expands this from `env`.
-    expect(entry.args[4]).toBe('Authorization:${SAB_AUTH}');
-    expect(entry.args[4]).not.toMatch(/\s/);
+    expect(entry.args[6]).toBe('Authorization:${SAB_AUTH}');
+    expect(entry.args[6]).not.toMatch(/\s/);
     expect(entry.env).toEqual({ SAB_AUTH: `Bearer ${input.token}` });
     expect(entry.args.join(' ')).not.toContain(input.token);
   });

@@ -23,6 +23,8 @@ export interface WriteOperation {
    * all is well.
    */
   readonly refusal?: (answer: unknown) => string | undefined;
+  /** The store saves it piece by piece, so an answer that says "refused" may come after a part was saved. */
+  readonly inPieces?: true;
 }
 
 const WRITE_RE = /^(?:POST|PUT) (\/V[1-9]\/[A-Za-z0-9_-]+(?:\/(?:[A-Za-z0-9_-]+|\{[A-Za-z]\w*\}))*)$/;

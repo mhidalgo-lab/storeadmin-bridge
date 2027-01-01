@@ -107,7 +107,8 @@ bridge.example.com {
 With nginx, set `proxy_set_header Host $host;`, `X-Forwarded-For $proxy_add_x_forwarded_for` and
 `X-Forwarded-Proto $scheme`, and `proxy_read_timeout 130s`. Then:
 
-- Set `SAB_TRUSTED_PROXIES=127.0.0.1` (or the address of the proxy), so that wrong tokens are counted for each client.
+- Set `SAB_TRUSTED_PROXIES=127.0.0.1` (or the address of the proxy), so that wrong tokens are counted for each client. Without it, one
+  client behind a proxy with a public address can lock out all others for a minute at a time.
 - With the [panel](#sign-in-and-the-panel), people need `/auth/`, `/account/`, `/assets/` and `/w/` (`/` only redirects to
   `/account`). `/admin/` holds the admin screens and the admin API: allow it only from your network, if you can.
 - **Close private networks for outgoing connections of this server** in its firewall, unless your stores are there. The
@@ -217,7 +218,7 @@ storeadmin-bridge admin user update grace@example.com --disabled --remote
 storeadmin-bridge admin user erase grace@example.com --yes --remote
 ```
 
-The first closes all access with the next request. The second also removes the name, address, grants and tokens. When an
+The first closes all access with the next request and revokes tokens and apps for good, also if the person is enabled again. The second also removes the name, address, grants and tokens. When an
 admin or owner leaves, also look at `token list` for the tokens they made for others.
 
 ## 11. Backup and upgrade

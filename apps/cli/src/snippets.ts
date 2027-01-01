@@ -2,7 +2,12 @@
 // `storeadmin-bridge config <client>`: what to add to an MCP client. Placeholders only, never a real value. Two forms:
 // the local stdio server (here) and a team server (`--remote`, the builders of the admin panel). Sources and dates of
 // each format: docs/reference/clients.md.
-import { clientSnippets, serverName, TOKEN_PLACEHOLDER } from '@storeadmin-bridge/admin-ui/snippets';
+import {
+  clientSnippets,
+  NPX_ARGS,
+  serverName,
+  TOKEN_PLACEHOLDER,
+} from '@storeadmin-bridge/admin-ui/snippets';
 
 export const CLIENTS = [
   'claude-code',
@@ -27,7 +32,7 @@ const ENV: Readonly<Record<string, string>> = {
   SAB_URL: 'https://store.example.com',
   ...Object.fromEntries(Object.entries(SECRETS).map(([k, label]) => [k, `<${label}>`])),
 };
-const NPX = { command: 'npx', args: ['-y', 'storeadmin-bridge'] };
+const NPX = { command: 'npx', args: [...NPX_ARGS, 'storeadmin-bridge'] };
 const json = (value: unknown): string => JSON.stringify(value, null, 2);
 
 export function snippet(client: Client): string {
@@ -37,7 +42,7 @@ export function snippet(client: Client): string {
       return [
         'claude mcp add storeadmin',
         ...Object.entries(ENV).map(([k, v]) => `-e ${k}="${v}"`),
-        '-- npx -y storeadmin-bridge',
+        `-- npx ${NPX_ARGS.join(' ')} storeadmin-bridge`,
       ].join(' ');
     case 'claude-desktop':
     case 'windsurf':
