@@ -48,6 +48,7 @@ import {
   type WorkspaceRecord,
 } from '@storeadmin-bridge/storage';
 import { appendAudit } from '../audit.ts';
+import { deployedCode } from '../code.ts';
 import { readBody, tookTooLong } from '../http.ts';
 import type { Live } from '../panel/frame.ts';
 import { html, redirect, safeReturn } from '../panel/http.ts';
@@ -302,7 +303,11 @@ export function mountAuthorize(app: OAuthApp, kit: OAuthKit): void {
     const on = (await storage.workspaceExtensions.list(workspace.id)).filter((e) =>
       grant.extensions.includes(e.extensionId),
     );
-    const versions = on.length === 0 ? [] : await storage.extensions.byDigests(on.map((e) => e.digest));
+    const pinned = on.length === 0 ? [] : await storage.extensions.byDigests(on.map((e) => e.digest));
+    // Not a code extension that is paused: the app gets no tool of it.
+    const versions = pinned.filter(
+      (v) => v.kind !== 'code' || deployedCode(deps, v.extensionId)?.digest === v.digest,
+    );
     const store = await storage.stores.get(workspace.storeId);
     let personalLogin: ConsentPageProps['personalLogin'];
     if (workspace.mode === 'personal') {

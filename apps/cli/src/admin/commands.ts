@@ -38,6 +38,8 @@ export interface Command {
   /** How many names or ids follow. */
   readonly args?: number;
   run(ctx: Ctx): Promise<number>;
+  /** On the database itself it needs the code extensions, which loading runs: no other command does. */
+  readonly code?: boolean;
 }
 
 const str = (c: Ctx, name: string): string | undefined => c.args.flags[name] as string | undefined;
@@ -475,9 +477,34 @@ function manifestText(target: string): string {
 const extensions: Command[] = [
   {
     words: 'extension list',
+    code: true,
     usage: '',
-    run: async (c) =>
-      printList(c, await all(c, '/extensions'), ['extensionId', 'version', 'digest', 'title', 'installedAt']),
+    async run(c) {
+      const rows = await all(c, '/extensions');
+      // Of code only; "unknown" beside the database with no module loaded.
+      const shown = json(c)
+        ? rows
+        : rows.map((r) => ({
+            ...r,
+            deployed:
+              r['kind'] !== 'code'
+                ? ''
+                : r['deployed'] === undefined
+                  ? 'unknown'
+                  : r['deployed']
+                    ? 'yes'
+                    : 'no',
+          }));
+      return printList(c, shown, [
+        'extensionId',
+        'kind',
+        'deployed',
+        'version',
+        'digest',
+        'title',
+        'installedAt',
+      ]);
+    },
   },
   {
     words: 'extension install',
@@ -490,12 +517,15 @@ const extensions: Command[] = [
   },
   {
     words: 'extension show',
+    code: true,
     usage: '<id@version or digest>',
     args: 1,
     async run(c) {
       const found = await installed(c, arg(c));
       const full = await call(c, 'GET', `/extensions/${String(found['digest'])}`);
       if (json(c)) return print(c, full);
+      // A declaration is not a manifest: what the server says of it is printed as it is.
+      if (full['kind'] === 'code') return print(c, full);
       describe(await parsed(String(full['manifest'])), { out: c.out, err: c.err });
       return 0;
     },
@@ -523,6 +553,18 @@ export function difference(p: Row): string {
   const list = (title: string, items: readonly string[]) => {
     if (items.length > 0) lines.push(`${title}:`, ...items.map((i) => `  ${oneLine(i)}`));
   };
+  if (d.code === true)
+    lines.push(
+      'THIS IS CODE of the deployment, with all the rights of the server. What follows is what it declares.',
+    );
+  if (d.unreadable === true)
+    lines.push('The accepted declaration cannot be read any more: everything counts as new.');
+  list('Changed of the extension itself', d.extension ?? []);
+  for (const v of (d.values ?? []) as Array<{ of: string; what: string; before?: string; after?: string }>) {
+    lines.push(`${oneLine(v.of)}, ${v.what}:`);
+    if (v.before !== undefined) lines.push(`  accepted before: ${oneLine(v.before)}`);
+    lines.push(`  deployed now:    ${oneLine(v.after ?? 'none')}`);
+  }
   list('Tools added', d.tools.added);
   list('Tools removed', d.tools.removed);
   list(
@@ -578,6 +620,7 @@ async function move(c: Ctx, workspaceId: string, digest: string, mustBeOn: boole
 
 const changes = (words: 'enable' | 'update'): Command => ({
   words: `workspace extension ${words}`,
+  code: true,
   usage: '<workspace> <id@version or digest> [--yes]',
   args: 2,
   flags: { yes: 'boolean' },
@@ -598,17 +641,27 @@ async function current(c: Ctx, workspaceId: string, extensionId: string): Promis
 const workspaceExtensions: Command[] = [
   {
     words: 'workspace extension list',
+    code: true,
     usage: '<workspace>',
     args: 1,
     async run(c) {
       const rows = await onWorkspace(c, id(await workspace(c, arg(c))));
-      return printList(c, rows, ['extensionId', 'version', 'digest', 'previousDigest', 'writes']);
+      return printList(c, rows, [
+        'extensionId',
+        'version',
+        'digest',
+        'previousDigest',
+        'writes',
+        'paused',
+        'leftOut',
+      ]);
     },
   },
   changes('enable'),
   changes('update'),
   {
     words: 'workspace extension writes',
+    code: true,
     usage: '<workspace> <extension id> (--allow | --no-allow)',
     args: 2,
     flags: { allow: 'boolean' },
@@ -629,6 +682,7 @@ const workspaceExtensions: Command[] = [
   },
   {
     words: 'workspace extension rollback',
+    code: true,
     usage: '<workspace> <extension id> [--yes]',
     args: 2,
     flags: { yes: 'boolean' },

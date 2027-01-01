@@ -63,8 +63,16 @@ export async function startServe(env: Env, options: Partial<OpenOptions> = {}): 
       passThroughOnException() {},
       props: {},
     };
+    // The port comes first: a second server on it must not record anything. Nothing is answered before the record.
+    let recorded = (): void => {};
+    const ready = new Promise<void>((resolve) => {
+      recorded = resolve;
+    });
     const http = createNodeServer(
-      (request, nodeEnv) => app.fetch(request, nodeEnv, context),
+      async (request, nodeEnv) => {
+        await ready;
+        return app.fetch(request, nodeEnv, context);
+      },
       (error) => logger.error('request handler failed', { error }),
     );
     server = http;
@@ -80,6 +88,8 @@ export async function startServe(env: Env, options: Partial<OpenOptions> = {}): 
       http.listen(config.listen.port, config.listen.host);
     });
     const { port } = http.address() as AddressInfo;
+    await runtime.recordDeployment();
+    recorded();
 
     const purge = async (): Promise<void> => {
       try {

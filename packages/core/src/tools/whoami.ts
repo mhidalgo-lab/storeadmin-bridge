@@ -102,6 +102,8 @@ function describe(ctx: ToolContext, c: Connection) {
       reason: e.reason ?? null,
       writes: e.writes ?? null,
     })),
+    // Granted and on, with no tools: a team server says why.
+    ...((ctx.toolset?.leftOut.length ?? 0) === 0 ? {} : { extensionsLeftOut: ctx.toolset?.leftOut }),
     suggestedExtensions: (ctx.toolset?.suggested(c) ?? []).map((e) => ({ id: e.id, modules: e.found })),
   };
 }
@@ -213,6 +215,9 @@ export const whoami: ToolDefinition = defineTool({
                   : [
                       `${c.name} has extensions: ${d.extensions.map((e) => `${e.id} ${e.version}${e.code ? ' (code, runs in this server)' : ''}`).join(', ')}.`,
                     ]),
+                ...(d.extensionsLeftOut ?? []).map(
+                  (e) => `${c.name} gives no tools of the extension "${e.id}". ${e.reason}`,
+                ),
                 ...writesOffNote(c, d.extensions),
                 ...d.suggestedExtensions.map(
                   (e) =>

@@ -105,6 +105,8 @@ async function startStack(): Promise<Stack> {
       SAB_OIDC_LABEL: 'Example sign-in',
       SAB_OAUTH: 'true',
       SAB_WRITES: 'true',
+      // A code extension of this deployment, so that the panel has one to show.
+      SAB_CODE_EXTENSIONS: join(ROOT, 'examples/out-of-stock/extension.ts'),
     };
     // The first owner, who signs in with this address.
     await run(['admin', 'init', '--name', 'Ada Example', '--email', 'ada@example.com', '--token-only'], env);

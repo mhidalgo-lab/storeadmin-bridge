@@ -10,11 +10,26 @@ import {
   openImsApp,
   openPersonal,
 } from '@storeadmin-bridge/auth';
-import { type FetchLike, type Logger, systemClock, webCryptoRandom } from '@storeadmin-bridge/core';
-import { type AppDeps, checkStores, isLoopbackHost, isPrivateAddress } from '@storeadmin-bridge/http-app';
+import {
+  type CodeExtension,
+  type FetchLike,
+  type Logger,
+  systemClock,
+  webCryptoRandom,
+} from '@storeadmin-bridge/core';
+import {
+  type AppDeps,
+  checkCodeExtensions,
+  checkStores,
+  DeploymentError,
+  isLoopbackHost,
+  isPrivateAddress,
+  recordCodeExtensions,
+} from '@storeadmin-bridge/http-app';
 import type { Storage } from '@storeadmin-bridge/storage';
 import { looseFileModes, openSqliteStorage } from '@storeadmin-bridge/storage-sqlite';
 import { ConfigError } from '../config.ts';
+import { loadCodeExtension } from '../extension/code.ts';
 import { bundledExtensionInfos } from '../extension/load.ts';
 import { clientAddress, proxyReportsHttp } from './client-address.ts';
 import { dnsCheckedFetch, type Resolver, resolveAll } from './dns-fetch.ts';
@@ -23,6 +38,11 @@ import { publicFetch } from './public-fetch.ts';
 
 export interface Runtime {
   readonly deps: AppDeps;
+  /**
+   * Records what is deployed; a `ConfigError` when that must not start. A server calls it once its port is its own,
+   * and serves nothing before it is done.
+   */
+  recordDeployment(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -31,9 +51,25 @@ export interface OpenOptions {
   /** Test hooks: DNS and the request to a store. */
   readonly resolve?: Resolver;
   readonly fetch?: FetchLike;
-  /** `false`: what is stored is not checked, so that `admin` can open a database in order to repair it. */
+  /**
+   * `false`: what is stored is not checked, so that `admin` can open a database in order to repair it, and nothing is
+   * recorded: only a server says what is deployed.
+   */
   readonly verify?: boolean;
+  /** `false`: no code extension is loaded, for what has no use for them. */
+  readonly loadCode?: boolean;
 }
+
+/** Evaluates each module, which runs it. One that cannot be used stops the start. */
+async function loadCode(files: readonly string[]): Promise<CodeExtension[]> {
+  const loaded: CodeExtension[] = [];
+  // One after the other: the message is of the first that is wrong, in the order of the setting.
+  for (const file of files) loaded.push(await loadCodeExtension(file, '/'));
+  return loaded;
+}
+
+const asSetting = (error: unknown): unknown =>
+  error instanceof DeploymentError ? new ConfigError(error.message) : error;
 
 export async function loadKeys(config: ServeConfig): Promise<Keyring> {
   try {
@@ -129,6 +165,14 @@ async function openStorage(path: string): Promise<Storage> {
 export async function openRuntime(config: ServeConfig, options: OpenOptions): Promise<Runtime> {
   const { logger } = options;
   const keyring = await loadKeys(config);
+  // Before the database is opened: a wrong one changes nothing.
+  let codeExtensions: CodeExtension[] = [];
+  try {
+    if (options.loadCode !== false) codeExtensions = await loadCode(config.codeExtensions);
+    checkCodeExtensions(codeExtensions);
+  } catch (error) {
+    throw asSetting(error);
+  }
   const storage = await openStorage(config.database);
   try {
     const loose = looseFileModes(config.database);
@@ -153,6 +197,8 @@ export async function openRuntime(config: ServeConfig, options: OpenOptions): Pr
       random: webCryptoRandom,
       logger,
       bundledExtensions: await bundledExtensionInfos(),
+      codeExtensions,
+      ...(options.verify === false ? { deploymentUnknown: true } : {}),
       ...(config.app.allowPrivateAddresses
         ? {}
         : { resolvesToPrivate: privateAddressCheck(config, options.resolve) }),
@@ -173,7 +219,11 @@ export async function openRuntime(config: ServeConfig, options: OpenOptions): Pr
       throw new ConfigError(
         `The server does not start: ${problems.length} problem(s) with what is stored.\n${problems.map((p) => `  - ${p}`).join('\n')}`,
       );
-    return { deps, close: () => storage.close() };
+    const recordDeployment = (): Promise<void> =>
+      recordCodeExtensions(storage, codeExtensions, deps.clock.now()).catch((error: unknown) => {
+        throw asSetting(error);
+      });
+    return { deps, recordDeployment, close: () => storage.close() };
   } catch (error) {
     await storage.close().catch(() => undefined);
     throw error;

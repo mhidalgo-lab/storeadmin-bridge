@@ -32,6 +32,7 @@ eval-report*.json
 
 # The Cloudflare deployment of one operator (pnpm cf:setup): configuration, master key, local state.
 apps/worker/wrangler.deploy.jsonc
+apps/worker/code-extensions.generated.ts
 .sab-master-key*
 .wrangler/
 .dev.vars*

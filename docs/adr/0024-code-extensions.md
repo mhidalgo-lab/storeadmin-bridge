@@ -78,13 +78,15 @@ container, gets the SDK of the server that loads it.
 
 ### Loading
 
-- **Node** (stdio and `serve`): `code_extensions` in the file of `SAB_CONFIG`, a list of files and package names, looked up
+- **Node**: for stdio, `code_extensions` in the file of `SAB_CONFIG`, a list of files and package names, looked up
   from the folder of that file, which must be named by a full path. Or `SAB_CODE_EXTENSIONS`, **full paths of files only**:
   a relative path or a package name would be looked up in the folder the server is started in, which for many clients is the
   project that is open, so a cloned repository could supply the code. `extension check` and `test` take a relative path,
   because a person types it. Loaded once, at the start. This is another setting than `SAB_EXTENSIONS` on purpose: a name in
   a list of data can never make the server run code.
+- **`serve`** reads no configuration file, so it has `SAB_CODE_EXTENSIONS` only, with full paths.
 - **Workers**: `pnpm cf:setup --code-extensions ...` writes the imports to a file that is not in git, and the build compiles them in.
+  Without the option the Worker holds none, also when the deployment before had some, and the command says so.
 - One that cannot be loaded or is refused stops the start, as in ADR-0015. Nothing is ever installed or fetched.
 - While they are loaded, and afterwards, `console` writes to stderr: stdout is the protocol.
 - A promise that an extension leaves rejected is logged, and the server goes on.
@@ -107,6 +109,30 @@ the panel or through the API.
 - The same version number with another declaration stops the start, as does an id that an installed manifest has. A manifest with the
   id of a deployed code extension cannot be installed.
 - A change of code alone does not show in the digest. Who deploys decides what runs; the digest says what was declared.
+
+### What the team server records
+
+- A version keeps its `kind` and the declaration as written, never code. Each code version also keeps its digest for good, so one
+  number stays one declaration, and an id that was code takes no manifest, also after its record is removed. A record shows the
+  last number it was deployed under.
+- A start records all that it holds or nothing of it, in one batch, so a start that fails leaves no part behind. `serve` records
+  once its port is its own, and answers nothing before. When nothing is new a start costs one query, whatever the number.
+- Several instances may start at once. The start that adds a declaration writes one audit row.
+- During a rollout an older and a newer deployment run side by side on one database. **An instance serves only what it has
+  deployed and the workspace has accepted, both with the same digest.** So an old instance gives no tools of it to a workspace that
+  accepted the new declaration, and a new one none to a workspace that did not. Acceptance names the digest that was shown, and an
+  instance takes only the one it has deployed. Nothing of this can widen what a workspace may do. A rollback is the same in reverse:
+  an admin accepts the older declaration again.
+- The view before accepting shows old and new of everything that differs, in full.
+- A paused change that a person approved is not sent. `whoami` and the panel say that an extension is paused, and why.
+- The names of the tools of everything that is on in a workspace stay taken, also while it is paused or not deployed. Should two
+  clash all the same, code wins over a manifest, and the one left out is shown with the reason.
+- A record can be removed only through a server that does not have the extension deployed, never beside the database, where that
+  is not known. An instance that has it writes it again when the library or a preview is read, so an older instance cannot take it
+  away during a rollout.
+- `admin` loads the configured modules only for the commands about extensions, and never records.
+- Before it deploys, `pnpm cf:setup` refuses what the new Worker would not start with, whenever the database exists. A check that
+  cannot be made stops it.
 
 ## Consequences
 

@@ -56,6 +56,7 @@ import { createLineThrottle, suppressedField } from './line-throttle.ts';
 import { issuedHere } from './oauth/issued.ts';
 import { oauthServed } from './oauth/settings.ts';
 import { auditQuotaRefusal, openQuota, type QuotaGate } from './quotas.ts';
+import { LEFT_OUT } from './registries.ts';
 import { capResponse, failureBucket, parsePublicUrl } from './security.ts';
 import { type AppServices, WINDOW_MS } from './services.ts';
 import { storageWriteApprovals } from './writes.ts';
@@ -324,6 +325,7 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
 
     let access: ResolvedAccess;
     let registry: ToolRegistry;
+    let leftOut: Array<{ id: string; reason: string }>;
     try {
       access = await resolveAccess(
         row,
@@ -333,9 +335,11 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
       );
       if (storeUrlProblems(access.connection.url, config).length > 0)
         throw new ResolveError('invalid-connection', 'The store is outside this server’s policy.');
-      registry = await services.registries.for(
+      const composed = await services.registries.compose(
         row.extensions.filter((e) => access.connection.extensions?.includes(e.extensionId)),
       );
+      registry = composed.registry;
+      leftOut = [...composed.leftOut].map(([id, why]) => ({ id, reason: LEFT_OUT[why] }));
     } catch (error) {
       logger.error('workspace cannot be served', {
         workspace: slug,
@@ -360,6 +364,7 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
       // Never the other installed ones: one project must not learn what another has.
       available: deps.bundledExtensions,
       maxCost: config.limits.callBudget,
+      leftOut,
     });
     // Without the tools that cannot keep to a store limit, for a person who has one.
     const most = config.writes?.maxToolCost;

@@ -153,6 +153,27 @@ Off by default. Put `"SAB_WRITES": "true"` in `vars`, run `pnpm cf:setup` again,
 [self-hosting](self-hosting.md#changes-to-the-store). On Free, a tool that writes is offered only when it needs at most 6 requests to
 the store; the others need Paid. No built-in tool needs more; some of an extension may.
 
+### Code extensions
+
+[Code extensions](code-extensions.md) run with all the rights of the Worker, on the data of every workspace. Workers cannot load
+code while they run, so it is compiled in:
+
+```sh
+pnpm cf:setup --code-extensions ../my-extensions/extension.ts,my-package
+```
+
+Give files, or names of packages that are installed in the repository (`pnpm add -w my-package`). The command loads each one on
+your computer to check it, which runs it, then writes `apps/worker/code-extensions.generated.ts` (not in git) and deploys.
+**Give the option at every run**, updates included: without it the Worker holds none, and their tools go away.
+
+Your code runs in the Workers runtime, not in Node:
+
+- No `node:` modules, no files, no `process`.
+- No `eval` and no `new Function`.
+- Nothing at the top of a module may open a connection, set a timer or ask for random values.
+- A Worker has 1 second of CPU to start, and every isolate runs the top of each module again. Keep it small, and import little.
+- What a rejected promise that nobody handles says may reach the logs of Cloudflare.
+
 ### Query cache
 
 Off by default. `"SAB_CACHE": "true"` in `vars` keeps what [changes rarely](../reference/configuration.md#query-cache) for a few

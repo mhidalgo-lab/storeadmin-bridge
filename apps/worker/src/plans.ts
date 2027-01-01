@@ -15,7 +15,10 @@ export const SUBREQUESTS: Readonly<Record<PlanName, number>> = { free: 50, paid:
  * change them there and here together.
  */
 export const D1_COST = Object.freeze({
-  /** The first request of an isolate: the migrations are checked. */
+  /**
+   * The first request of an isolate: the migrations are checked with one query, and with code extensions one more
+   * finds what is recorded, whatever their number. The first start of a new declaration writes too, out of the reserve.
+   */
   perStart: 2,
   /** A tool call that sends nothing to the store, on a token not seen for a minute, with one extension to read. */
   perCall: 9,

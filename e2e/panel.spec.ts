@@ -133,7 +133,8 @@ test('the owner adds a shared and a personal workspace, packs and the extension'
   await flash(admin, 'Saved.');
   await expect(diagnoses).not.toBeChecked();
 
-  await admin.getByRole('button', { name: 'Show what changes' }).click();
+  const returns = admin.getByRole('heading', { level: 3, name: /Returns for Mage-OS RMA/ }).locator('..');
+  await returns.getByRole('button', { name: 'Show what changes' }).click();
   await heading(admin, /what changes in Harbor shared/);
   await checkPage(admin);
   await admin.getByRole('button', { name: 'Switch on' }).click();
@@ -146,6 +147,27 @@ test('the owner adds a shared and a personal workspace, packs and the extension'
   await personal.getByRole('button', { name: 'Create personal workspace' }).click();
   await flash(admin, 'Created.');
   await heading(admin, 'Harbor personal');
+  owner.expectClean();
+});
+
+test('a code extension of the deployment is shown as code, and is read before it is switched on', async () => {
+  await admin.goto('/admin/extensions');
+  await expect(admin.getByText(/Code is not contained/)).toBeVisible();
+  await admin.getByRole('link', { name: /Products without stock/ }).click();
+  await expect(admin.getByText('This is code')).toBeVisible();
+  await expect(admin.getByRole('button', { name: /Uninstall/ })).toHaveCount(0);
+  await checkPage(admin);
+
+  await admin.goto('/admin/workspaces');
+  await admin.getByRole('link', { name: 'Harbor shared' }).click();
+  const section = admin.getByRole('heading', { level: 3, name: /Products without stock/ });
+  await expect(section).toContainText('code');
+  await checkPage(admin);
+  // Only read: the tests after this one count the tools of the workspace.
+  await section.locator('..').getByRole('button', { name: 'Show what changes' }).click();
+  await expect(admin.getByText(/Code is not contained/).first()).toBeVisible();
+  await expect(admin.getByRole('button', { name: 'Switch on' })).toBeVisible();
+  await checkPage(admin);
   owner.expectClean();
 });
 

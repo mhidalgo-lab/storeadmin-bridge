@@ -4,6 +4,7 @@
 import { createLogger, systemClock } from '@storeadmin-bridge/core';
 import { createLineThrottle, errorResponse, HttpCode, suppressedField } from '@storeadmin-bridge/http-app';
 import { bootRuntime, IsolateBoot } from './boot.ts';
+import type { CodeModule } from './code.ts';
 import { edgeThrottle } from './edge.ts';
 import type { WorkerEnv } from './env.ts';
 import { OWN_ANSWER_HEADERS } from './headers.ts';
@@ -15,9 +16,6 @@ export interface WorkerContext {
   passThroughOnException(): void;
   readonly props: unknown;
 }
-
-/** One per isolate. It holds the finished start only (boot.ts). */
-const isolate = new IsolateBoot((env) => bootRuntime(env));
 
 /** A time and a count: one line a minute, however many requests come over http. */
 const plainHttpLine = createLineThrottle(systemClock);
@@ -55,23 +53,33 @@ function refusePlainHttp(): Response {
   });
 }
 
-export default {
-  async fetch(request: Request, env: WorkerEnv, ctx: WorkerContext): Promise<Response> {
-    // Both before the start: a request refused here costs no database work.
-    if (isPlainHttp(request, env)) return refusePlainHttp();
-    const throttled = await edgeThrottle(request, env);
-    if (throttled !== undefined) return throttled;
-    const boot = await isolate.get(env);
-    if (!boot.ok) return notReady(boot.retryAfterMs);
-    return boot.runtime.app.fetch(request, env, ctx);
-  },
+/**
+ * The Worker with the code extensions that were compiled into it (ADR-0024). `pnpm cf:setup` writes the entry that
+ * calls this with them.
+ */
+export function createWorker(codeModules: readonly CodeModule[] = []) {
+  /** One per isolate. It holds the finished start only (boot.ts). */
+  const isolate = new IsolateBoot((env) => bootRuntime(env, { codeModules }));
+  return {
+    async fetch(request: Request, env: WorkerEnv, ctx: WorkerContext): Promise<Response> {
+      // Both before the start: a request refused here costs no database work.
+      if (isPlainHttp(request, env)) return refusePlainHttp();
+      const throttled = await edgeThrottle(request, env);
+      if (throttled !== undefined) return throttled;
+      const boot = await isolate.get(env);
+      if (!boot.ok) return notReady(boot.retryAfterMs);
+      return boot.runtime.app.fetch(request, env, ctx);
+    },
 
-  async scheduled(
-    controller: { readonly cron: string; readonly scheduledTime: number },
-    env: WorkerEnv,
-  ): Promise<void> {
-    const boot = await isolate.get(env);
-    if (!boot.ok) throw new Error('scheduled job skipped: the Worker could not start (see the log)');
-    await runScheduled(boot.runtime, controller);
-  },
-};
+    async scheduled(
+      controller: { readonly cron: string; readonly scheduledTime: number },
+      env: WorkerEnv,
+    ): Promise<void> {
+      const boot = await isolate.get(env);
+      if (!boot.ok) throw new Error('scheduled job skipped: the Worker could not start (see the log)');
+      await runScheduled(boot.runtime, controller);
+    },
+  };
+}
+
+export default createWorker();

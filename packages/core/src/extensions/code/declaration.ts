@@ -155,6 +155,8 @@ export interface CodeExtension {
   readonly declaration: CodeDeclaration;
   /** `sha256:` of the declaration without its version. The code of the functions is not part of it. */
   readonly digest: string;
+  /** The declaration as it was written, as JSON: what a team server records, so that a later one can be compared. */
+  readonly text: string;
   /** By the name of the tool in the declaration. */
   readonly functions: ReadonlyMap<string, ToolFunction>;
 }
@@ -347,6 +349,7 @@ export async function parseCodeExtension(defaultExport: unknown): Promise<CodeCh
       extension: Object.freeze({
         declaration: deepFreeze(declaration),
         digest: await manifestDigest(digested),
+        text: JSON.stringify(data),
         functions: new Map(
           [...functions].map(([name, f]) => [name, (f.run ?? f.plan) as ToolFunction] as const),
         ),
@@ -363,5 +366,21 @@ export async function parseCodeExtension(defaultExport: unknown): Promise<CodeCh
       // Even asking what it is may throw.
     }
     return refused([`extension: ${why}`]);
+  }
+}
+
+/** A recorded `text`, when it still is the declaration of `digest` and this version accepts it. Never throws. */
+export async function readCodeDeclaration(
+  text: string,
+  digest: string,
+): Promise<CodeDeclaration | undefined> {
+  try {
+    const data = JSON.parse(text) as Record<string, unknown>;
+    const { version: _version, ...digested } = data;
+    if ((await manifestDigest(digested)) !== digest) return undefined;
+    const parsed = declarationSchema.safeParse(data);
+    return parsed.success ? (parsed.data as unknown as CodeDeclaration) : undefined;
+  } catch {
+    return undefined;
   }
 }

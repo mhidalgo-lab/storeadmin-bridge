@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jsxImportSource hono/jsx */
 // Workspaces: which store, what its people can get, and who they are.
+
 import {
   Badge,
   Button,
@@ -22,6 +23,7 @@ import {
 } from '../components.tsx';
 import { renderPage } from '../render.ts';
 import type { WorkspaceMode } from './account.tsx';
+import { CODE_IS_NOT_CONTAINED } from './extensions.tsx';
 import { QuotaForm, type QuotaValues } from './quotas.tsx';
 
 const WORKSPACES = '/admin/workspaces';
@@ -287,6 +289,12 @@ export interface VersionRef {
 export interface WorkspaceExtensionItem {
   readonly extensionId: string;
   readonly title: string;
+  /** A code extension of the deployment. */
+  readonly code?: boolean | undefined;
+  /** Why it has no tools here, and the digest to accept, if there is one. */
+  readonly paused?: { readonly reason: string; readonly accept?: string | undefined } | undefined;
+  /** Why it is on and has no tools, when it is not paused. */
+  readonly leftOut?: string | undefined;
   /** Present when it is on. `tools`: their titles. */
   readonly on?:
     | (VersionRef & {
@@ -357,8 +365,30 @@ function ExtensionCard(props: {
   return (
     <section class="card" aria-labelledby={`ext-${e.extensionId}`}>
       <h3 id={`ext-${e.extensionId}`}>
-        {e.title} <Badge tone={on === undefined ? 'muted' : 'ok'}>{on === undefined ? 'off' : 'on'}</Badge>
+        {e.title}{' '}
+        {e.leftOut !== undefined ? (
+          <Badge tone="error">left out</Badge>
+        ) : e.paused === undefined ? (
+          <Badge tone={on === undefined ? 'muted' : 'ok'}>{on === undefined ? 'off' : 'on'}</Badge>
+        ) : (
+          <Badge tone="error">paused</Badge>
+        )}
+        {e.code === true ? <Badge tone="error">code</Badge> : null}
       </h3>
+      {e.code === true ? <p class="warning">{CODE_IS_NOT_CONTAINED}</p> : null}
+      {e.leftOut === undefined ? null : <p>{e.leftOut}</p>}
+      {e.paused === undefined ? null : (
+        <>
+          <p>{e.paused.reason}</p>
+          {e.paused.accept === undefined ? null : (
+            <p>
+              <a href={`${base}/preview?${new URLSearchParams({ digest: e.paused.accept }).toString()}`}>
+                Read the difference, then accept it or not
+              </a>
+            </p>
+          )}
+        </>
+      )}
       <Facts
         items={[
           ['Id', <code>{e.extensionId}</code>],
@@ -372,7 +402,7 @@ function ExtensionCard(props: {
               ] as const)),
         ]}
       />
-      {choices.length === 0 ? null : (
+      {choices.length === 0 || e.paused !== undefined ? null : (
         <QueryForm action={`${base}/preview`} label={`Choose a version of ${e.title}`}>
           <SelectField
             name="digest"
@@ -386,7 +416,7 @@ function ExtensionCard(props: {
           <Button variant="secondary">Show what changes</Button>
         </QueryForm>
       )}
-      {on?.previous === undefined ? null : (
+      {on?.previous === undefined || e.code === true ? null : (
         <p>
           <a href={`${base}/preview?${new URLSearchParams({ digest: on.previous.digest }).toString()}`}>
             Go back to the previous version ({on.previous.version})
@@ -394,7 +424,7 @@ function ExtensionCard(props: {
           {short(on.previous.digest)}
         </p>
       )}
-      {on === undefined || (!props.owner && on.writes !== true) ? null : (
+      {on === undefined || (on.writes !== true && (!props.owner || e.paused !== undefined)) ? null : (
         <Form
           action={`${base}/${enc(e.extensionId)}/writes`}
           csrf={props.csrf}

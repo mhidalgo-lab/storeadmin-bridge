@@ -13,7 +13,7 @@ E2E_SHOTS=/some/folder pnpm e2e         # also pictures of the main pages, at 36
 The suite tests what was built: run `pnpm build` after a change.
 
 `stack.ts` starts, for each project, the built `serve` on loopback with a temporary database and a new master key, the
-fake identity provider of the unit tests and the invented shop. Home and data folders point at the temporary folder. It
+fake identity provider of the unit tests, the invented shop and one code extension from `examples/`. Home and data folders point at the temporary folder. It
 removes only what it made, also when a test fails or it is interrupted.
 
 | File | What |

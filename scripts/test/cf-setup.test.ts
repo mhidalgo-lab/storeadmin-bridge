@@ -28,6 +28,7 @@ import { createLogger, DEFAULT_LIMITS, webCryptoRandom } from '../../packages/co
 import { bootstrapOwner } from '../../packages/http-app/src/admin/bootstrap.ts';
 import { createApp, createAppServices, DEFAULT_RATE_LIMITS } from '../../packages/http-app/src/index.ts';
 import { openSqliteStorage } from '../../packages/storage-sqlite/src/index.ts';
+import { type CheckCode, checkCode } from '../cf/code.ts';
 import { buildConfig, parseJsonc, SetupError } from '../cf/config.ts';
 import { firstOwnerSql, literal } from '../cf/owner.ts';
 import { runSetup, type SetupDeps, type SetupOptions } from '../cf/setup.ts';
@@ -845,5 +846,136 @@ describe('the pieces around wrangler', () => {
     expect(JSON.parse(readFileSync(root, 'utf8')).scripts['cf:setup']).toBe(
       'pnpm -r --filter "./packages/*" run build && node scripts/cf-setup.ts',
     );
+  });
+});
+
+describe('--code-extensions', () => {
+  const example = fileURLToPath(new URL('../../examples/out-of-stock/extension.ts', import.meta.url));
+  const checked = (over: Partial<{ version: string; digest: string }> = {}): CheckCode => {
+    return async (_dir, refs) =>
+      refs.map((ref) => ({
+        ref,
+        id: 'acme-notes',
+        version: '1.0.0',
+        digest: 'sha256:aa',
+        file: ref,
+        ...over,
+      }));
+  };
+  const entry = () => join(dir, 'code-extensions.generated.ts');
+
+  it('compiles them in, and holds none without the option', async () => {
+    await setup({ codeExtensions: [example, 'sab-acme'] }, { checkCode: checkedBoth });
+    expect(config()).toMatchObject({ main: 'code-extensions.generated.ts' });
+    expect(config().alias['storeadmin-bridge/sdk']).toMatch(/core\/src\/extensions\/code\/sdk\.ts$/);
+    const source = readFileSync(entry(), 'utf8');
+    expect(source).toMatch(/import \* as extension0 from "\..*examples\/out-of-stock\/extension\.ts";/);
+    expect(source).toContain('import * as extension1 from "sab-acme";');
+    expect(source).toContain('export default createWorker([');
+
+    lines = [];
+    await setup();
+    expect(config().main).toBe('src/index.ts');
+    expect(config().alias).toBeUndefined();
+    expect(existsSync(entry())).toBe(false);
+    expect(printed()).toContain('had code extensions and this one has none');
+  });
+
+  const checkedBoth: CheckCode = async (_dir, refs) =>
+    refs.map((ref, i) => ({ ref, id: `acme-${i}`, version: '1.0.0', digest: `sha256:${i}`, file: ref }));
+
+  it('changes nothing for one it cannot use', async () => {
+    const refused: CheckCode = async (_dir, refs) => refs.map((ref) => ({ ref, problem: 'is not accepted' }));
+    await expect(setup({ codeExtensions: ['x.ts'] }, { checkCode: refused })).rejects.toThrow(/not accepted/);
+    await expect(setup({ codeExtensions: ['x.ts', 'y.ts'] }, { checkCode: checked() })).rejects.toThrow(
+      /Two code extensions/,
+    );
+    expect(account.calls).toEqual([]);
+  });
+
+  it('refuses before it deploys what the Worker would not start with', async () => {
+    await setup({ codeExtensions: ['sab-acme'] }, { checkCode: checked() });
+    rows(
+      "INSERT INTO code_extension_releases VALUES ('acme-notes', '1.0.0', 'sha256:aa', 1) RETURNING version",
+    );
+    const deployed = calls('deploy').length;
+    const again = setup({ codeExtensions: ['sab-acme'] }, { checkCode: checked({ digest: 'sha256:bb' }) });
+    await expect(again).rejects.toThrow(/new version number/);
+    expect(calls('deploy')).toHaveLength(deployed);
+    await setup({ codeExtensions: ['sab-acme'] }, { checkCode: checked() });
+  });
+
+  /** The database as the release before code extensions left it: no `kind`, no table of releases. */
+  const schemaSeven = (manifestId?: string): void => {
+    const db = new DatabaseSync(dbFile);
+    db.exec(
+      'DROP TABLE IF EXISTS extension_versions; DROP TABLE IF EXISTS code_extension_releases; CREATE TABLE extension_versions (digest TEXT, extension_id TEXT, version TEXT)',
+    );
+    if (manifestId !== undefined)
+      db.prepare('INSERT INTO extension_versions VALUES (?, ?, ?)').run('sha256:mm', manifestId, '1.0.0');
+    db.close();
+  };
+
+  it('reads every record of a database of the release before as a manifest', async () => {
+    await setup();
+    schemaSeven('acme-notes');
+    const deployed = calls('deploy').length;
+    await expect(setup({ codeExtensions: ['sab-acme'] }, { checkCode: checked() })).rejects.toThrow(
+      /id of a manifest/,
+    );
+    expect(calls('deploy')).toHaveLength(deployed);
+    schemaSeven('acme-other');
+    await setup({ codeExtensions: ['sab-acme'] }, { checkCode: checked() });
+  });
+
+  it('checks a database that is adopted without a configuration', async () => {
+    await setup();
+    schemaSeven('acme-notes');
+    rmSync(join(dir, 'wrangler.deploy.jsonc'));
+    const deployed = calls('deploy').length;
+    await expect(
+      setup({ codeExtensions: ['sab-acme'], adopt: true }, { checkCode: checked() }),
+    ).rejects.toThrow(/id of a manifest/);
+    expect(calls('deploy')).toHaveLength(deployed);
+    expect(existsSync(join(dir, 'wrangler.deploy.jsonc'))).toBe(false);
+  });
+
+  it('stops when the database cannot be read', async () => {
+    await setup();
+    const deployed = calls('deploy').length;
+    account.broken = 'd1 execute';
+    await expect(setup({ codeExtensions: ['sab-acme'] }, { checkCode: checked() })).rejects.toThrow(
+      /Reading the database failed/,
+    );
+    expect(calls('deploy')).toHaveLength(deployed);
+  });
+
+  it('refuses the names of built-in packs and of each other, as the Worker would at its start', async () => {
+    const source = (id: string, tool: string) =>
+      `export default { apiVersion: 'storeadmin-bridge/code-v1', id: '${id}', version: '1.0.0', title: 'X (unofficial)',
+        operations: { t: { rest: 'GET /V1/acme/tags', search: {} } },
+        tools: { ${tool}: { title: 'List', description: 'Lists every tag of the invented module, for tests.',
+          input: {}, reads: { t: { fields: ['id'] } }, maxRequests: 1, storeScope: 'global', run: async () => ({}) } } };\n`;
+    const write = (name: string, text: string) => {
+      writeFileSync(join(dir, name), text);
+      return join(dir, name);
+    };
+    const refs = [
+      write('builtin.mjs', source('catalog', 'list_tags')),
+      write('one.mjs', source('acme', 'tags_list')),
+      write('two.mjs', source('acme-tags', 'list')),
+    ];
+    const [builtin, one, two] = await checkCode(dir, refs);
+    expect(builtin).toMatchObject({ problem: expect.stringContaining('catalog') });
+    expect(one).not.toHaveProperty('problem');
+    expect(two).toMatchObject({ problem: expect.stringContaining('acme_tags_list') });
+  });
+
+  it('checks a module by loading it, in a process of its own', async () => {
+    const broken = join(dir, 'broken.mjs');
+    writeFileSync(broken, "console.log('noise'); export default { apiVersion: 'nothing' };\n");
+    const [good, bad] = await checkCode(dir, [example, broken]);
+    expect(good).toMatchObject({ ref: example, id: expect.any(String), file: example });
+    expect(bad).toMatchObject({ ref: broken, problem: expect.stringContaining('apiVersion') });
   });
 });

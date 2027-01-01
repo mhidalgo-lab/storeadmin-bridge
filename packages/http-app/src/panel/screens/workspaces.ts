@@ -36,7 +36,13 @@ const cloudNote = (id: string): { description?: string } =>
     : {};
 
 type Credential = Omit<CredentialRecord, 'sealed'>;
-type Version = Omit<ExtensionVersionRecord, 'manifest'>;
+type Version = Omit<ExtensionVersionRecord, 'manifest'> & { readonly deployed?: boolean };
+type On = WorkspaceExtensionRecord & {
+  readonly code?: boolean;
+  readonly pausedReason?: string;
+  readonly leftOut?: string;
+  readonly deployed?: { readonly version: string; readonly digest: string };
+};
 
 /** Names of the stores and credentials these workspaces use. */
 async function rowsOf(view: View, workspaces: readonly WorkspaceRecord[]): Promise<WorkspaceRow[]> {
@@ -110,18 +116,28 @@ async function newWorkspace(view: View, problem?: Problem, form?: Form): Promise
 /** Every installed version, newest first, and what is on. */
 function extensionItems(
   installed: readonly Version[],
-  on: readonly WorkspaceExtensionRecord[],
+  on: readonly On[],
   sizes: readonly PackSize[],
 ): WorkspaceExtensionItem[] {
-  const ids = [...new Set([...on, ...installed].map((v) => v.extensionId))].sort();
+  // Code that is neither on here nor deployed is nothing to choose from.
+  const usable = installed.filter((v) => v.kind !== 'code' || v.deployed === true);
+  const ids = [...new Set([...on, ...usable].map((v) => v.extensionId))].sort();
   return ids.map((extensionId) => {
-    const versions = installed
+    const versions = usable
       .filter((v) => v.extensionId === extensionId)
       .sort((a, b) => b.installedAt - a.installedAt);
     const current = on.find((e) => e.extensionId === extensionId);
     const size = sizes.find((p) => p.id === extensionId);
     const previous = versions.find((v) => v.digest === current?.previousDigest);
+    const code = current?.code === true || versions.some((v) => v.kind === 'code');
+    const paused =
+      current?.pausedReason === undefined
+        ? undefined
+        : { reason: current.pausedReason, accept: current.deployed?.digest };
     return {
+      ...(code ? { code } : {}),
+      ...(paused === undefined ? {} : { paused }),
+      ...(current?.leftOut === undefined ? {} : { leftOut: current.leftOut }),
       extensionId,
       title: versions.find((v) => v.digest === current?.digest)?.title ?? versions[0]?.title ?? extensionId,
       installed: versions.map(({ version, digest }) => ({ version, digest })),
@@ -157,7 +173,7 @@ async function detail(view: View, id: string, problem?: Problem, typed?: Form): 
     '/workspaces/:id/catalogue',
     { params },
   );
-  const on = await view.run<{ items: WorkspaceExtensionRecord[] }>('GET', '/workspaces/:id/extensions', {
+  const on = await view.run<{ items: On[] }>('GET', '/workspaces/:id/extensions', {
     params,
   });
   const installed = await listed<Version>(view, '/extensions');

@@ -27,6 +27,8 @@ export interface ToolView {
     readonly appliesTo: string;
     readonly body: ReadonlyArray<{ readonly path: string; readonly source: string }>;
     readonly before?: { readonly request: string; readonly compare: readonly string[] };
+    /** Of a code extension: what it may show of the present state, which nothing checks. */
+    readonly says?: readonly string[];
     readonly boxes: readonly string[];
     readonly irreversible: boolean;
   };
@@ -49,6 +51,15 @@ export interface Inspection {
 }
 
 export interface ExtensionDiff {
+  /** Of a code extension: what of the extension as a whole is different. */
+  readonly extension?: readonly string[];
+  /** Of a code extension: what is different in full, as it was accepted and as it is deployed. */
+  readonly values?: ReadonlyArray<{
+    readonly of: string;
+    readonly what: string;
+    readonly before?: string;
+    readonly after?: string;
+  }>;
   readonly writes: ReadonlyArray<{ readonly tool: string; readonly new: boolean; readonly what: string }>;
   readonly tools: {
     readonly added: readonly string[];
@@ -132,7 +143,26 @@ export function DiffView(props: { readonly diff: ExtensionDiff }): JSX.Element {
           </>
         ))}
       />
+      {d.values === undefined || d.values.length === 0 ? null : (
+        <>
+          <h2>What is accepted, in full</h2>
+          {d.values.map((v) => (
+            <section class="card">
+              <h3 class="verbatim">{`${v.of}: ${v.what}`}</h3>
+              <Facts
+                items={[
+                  ...(v.before === undefined
+                    ? []
+                    : ([['Accepted before', <code class="verbatim">{v.before}</code>]] as const)),
+                  ['Deployed now', <code class="verbatim">{v.after ?? 'none'}</code>],
+                ]}
+              />
+            </section>
+          ))}
+        </>
+      )}
       <h2>Other changes</h2>
+      {d.extension === undefined ? null : <Part title="Of the extension itself" items={d.extension} />}
       <Part title="Tools added" items={codes(d.tools.added)} />
       <Part title="Tools removed" items={codes(d.tools.removed)} />
       <Part title="Tools changed" items={d.tools.changed.map((c) => `${c.name}: ${c.what.join(', ')}`)} />
@@ -161,7 +191,9 @@ function Writes(props: { readonly tools: readonly ToolView[] }) {
                 ['Sends', <Items items={w.body.map((b) => `${b.path}: ${b.source}`)} />],
                 [
                   'Shown before',
-                  w.before === undefined ? (
+                  w.says !== undefined ? (
+                    `what the code says, which the server does not check${w.says.length === 0 ? '' : `: ${w.says.join(', ')}`}`
+                  ) : w.before === undefined ? (
                     'nothing: no present state is shown'
                   ) : (
                     <>

@@ -8,6 +8,8 @@ import { localWrangler } from './cf/wrangler.ts';
 
 const USAGE = `Usage: pnpm cf:setup [options]
   --public-url URL          address people use, https. Default: the workers.dev address of the Worker
+  --code-extensions LIST    code extensions to compile into the Worker: files and packages, separated by commas.
+                            They run with all the rights of the Worker. Without it the Worker holds none.
   --name NAME               name of the Worker. Default: storeadmin-bridge
   --database NAME           name of the D1 database. Default: storeadmin-bridge
   --plan free|paid          your Workers plan. Default: free
@@ -39,6 +41,7 @@ async function main(): Promise<number> {
       'finish-rotation': { type: 'boolean' },
       'replace-dns': { type: 'boolean' },
       adopt: { type: 'boolean' },
+      'code-extensions': { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -61,6 +64,10 @@ async function main(): Promise<number> {
       finishRotation: values['finish-rotation'],
       replaceDns: values['replace-dns'],
       adopt: values.adopt,
+      codeExtensions: values['code-extensions']
+        ?.split(',')
+        .map((e) => e.trim())
+        .filter((e) => e !== ''),
       // From the environment, never the command line: it usually holds an API key.
       otelHeaders: process.env['SAB_OTEL_HEADERS'],
     },

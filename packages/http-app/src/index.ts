@@ -12,6 +12,7 @@ export { ADMIN_PATH, adminApi, operations } from './admin/index.ts';
 export { createApp } from './app.ts';
 export { appendAudit, LONGEST_IDLE_MS, purgeAudit, type ToolAuditContext } from './audit.ts';
 export { checkStores, storeProblems } from './boot.ts';
+export * from './code.ts';
 export { HttpCode } from './codes.ts';
 export {
   type AppConfig,

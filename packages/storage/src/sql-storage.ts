@@ -520,32 +520,136 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
   };
 
   // -------------------------------------------------------------------------------------------------------------
+  const checkVersion = (input: Omit<ExtensionVersionRecord, 'installedAt' | 'kind'>): void => {
+    need(EXTENSION_ID.test(input.extensionId) && input.extensionId.length <= 64, 'extensions.extensionId');
+    need(DIGEST.test(input.digest), 'extensions.digest');
+    need(isText(input.version, 32), 'extensions.version');
+    need(isText(input.title, 200), 'extensions.title');
+    need(input.manifest.length > 0, 'extensions.manifest');
+  };
+
+  /** In the order of `VERSION_COLS`. */
+  const versionValues = (
+    input: Omit<ExtensionVersionRecord, 'installedAt' | 'kind'>,
+    now: number,
+    kind: 'manifest' | 'code',
+  ): SqlValue[] => [
+    input.digest,
+    input.extensionId,
+    input.version,
+    input.title,
+    now,
+    input.installedBy ?? null,
+    kind,
+    input.manifest,
+  ];
+
   const extensions: Storage['extensions'] = {
     async install(input, now, opts) {
-      need(EXTENSION_ID.test(input.extensionId) && input.extensionId.length <= 64, 'extensions.extensionId');
-      need(DIGEST.test(input.digest), 'extensions.digest');
-      need(isText(input.version, 32), 'extensions.version');
-      need(isText(input.title, 200), 'extensions.title');
-      need(input.manifest.length > 0, 'extensions.manifest');
-      const values: SqlValue[] = [
-        input.digest,
-        input.extensionId,
-        input.version,
-        input.title,
-        now,
-        input.installedBy ?? null,
-        input.manifest,
-      ];
-      await write(
+      checkVersion(input);
+      const values = versionValues(input, now, 'manifest');
+      // An id that was code stays code, also when its record is gone: a deployment may bring it again.
+      const free: Guard = {
+        sql: 'NOT EXISTS (SELECT 1 FROM code_extension_releases WHERE extension_id = ?)',
+        params: [input.extensionId],
+      };
+      const [res] = await write(
         [
           {
-            sql: `INSERT INTO extension_versions (${VERSION_COLS.join(', ')}) VALUES (${marks(values)})`,
-            params: values,
+            sql: `INSERT INTO extension_versions (${VERSION_COLS.join(', ')}) SELECT ${marks(values)} WHERE ${free.sql}`,
+            params: [...values, ...free.params],
           },
         ],
-        { audit: opts?.audit },
+        { audit: opts?.audit, guard: free },
       );
+      if (!res?.changes) conflict('the id is of a code extension');
       return (await extensions.byDigest(input.digest)) as ExtensionVersionRecord;
+    },
+    async recordCode(inputs, now) {
+      if (inputs.length === 0) return 'known';
+      for (const input of inputs) checkVersion(input);
+      const all = JSON.stringify(
+        inputs.map((i) => ({ id: i.extensionId, version: i.version, digest: i.digest })),
+      );
+      const ids = JSON.stringify(inputs.map((i) => i.extensionId));
+      // One query, whatever the number: a start that has nothing new costs this and no more (D1_COST.perStart).
+      const look = async () => {
+        const rows = await driver.all({
+          sql: `SELECT 'release' AS what, extension_id, version, digest FROM code_extension_releases
+              WHERE extension_id IN (SELECT value FROM json_each(?))
+            UNION ALL SELECT kind, extension_id, version, digest FROM extension_versions
+              WHERE extension_id IN (SELECT value FROM json_each(?))`,
+          params: [ids, ids],
+        });
+        const has = (what: string, i: (typeof inputs)[number], key: 'version' | 'digest') =>
+          rows.some((r) => r['what'] === what && r['extension_id'] === i.extensionId && r[key] === i[key]);
+        for (const i of inputs) {
+          const at = { extensionId: i.extensionId, version: i.version };
+          if (rows.some((r) => r['what'] === 'manifest' && r['extension_id'] === i.extensionId))
+            return { ...at, problem: 'manifest-installed' as const };
+          const release = rows.find(
+            (r) =>
+              r['what'] === 'release' && r['extension_id'] === i.extensionId && r['version'] === i.version,
+          );
+          if (release !== undefined && release['digest'] !== i.digest)
+            return { ...at, problem: 'version-changed' as const };
+        }
+        // Also a record that still shows another number of the same declaration: it shows the last one deployed.
+        return inputs.filter((i) => {
+          const version = rows.find((r) => r['what'] === 'code' && r['digest'] === i.digest);
+          return !has('release', i, 'version') || version?.['version'] !== i.version;
+        });
+      };
+      const missing = await look();
+      if (!Array.isArray(missing)) return missing;
+      if (missing.length === 0) return 'known';
+      // All or nothing: each statement asks again that none of them is refused, so a start that loses against
+      // another one records no part of itself.
+      const fits: Guard = {
+        sql: `NOT EXISTS (SELECT 1 FROM json_each(?) j JOIN code_extension_releases r
+              ON r.extension_id = j.value ->> 'id' AND r.version = j.value ->> 'version'
+              WHERE r.digest <> j.value ->> 'digest')
+            AND NOT EXISTS (SELECT 1 FROM json_each(?) j JOIN extension_versions v
+              ON v.extension_id = j.value ->> 'id' AND v.kind = 'manifest')`,
+        params: [all, all],
+      };
+      await write(
+        missing.flatMap((i) => {
+          const values = versionValues(i, now, 'code');
+          const added: Guard = { sql: 'changes() > 0', params: [] };
+          return [
+            {
+              sql: `INSERT INTO code_extension_releases (extension_id, version, digest, recorded_at)
+                SELECT ?, ?, ?, ? WHERE ${fits.sql} ON CONFLICT (extension_id, version) DO NOTHING`,
+              params: [i.extensionId, i.version, i.digest, now, ...fits.params],
+            },
+            {
+              sql: `INSERT INTO extension_versions (${VERSION_COLS.join(', ')}) SELECT ${marks(values)}
+                WHERE ${fits.sql} ON CONFLICT DO NOTHING`,
+              params: [...values, ...fits.params],
+            },
+            // Right after the insert: one row for the start that added the version.
+            auditStatement(
+              {
+                at: now,
+                kind: 'admin',
+                action: 'extension.deploy',
+                outcome: 'ok',
+                extensionId: i.extensionId,
+                extensionVersion: i.version,
+                extensionDigest: i.digest,
+              },
+              added,
+            ),
+            {
+              sql: `UPDATE extension_versions SET version = ? WHERE digest = ? AND kind = 'code' AND ${fits.sql}`,
+              params: [i.version, i.digest, ...fits.params],
+            },
+          ];
+        }),
+      );
+      const after = await look();
+      return Array.isArray(after) ? 'recorded' : after;
     },
     byDigest: (digest) =>
       one(
@@ -1131,12 +1235,18 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
 
   // -------------------------------------------------------------------------------------------------------------
   async function currentVersion(): Promise<number> {
-    await driver.run({ sql: MIGRATIONS_TABLE });
-    return (
+    const read = async (): Promise<number> =>
       (await one('SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations', [], (r) =>
         Number(r['v']),
-      )) ?? 0
-    );
+      )) ?? 0;
+    // One call on every start but the first: each is counted on Cloudflare (apps/worker/src/plans.ts).
+    try {
+      return await read();
+    } catch (error) {
+      if (!/no such table/i.test((error as Error).message)) throw error;
+    }
+    await driver.run({ sql: MIGRATIONS_TABLE });
+    return read();
   }
 
   return {

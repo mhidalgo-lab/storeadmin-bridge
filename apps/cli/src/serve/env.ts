@@ -26,11 +26,22 @@ import {
   DEFAULT_WRITE_LIMIT_SERVER,
   isAllowedDomain,
 } from '@storeadmin-bridge/http-app';
-import { ConfigError, type Env, int, oneOf, present, telemetryFrom, writeLimitsFrom } from '../config.ts';
+import {
+  ConfigError,
+  codeExtensionsFromEnv,
+  type Env,
+  int,
+  oneOf,
+  present,
+  telemetryFrom,
+  writeLimitsFrom,
+} from '../config.ts';
 import { type Cidr, parseTrustedProxies } from './client-address.ts';
 
 export const SERVE_ENV_KEYS = [
   'SAB_DATABASE',
+  // Code extensions (ADR-0024): full paths of files. `serve` reads no configuration file.
+  'SAB_CODE_EXTENSIONS',
   'SAB_MASTER_KEY',
   'SAB_MASTER_KEY_PREVIOUS',
   'SAB_PUBLIC_URL',
@@ -62,6 +73,8 @@ export const DEFAULT_LISTEN = '127.0.0.1:8787';
 
 export interface ServeConfig {
   readonly database: string;
+  /** Full paths of the code extensions to load. */
+  readonly codeExtensions: readonly string[];
   readonly masterKey: string | undefined;
   readonly masterKeyPrevious: string | undefined;
   readonly listen: { readonly host: string; readonly port: number };
@@ -182,6 +195,7 @@ export function parseServeEnv(env: Env): ServeConfig {
   return {
     ...(telemetry === undefined ? {} : { telemetry }),
     database: database.trim(),
+    codeExtensions: codeExtensionsFromEnv(env['SAB_CODE_EXTENSIONS'] ?? ''),
     masterKey: present(masterKey) ? masterKey : undefined,
     masterKeyPrevious: present(previous) ? previous : undefined,
     listen: parseListen(present(env['SAB_LISTEN']) ? env['SAB_LISTEN'] : DEFAULT_LISTEN),
