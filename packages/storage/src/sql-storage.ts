@@ -520,12 +520,6 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
   };
 
   // -------------------------------------------------------------------------------------------------------------
-  /** An id is of manifests or of code extensions, never both. */
-  const noneOfKind = (kind: 'manifest' | 'code', extensionId: string): Guard => ({
-    sql: 'NOT EXISTS (SELECT 1 FROM extension_versions WHERE extension_id = ? AND kind = ?)',
-    params: [extensionId, kind],
-  });
-
   const checkVersion = (input: Omit<ExtensionVersionRecord, 'installedAt' | 'kind'>): void => {
     need(EXTENSION_ID.test(input.extensionId) && input.extensionId.length <= 64, 'extensions.extensionId');
     need(DIGEST.test(input.digest), 'extensions.digest');

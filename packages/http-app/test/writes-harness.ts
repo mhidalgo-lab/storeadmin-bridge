@@ -59,7 +59,7 @@ export function writeRegistries(): AppServices['registries'] {
   const registry = new ToolRegistry();
   for (const pack of BUILT_IN_PACKS)
     registry.registerPack(pack.id === 'orders' ? { ...pack, tools: [...pack.tools, setLabel] } : pack);
-  return { for: async () => registry };
+  return { for: async () => registry, compose: async () => ({ registry, leftOut: new Map() }) };
 }
 
 /** The store with one thing. */
