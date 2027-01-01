@@ -42,6 +42,10 @@ as any request does. Unknown, foreign, expired and out-of-scope ids get the same
 whose owner asks and no longer has the same access is dropped, and does not come back if the access does. Ids are random
 UUIDs. Over stdio there is one person and one process.
 
+**What is kept.** After its work ends a task holds its owner, the digest, its times and its result, and to read the access
+again the ids of the token and grant, the workspace name and the caller key. Nothing of the request: no body, context or
+opened credential.
+
 **Access during a run.** Every 2 seconds the access behind a running task is read again, by the record of its token, so
 that the hourly end of an app's access token does not stop it. A revoked token, a disabled person or app, a removed
 grant or any change of the digest stops the work, and no result is kept. If access cannot be read for 15 seconds, the
@@ -75,7 +79,8 @@ lost with the process, and waits for their records inside the time `serve` alrea
 error codes are added: `SAB_CALL_CANCELLED` (the client cancelled the task, or went away), `SAB_CALL_STOPPED` (this server
 stopped the call: shutdown, or access it could not check) and `SAB_ACCESS_ENDED`. A time limit stays
 `SAB_UPSTREAM_TIMEOUT`. A plain call whose client goes away on `serve` is recorded as `SAB_CALL_CANCELLED` too, which also
-covers a connection that `serve` closes as it stops. Nobody receives that answer, so no caller sees another text.
+covers a connection that `serve` closes as it stops. Nobody receives that answer, so no caller sees another text. A write
+keeps its own code: a client that goes away while an approved change is sent leaves `SAB_WRITE_OUTCOME_UNKNOWN`.
 
 **A tool error** is a `completed` task whose result has `isError`. `failed` means the work did not finish.
 

@@ -378,6 +378,45 @@ describe('with a task host', () => {
     expect((await rows(a.t))[0]?.errorCode).toBe('SAB_CALL_CANCELLED');
   });
 
+  // workerd cannot force a collection. Node runs the same code.
+  it.skipIf(navigator.userAgent === 'Cloudflare-Workers')(
+    'keeps nothing of the request of a finished task',
+    async () => {
+      const { setFlagsFromString } = await import('node:v8');
+      const { runInNewContext } = await import('node:vm');
+      setFlagsFromString('--expose-gc');
+      const gc = runInNewContext('gc') as () => void;
+      const a = await app();
+      const me = await a.person();
+      const requests: Array<WeakRef<Request>> = [];
+      const tasks = new TasksClientExtension();
+      const client = new Client(
+        { name: 'test', version: '0.0.0' },
+        { versionNegotiation: { mode: 'auto' }, extensions: [tasks] },
+      );
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(`${PUBLIC_URL}/w/harbor/mcp`), {
+          fetch: async (url, init) => {
+            const request = new Request(String(url), init);
+            if (String(init?.body).includes('"tools/call"')) requests.push(new WeakRef(request));
+            return a.t.app.request(request);
+          },
+          requestInit: { headers: { authorization: `Bearer ${me.token}` } },
+        }),
+      );
+      const outcome = await tasks.callTool(REPORT);
+      if (outcome.kind !== 'task') throw new Error('expected a task');
+      await tasks.waitFor(outcome.task.taskId, { pollIntervalMs: 5 });
+      expect(requests).toHaveLength(1);
+      for (let i = 0; i < 40 && requests[0]?.deref() !== undefined; i++) {
+        await pause(5);
+        gc();
+      }
+      expect(requests[0]?.deref()).toBeUndefined();
+      expect(a.tasks.kept().tasks).toBe(1);
+    },
+  );
+
   it('tells a client of 2025 nothing of tasks', async () => {
     const a = await app();
     const me = await a.person();

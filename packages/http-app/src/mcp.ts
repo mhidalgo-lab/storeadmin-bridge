@@ -225,17 +225,17 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
   const writeSettings =
     config.writes === undefined ? undefined : { experimental: config.writes.experimental === true };
 
-  /**
-   * The access behind a running task, read again as a request of its person would read it (ADR-0030). Undefined: it
-   * ended. Throws when it cannot be read.
-   */
-  /** The ids that `viewAgain` needs: a kept task holds no more than these. */
+  /** The ids that `viewAgain` needs. */
   const idsOf = (row: AccessRow) => ({
     tokenHash: row.token.hash,
     tokenId: row.token.id,
     grantId: row.grant.id,
   });
 
+  /**
+   * The access behind a task, read again as a request of its person would read it (ADR-0030). Undefined: it ended. Throws
+   * when it cannot be read.
+   */
   const viewAgain = async (first: ReturnType<typeof idsOf>, slug: string, caller: string) => {
     const at = clock.now();
     // By the token's own record: the access token of an app changes while its device stays.
@@ -259,6 +259,15 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
       maxCost: config.limits.callBudget,
     });
     return taskView(row, access, toolset);
+  };
+
+  /**
+   * The `recheck` of one task, which is kept as long as its result. It is made here, out of reach of any request: a
+   * closure made inside the handler would keep the whole of it alive, the body and the opened credential included.
+   */
+  const recheckFor = (row: AccessRow, slug: string, caller: string) => {
+    const ids = idsOf(row);
+    return () => viewAgain(ids, slug, caller);
   };
 
   return async (c: Context<{ Variables: AppVariables }>): Promise<Response> => {
@@ -483,13 +492,12 @@ export function mcpRoute(deps: AppDeps, services: AppServices) {
     // Tasks (ADR-0030): bound to this person, token, grant, workspace and what they can reach now. What the work of one
     // records is written when it ends, after this request.
     let taskEnded: ToolCallEvent | undefined;
-    const who = idsOf(row);
     const tasks = deps.tasks?.forRequest({
       person: access.userId,
       key: JSON.stringify([access.userId, access.tokenId, access.workspaceId, row.grant.id]),
       ...(await taskView(row, access, toolset)),
       workspace: access.workspaceId,
-      recheck: () => viewAgain(who, slug, callerKey),
+      recheck: recheckFor(row, slug, callerKey),
       onCreate: (work) =>
         appendAudit(
           storage,

@@ -78,7 +78,11 @@ interface Entry {
   readonly createdAt: number;
   readonly expiresAt: number;
   readonly callBudget: number;
-  readonly abort: AbortController;
+  /**
+   * Of the running work only. Its listeners and reason belong to the request, so it goes when the work ends: a finished
+   * entry holds its owner, digest, times and result.
+   */
+  abort: AbortController | undefined;
   timer?: ReturnType<typeof setTimeout>;
   status: 'working' | 'completed' | 'failed' | 'cancelled';
   message: string;
@@ -118,7 +122,7 @@ export function createTaskHost(options: {
     if (!entries.delete(entry.id)) return;
     clearTimeout(entry.timer);
     delete entry.result;
-    entry.abort.abort(new Stop(why));
+    entry.abort?.abort(new Stop(why));
     if (entries.size === 0) {
       clearInterval(sweeper);
       sweeper = undefined;
@@ -222,10 +226,11 @@ export function createTaskHost(options: {
 
   const execute = async (entry: Entry, task: TaskWork, binding: TaskBinding): Promise<void> => {
     const logger = options.logger.child({ requestId: task.requestId, tool: task.tool, taskId: entry.id });
-    const { signal } = entry.abort;
+    const abort = entry.abort as AbortController;
+    const { signal } = abort;
     const stop = (ending: Ending): void => {
       entry.ending ??= ending;
-      entry.abort.abort(ending === 'time' ? undefined : new Stop(REASON[ending]));
+      abort.abort(ending === 'time' ? undefined : new Stop(REASON[ending]));
     };
     const limit = quiet(setTimeout(() => stop('time'), limits.timeLimitMs));
 
@@ -316,6 +321,7 @@ export function createTaskHost(options: {
       signal.removeEventListener('abort', wait);
       clearTimeout(abandon);
       clearInterval(beat);
+      entry.abort = undefined;
       await binding.onEnd?.();
     }
   };
@@ -423,7 +429,7 @@ export function createTaskHost(options: {
           entry.status = 'cancelled';
           entry.message = TASK_STATUS.cancelled;
           entry.updatedAt = clock.now();
-          entry.abort.abort(new Stop('cancelled'));
+          entry.abort?.abort(new Stop('cancelled'));
           await binding.onCancel?.(entry.tool);
           return true;
         },
@@ -463,7 +469,7 @@ export function createTaskHost(options: {
       closed = true;
       for (const entry of unfinished) {
         entry.ending ??= 'closing';
-        entry.abort.abort(new Stop('shutdown'));
+        entry.abort?.abort(new Stop('shutdown'));
       }
       // A task admitted a moment ago gets its run while this waits.
       do await Promise.allSettled([...runs]);
