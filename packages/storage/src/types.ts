@@ -792,8 +792,12 @@ export interface ConfigState {
     readonly digest: string;
     readonly writes: boolean;
   }>;
-  readonly versions: ReadonlyArray<Pick<ExtensionVersionRecord, 'digest' | 'extensionId' | 'version'>>;
-  /** The texts of the versions some workspace runs, by digest. */
+  readonly versions: ReadonlyArray<
+    Pick<ExtensionVersionRecord, 'digest' | 'extensionId' | 'version' | 'kind'>
+  >;
+  /** The ids that were ever code extensions, whether their records are still there or not (ADR-0024). */
+  readonly codeIds: readonly string[];
+  /** The texts of the versions some workspace runs, by digest: manifests, and declarations of code. */
   readonly manifests: ReadonlyMap<string, string>;
 }
 
@@ -810,10 +814,35 @@ export interface ConfigChanges {
   readonly pins: ConfigState['pins'];
   readonly grants: ReadonlyArray<Omit<GrantRecord, 'createdAt'>>;
   readonly grantUpdates: ReadonlyArray<Omit<GrantRecord, 'createdAt'>>;
+  /**
+   * New grants of a person who may have had one there before. `seen` is what `removedGrants` read, absent when there
+   * was nothing; the write fails when it is not so any more. With `replaces`, the counts of that grant go over.
+   */
+  readonly remade: ReadonlyArray<{
+    readonly workspaceId: string;
+    readonly userId: string;
+    readonly grantId: string;
+    readonly seen?: string;
+    readonly replaces?: string;
+  }>;
+}
+
+/** What a removed grant left for one that is made again (ADR-0028). */
+export interface RemovedGrant {
+  readonly workspaceId: string;
+  readonly userId: string;
+  /** As stored, for the write to compare. */
+  readonly seen?: string;
+  readonly grantId?: string;
+  readonly quotas?: GrantQuotaSettings;
 }
 
 export interface ConfigStore {
   read(): Promise<ConfigState>;
+  /** One query, whatever the number. An entry for each pair. */
+  removedGrants(
+    pairs: ReadonlyArray<{ readonly workspaceId: string; readonly userId: string }>,
+  ): Promise<readonly RemovedGrant[]>;
   /**
    * Every change and audit row in ONE batch, applied only while the tables are as `marks` says. Otherwise
    * `StorageError('conflict')` and nothing is written.

@@ -5,6 +5,8 @@
 // Each table is read as one JSON text, its "mark". An import repeats the same expressions inside its batch, and a mark
 // that differs fails the whole batch: what is written is decided on what is still there. One statement for each table
 // and one batch for all writes, so that D1 counts few calls (ADR-0018) and no statement is near its 100 parameters.
+
+import { parseRemovedGrant, removedGrantKey } from './quotas.ts';
 import {
   GRANT_COLS,
   mapGrant,
@@ -39,13 +41,22 @@ export const CONFIG_STATE_MAX: Readonly<Record<ConfigTable, number>> = Object.fr
   grants: 2000,
   pins: 2000,
   versions: 500,
+  releases: 500,
 });
 
-type ConfigTable = 'users' | 'stores' | 'credentials' | 'workspaces' | 'grants' | 'pins' | 'versions';
+type ConfigTable =
+  | 'users'
+  | 'stores'
+  | 'credentials'
+  | 'workspaces'
+  | 'grants'
+  | 'pins'
+  | 'versions'
+  | 'releases';
 
 const CREDENTIAL_NAMES = ['id', 'store_id', 'name', 'auth_kind'] as const;
 const PIN_COLS = ['workspace_id', 'extension_id', 'digest', 'writes'] as const;
-const VERSION_NAMES = ['digest', 'extension_id', 'version'] as const;
+const VERSION_NAMES = ['digest', 'extension_id', 'version', 'kind'] as const;
 
 const TABLES: Readonly<Record<ConfigTable, { cols: readonly string[]; from: string; order: string }>> = {
   // Erased accounts are no part of a configuration, and do not count toward the cap: an owner can free room.
@@ -56,6 +67,12 @@ const TABLES: Readonly<Record<ConfigTable, { cols: readonly string[]; from: stri
   grants: { cols: [...GRANT_COLS, 'extensions'], from: 'grants', order: 'id' },
   pins: { cols: PIN_COLS, from: 'workspace_extensions', order: 'workspace_id, extension_id' },
   versions: { cols: VERSION_NAMES, from: 'extension_versions', order: 'digest' },
+  // The ids that were ever code: one for each, however many releases it had.
+  releases: {
+    cols: ['extension_id'],
+    from: '(SELECT DISTINCT extension_id FROM code_extension_releases)',
+    order: 'extension_id',
+  },
 };
 
 /** One value: the rows of a table as a JSON list of lists, in a fixed order. */
@@ -124,10 +141,32 @@ export function createConfigStore(driver: SqlDriver): ConfigStore {
           digest: String(r['digest']),
           extensionId: String(r['extension_id']),
           version: String(r['version']),
+          kind: String(r['kind']) as ConfigState['versions'][number]['kind'],
         })),
+        codeIds: rows.releases.map((r) => String(r['extension_id'])),
         manifests: new Map(manifests.map((r) => [String(r['digest']), String(r['manifest'])])),
       };
       return state;
+    },
+
+    async removedGrants(pairs) {
+      const keys = JSON.stringify(pairs.map((p) => removedGrantKey(p.workspaceId, p.userId)));
+      const rows = await driver.all({
+        sql: 'SELECT key, value FROM settings WHERE key IN (SELECT value FROM json_each(?))',
+        params: [keys],
+      });
+      const held = new Map(rows.map((r) => [String(r['key']), String(r['value'])]));
+      return pairs.map(({ workspaceId, userId }) => {
+        const value = held.get(removedGrantKey(workspaceId, userId));
+        const left = value === undefined ? undefined : parseRemovedGrant(value);
+        return {
+          workspaceId,
+          userId,
+          ...(value === undefined ? {} : { seen: value }),
+          ...(left === undefined ? {} : { grantId: left.grant }),
+          ...(left?.quotas === undefined ? {} : { quotas: left.quotas }),
+        };
+      });
     },
 
     async apply(changes, expected, now) {
@@ -141,6 +180,20 @@ export function createConfigStore(driver: SqlDriver): ConfigStore {
           }),
         ),
         ...changes.audit.map((a) => auditStatement(a, undefined)),
+        // What removed grants left is as the plan read it, in one statement however many.
+        {
+          sql: `INSERT INTO audit (at, kind, action, outcome) SELECT NULL, 'admin', 'config.import', 'error'
+            WHERE EXISTS (SELECT 1 FROM json_each(?) j
+              WHERE (SELECT value FROM settings WHERE key = j.value ->> 'k') IS NOT j.value ->> 'v')`,
+          params: [
+            JSON.stringify(
+              changes.remade.map((r) => ({
+                k: removedGrantKey(r.workspaceId, r.userId),
+                v: r.seen ?? null,
+              })),
+            ),
+          ],
+        },
         ...writes(changes, now),
       ];
       try {
@@ -197,6 +250,21 @@ function writes(c: ConfigChanges, now: number): SqlStatement[] {
       }),
     ),
     ...c.grants.map((g) => insert('grants', GRANT_COLS, grantValues(g, g.id, now))),
+    // A grant made again goes on with the counts of the removed one, as `grants.create` does.
+    ...c.remade.flatMap((r): SqlStatement[] =>
+      r.replaces === undefined
+        ? []
+        : [
+            {
+              sql: 'UPDATE quota_usage SET grant_id = ? WHERE grant_id = ?',
+              params: [r.grantId, r.replaces],
+            },
+            {
+              sql: 'DELETE FROM settings WHERE key = ?',
+              params: [removedGrantKey(r.workspaceId, r.userId)],
+            },
+          ],
+    ),
     ...c.grantUpdates.flatMap((g): SqlStatement[] => [
       {
         sql: 'UPDATE grants SET packs = ?, customer_data = ?, websites = ?, store_views = ?, writes = ?, quotas = ? WHERE id = ?',

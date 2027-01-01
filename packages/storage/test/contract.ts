@@ -1456,6 +1456,7 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
         pins: [],
         grants: [],
         grantUpdates: [],
+        remade: [],
       };
       const rid = (prefix: string): string => newId(prefix, (n) => crypto.getRandomValues(new Uint8Array(n)));
 
@@ -1475,6 +1476,50 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
         const here = await s.users.create({ name: 'Here', email: 'here@example.com', role: 'member' }, 1);
         await s.users.erase(gone.id, 2);
         expect((await s.config.read()).users.map((u) => u.id)).toEqual([here.id]);
+      });
+
+      it('tells what is code, and which ids ever were', async () => {
+        const code = { extensionId: 'acme-code', version: '1.0.0', title: 'Code', manifest: '{}' };
+        const digest = `sha256:${'c'.repeat(64)}`;
+        await s.extensions.recordCode([{ ...code, digest }], 1);
+        const state = await s.config.read();
+        expect(state.versions).toMatchObject([{ extensionId: 'acme-code', kind: 'code' }]);
+        expect(state.codeIds).toEqual(['acme-code']);
+        await s.extensions.uninstall(digest);
+        expect((await s.config.read()).codeIds).toEqual(['acme-code']);
+      });
+
+      it('makes a grant again as the server does, and only while what was read still holds', async () => {
+        const { ws, grantId } = await chain();
+        const userId = (await s.grants.get(grantId))?.userId as string;
+        await s.grants.update(grantId, { quotas: { callsPerDay: 5 } });
+        await s.grants.delete(grantId, 2);
+        const pair = { workspaceId: ws.id, userId };
+        const [left] = await s.config.removedGrants([pair]);
+        expect(left).toMatchObject({ grantId, quotas: { callsPerDay: 5 } });
+        const state = await s.config.read();
+        const made = rid('grt');
+        const grant = {
+          id: made,
+          ...pair,
+          packs: [],
+          extensions: [],
+          customerData: false,
+          quotas: { callsPerDay: 5 },
+        };
+        const remade = { ...pair, grantId: made, replaces: grantId, seen: left?.seen as string };
+        const changes = { ...none, grants: [grant] };
+        // Something else was there when the plan was made.
+        for (const stale of [
+          { ...remade, seen: '{}' },
+          { ...pair, grantId: made },
+        ])
+          await expect(s.config.apply({ ...changes, remade: [stale] }, state.marks, 3)).rejects.toMatchObject(
+            { code: 'conflict' },
+          );
+        await s.config.apply({ ...changes, remade: [remade] }, state.marks, 3);
+        expect(await s.grants.removedQuotas(ws.id, userId)).toBeUndefined();
+        expect((await s.grants.get(made))?.quotas).toEqual({ callsPerDay: 5 });
       });
 
       it('writes a whole import, with its audit rows, in one step', async () => {
