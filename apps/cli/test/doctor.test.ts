@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -182,4 +182,74 @@ it('says that changes are on, and names the permissions for them that are missin
 it('says nothing about changes when they are off', async () => {
   const r = await run(() => undefined);
   expect(r.text).not.toContain('Changes are on');
+});
+
+it('says why tools are not offered: settings without effect, an old Node, a small call budget, changes off', async () => {
+  const lines: string[] = [];
+  const io = { out: (t: string) => lines.push(t), err: (t: string) => lines.push(t) };
+  await doctor(undefined, {
+    env: {
+      SAB_URL: 'https://store.example.com',
+      SAB_STATE_DIR: dir,
+      ...OAUTH,
+      SAB_STORE_VIEW: '',
+      SAB_WRITE_LIMIT: '5',
+      SAB_CALL_BUDGET: '1',
+    },
+    io,
+    node: '22.1.0',
+    fetch: async (url) => {
+      const [status, body] = healthy(new URL(url).pathname);
+      return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
+    },
+  });
+  const text = lines.join('\n');
+  expect(text).toContain('This is Node 22.1.0, and the package needs 24 or newer.');
+  expect(text).toContain('Set but empty, so they count as not set: SAB_STORE_VIEW.');
+  expect(text).toContain('Without effect while changes are off: SAB_WRITE_LIMIT.');
+  expect(text).toContain('more than SAB_CALL_BUDGET (1) requests: ');
+  expect(text).toContain('diagnose_order');
+  expect(text).toContain('Changes are off, so no tool that changes something is offered.');
+});
+
+it('config prints the form for a team server, and refuses another address without repeating it', async () => {
+  const out: string[] = [];
+  const err: string[] = [];
+  const io = { out: (t: string) => out.push(t), err: (t: string) => err.push(t) };
+  const url = 'https://team.example.com/w/harbor/mcp';
+  for (const client of CLIENTS) {
+    out.length = 0;
+    expect(await main(['config', client, '--remote', url], io, {}), client).toBe(0);
+    expect(out.join()).toContain(url);
+    expect(out.join()).toContain('<your-device-token>');
+  }
+  expect(await main(['config', 'cursor', '--remote'], io, {})).toBe(0);
+  for (const bad of [
+    'http://team.example.com/w/harbor/mcp',
+    'https://team.example.com/w/harbor/mcp?token=sabd_pasted',
+    'https://team.example.com/w/$(id)/mcp',
+    'https://$(id).example.com/w/harbor/mcp',
+  ]) {
+    err.length = 0;
+    expect(await main(['config', 'claude-code', '--remote', bad], io, {}), bad).toBe(2);
+    expect(err.join()).not.toMatch(/sabd_pasted|\$\(id\)/);
+  }
+});
+
+it('says which extensions no connection turns on', async () => {
+  const file = join(dir, 'c.yaml');
+  writeFileSync(
+    file,
+    `extensions: [mage-os-rma]\nconnections:\n  a:\n    url: https://store.example.com\n    integration:\n      bearer_token: $\{T}\n`,
+  );
+  const lines: string[] = [];
+  const io = { out: (t: string) => lines.push(t), err: (t: string) => lines.push(t) };
+  await doctor(undefined, {
+    env: { SAB_CONFIG: file, T: 'fake', SAB_STATE_DIR: dir },
+    io,
+    fetch: async () => new Response('{}', { status: 401 }),
+  });
+  expect(lines.join('\n')).toContain(
+    'Extensions that no connection turns on, so their tools are not offered: mage-os-rma.',
+  );
 });

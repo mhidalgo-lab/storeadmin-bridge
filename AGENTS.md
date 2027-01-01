@@ -44,7 +44,8 @@ pnpm smoke:docker  # builds the image and tests it (skips without Docker locally
    a secret: wrap it in `Secret`.
 6. **stdout is the protocol.** Logs go to stderr through the redacting logger.
 7. **Outbound requests only through `outbound.ts`**, only to configured stores. No redirects followed; responses capped
-   before parsing. Three more paths exist: sign-in, to the hosts of the enabled identity providers only
+   before parsing. Four more paths exist: `doctor --server`, to the address the person
+   types (`apps/cli/src/checks/server.ts`, ADR-0032); sign-in, to the hosts of the enabled identity providers only
    (`packages/auth/src/identity/http.ts`, ADR-0019), the documents that describe OAuth clients
    (`packages/auth/src/oauth/client-fetch.ts`, ADR-0020), and
    Adobe's token address, which is fixed (`packages/core/src/commerce/ims.ts`, ADR-0022).
