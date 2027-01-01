@@ -13,6 +13,7 @@ import {
 import { declaresTasksExtension } from '@modelcontextprotocol/server/ext/tasks';
 import { freezeContext, type ToolContext, webCryptoRandom } from './context.ts';
 import { ERROR_META_KEY, ErrorCode, SabError, toToolErrorResult } from './errors.ts';
+import { stopError, stoppedError } from './http/read.ts';
 import { envelopeRenderer, newEnvelopeId } from './output/envelope.ts';
 import { offeredPrompts, PROMPTS } from './prompts.ts';
 import { createCacheUse } from './query-cache.ts';
@@ -328,10 +329,12 @@ function build(options: BuildServerOptions, changes: boolean): ChangingServer {
             renderUntrusted: envelopeRenderer(newEnvelopeId(callCtx.random)),
           });
           const code = (result._meta?.[ERROR_META_KEY] as { code?: string } | undefined)?.code ?? null;
+          // A call that was stopped is recorded as that, whatever the tool made of it.
+          const recorded = stopError(callCtx.signal)?.code ?? code;
           callCtx.logger
             .child({ requestId: callCtx.requestId, tool: def.name })
-            .warn('tool error', { code, error });
-          observe('error', code);
+            .warn('tool error', { code: recorded, error });
+          observe('error', recorded);
           return result;
         };
         /** Runs the call on `callCtx` and tells the observers. Never throws. */
@@ -353,14 +356,16 @@ function build(options: BuildServerOptions, changes: boolean): ChangingServer {
         // Arguments that are refused are refused at once: no task is made for them.
         if (!def.inputSchema.safeParse(input ?? {}).success) return run(ctx);
         try {
-          return await tasks.start(sdk, {
+          const handle = await tasks.start(sdk, {
             tool: def.name,
             requestId: ctx.requestId,
             argNames: argumentNames(def, input),
             callBudget: ctx.budget.limit,
             run: (control) => run(taskContext(ctx, control)) as Promise<CallToolResult>,
-            abandon: () => observe('error', ErrorCode.UpstreamTimeout),
+            abandon: (signal) => observe('error', stoppedError(signal).code),
           });
+          // No room for a task: the call is answered in the request, as it is without tasks.
+          return handle ?? (await run(ctx));
         } catch (error) {
           return refused(error, ctx);
         }

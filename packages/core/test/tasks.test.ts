@@ -3,7 +3,7 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { TasksClientExtension } from '@modelcontextprotocol/client/ext/tasks';
 import { createMcpHandler } from '@modelcontextprotocol/server';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
   buildMcpServer,
@@ -174,6 +174,25 @@ describe('which tools may run as a task', () => {
     expect(t.events.map((e) => e.errorCode)).toEqual([null, 'SAB_INPUT_INVALID']);
   });
 
+  it('is not announced to a client of 2025, by the era its server is built for', async () => {
+    const t = setup();
+    const { hosting } = t.host.forRequest({ person: 'ada', key: 'ada', scope: '' });
+    const handler = createMcpHandler(({ era }) =>
+      buildMcpServer({
+        tools: [t.tool],
+        ...(era === 'modern' ? { tasks: hosting } : {}),
+        contextFor: testContext,
+      }),
+    );
+    const mcp = new Client({ name: 'test', version: '0.0.0' });
+    await mcp.connect(
+      new StreamableHTTPClientTransport(new URL('http://localhost/mcp'), {
+        fetch: (input, init) => handler.fetch(new Request(String(input), init)),
+      }),
+    );
+    expect(mcp.getServerCapabilities()?.extensions).toBeUndefined();
+  });
+
   it('is announced only by a server that has a host', async () => {
     const handler = createMcpHandler(() => buildMcpServer({ tools: [slow().tool], contextFor: testContext }));
     const mcp = new Client(
@@ -250,7 +269,10 @@ describe('a task', () => {
     expect((await me.tasks.get(id)).status).toBe('cancelled');
     await until(() => t.ended.length === 1);
     expect(t.state.aborted).toBe(1);
-    expect(t.events).toMatchObject([{ status: 'error', upstreamRequests: 1 }]);
+    // The tool failed with an error of its own: what is recorded is why it was stopped.
+    expect(t.events).toMatchObject([
+      { status: 'error', errorCode: 'SAB_CALL_CANCELLED', upstreamRequests: 1 },
+    ]);
     await me.tasks.cancel(id);
     expect((await me.tasks.get(id)).status).toBe('cancelled');
   });
@@ -272,23 +294,87 @@ describe('a task', () => {
   });
 
   it('stops when a look at the access says it ended, and when that cannot be looked at', async () => {
-    for (const recheck of [
-      async () => undefined,
-      async () => ({ scope: 'two' }),
-      async () => {
-        throw new Error('no database');
-      },
-    ]) {
+    const ended = 'Access ended while the task was running.';
+    for (const [recheck, message, code] of [
+      [async () => undefined, ended, 'SAB_ACCESS_ENDED'],
+      [async () => ({ scope: 'two' }), ended, 'SAB_ACCESS_ENDED'],
+      [
+        async () => {
+          throw new Error('no database');
+        },
+        'could not be checked',
+        'SAB_CALL_STOPPED',
+      ],
+    ] as const) {
       const t = setup({ limits: { recheckMs: 5, uncheckedMs: 20 } });
       t.state.held = true;
       const me = await t.client({ recheck });
       const id = await me.start();
       await until(() => t.state.aborted === 1);
-      expect(await me.done(id)).toMatchObject({
-        status: 'failed',
-        statusMessage: 'Access ended while the task was running.',
-      });
+      const done = await me.done(id);
+      expect(done.status).toBe('failed');
+      expect(done.statusMessage).toContain(message);
+      expect(t.events).toMatchObject([{ errorCode: code }]);
     }
+  });
+
+  it('tries the last look again before it gives up a finished result', async () => {
+    for (const [failures, status] of [
+      [2, 'completed'],
+      [99, 'failed'],
+    ] as const) {
+      let looks = 0;
+      const t = setup({ limits: { recheckMs: 60_000, lastCheckWaitMs: 5 } });
+      const me = await t.client({
+        recheck: async () => {
+          if (++looks <= failures) throw new Error('busy');
+          return { scope: 'one' };
+        },
+      });
+      const done = await me.done(await me.start());
+      expect(done.status).toBe(status);
+      expect(looks).toBe(status === 'completed' ? 3 : 4);
+      if (status === 'failed') {
+        expect(done.result).toBeUndefined();
+        expect(done.statusMessage).toContain('could not be checked');
+      }
+    }
+  });
+
+  it('that is finished is dropped once a look finds that its access ended, one look for each owner', async () => {
+    let holds = true;
+    let looks = 0;
+    const t = setup({ limits: { recheckMs: 60_000, sweepMs: 20 } });
+    const me = await t.client({
+      recheck: async () => {
+        looks++;
+        return holds ? { scope: 'one' } : undefined;
+      },
+    });
+    const ids = [await me.start(), await me.start(), await me.start()];
+    for (const id of ids) await me.done(id);
+    const before = looks;
+    await until(() => looks > before);
+    expect(looks - before).toBe(1);
+    expect(t.host.kept().tasks).toBe(3);
+    holds = false;
+    await until(() => t.host.kept().tasks === 0);
+    expect(t.host.kept().bytes).toBe(0);
+    // Back again, as a person who is enabled again: the old results are not.
+    holds = true;
+    for (const id of ids) await expect(me.tasks.get(id)).rejects.toThrow(/Task not found/);
+  });
+
+  it('leaves no timer behind when it is forgotten after its work ended', async () => {
+    const spy = vi.spyOn(globalThis, 'setTimeout');
+    const t = setup({ limits: { abandonMs: 1_234 } });
+    const me = await t.client();
+    await me.done(await me.start());
+    await until(() => t.ended.length === 1);
+    await t.host.close();
+    await pause(5);
+    expect(spy.mock.calls.filter((c) => c[1] === 1_234)).toEqual([]);
+    spy.mockRestore();
   });
 
   it('keeps no result when access ended just as the work did', async () => {
@@ -319,6 +405,7 @@ describe('a task', () => {
     expect(t.state.aborted).toBe(1);
     expect(t.events).toHaveLength(1);
     expect(t.ended).toHaveLength(1);
+    expect(t.events).toMatchObject([{ errorCode: 'SAB_CALL_STOPPED' }]);
     await expect(me.tasks.get(id)).rejects.toThrow(/Task not found/);
     expect(await me.refusal()).toContain('shutting down');
     expect(t.state.started).toBe(1);
@@ -326,7 +413,7 @@ describe('a task', () => {
 });
 
 describe('the limits', () => {
-  it('on running tasks, of a person and of the process; a cancelled one counts until its work ends', async () => {
+  it('on running tasks: past them a call is answered in the request; a cancelled one counts until it ends', async () => {
     const deaf = slow({ deaf: true });
     const t = setup({ tools: [deaf.tool], limits: { runningPerPerson: 1, running: 2, abandonMs: 40 } });
     deaf.state.held = true;
@@ -334,13 +421,102 @@ describe('the limits', () => {
     const id = await ada.start();
     await until(() => deaf.state.started === 1);
     await ada.tasks.cancel(id);
-    expect(await ada.refusal()).toContain('SAB_RATE_LIMITED');
+    deaf.state.held = false;
+    expect((await ada.call()).kind).toBe('result');
     await until(() => t.ended.length === 1);
+    deaf.state.held = true;
     await ada.start();
-    const bob = await t.client({ person: 'bob', key: 'bob' });
-    await bob.start();
+    await (await t.client({ person: 'bob', key: 'bob' })).start();
+    await until(() => deaf.state.started === 4);
+    deaf.state.held = false;
     const eve = await t.client({ person: 'eve', key: 'eve' });
-    expect(await eve.refusal()).toContain('as many tasks as it can');
+    expect(await eve.refusal()).toContain('xxxx');
+    // The plain calls are recorded as any other.
+    expect(t.events.filter((e) => e.status === 'ok')).toHaveLength(2);
+  });
+
+  it('on running tasks of one workspace, which leaves room for others', async () => {
+    const t = setup({ limits: { runningPerWorkspace: 2 } });
+    t.state.held = true;
+    const of = (person: string, workspace: string) => t.client({ person, key: person, workspace });
+    await (await of('ada', 'harbor')).start();
+    await (await of('bob', 'harbor')).start();
+    await until(() => t.state.started === 2);
+    t.state.held = false;
+    expect((await (await of('eve', 'harbor')).call()).kind).toBe('result');
+    expect((await (await of('kim', 'cove')).call()).kind).toBe('task');
+  });
+
+  it('on kept tasks: the oldest finished one makes room, of one person across tokens', async () => {
+    const t = setup({ limits: { keptPerPerson: 2 } });
+    const laptop = await t.client();
+    const phone = await t.client({ key: 'ada/phone/harbor' });
+    const ids: string[] = [];
+    for (const c of [laptop, phone, phone]) {
+      const id = await c.start();
+      await c.done(id);
+      ids.push(id);
+    }
+    await expect(laptop.tasks.get(ids[0] as string)).rejects.toThrow(/Task not found/);
+    for (const id of ids.slice(1)) expect((await phone.tasks.get(id)).status).toBe('completed');
+  });
+
+  it('on kept tasks of all: whoever holds the most gives one up, never a running one', async () => {
+    const t = setup({ limits: { kept: 4 } });
+    const of = (person: string) => t.client({ person, key: person });
+    const [ada, bob, eve] = [await of('ada'), await of('bob'), await of('eve')];
+    const bobs = await bob.start();
+    await bob.done(bobs);
+    t.state.held = true;
+    const running = await ada.start();
+    await until(() => t.state.started === 2);
+    t.state.held = false;
+    const [older, newer] = [await ada.start(), await ada.start()];
+    await ada.done(older);
+    await ada.done(newer);
+    await eve.done(await eve.start());
+    expect((await ada.tasks.get(running)).status).toBe('working');
+    await expect(ada.tasks.get(older)).rejects.toThrow(/Task not found/);
+    expect((await ada.tasks.get(newer)).status).toBe('completed');
+    expect((await bob.tasks.get(bobs)).status).toBe('completed');
+  });
+
+  it('on the size of one result', async () => {
+    const big = slow({ size: 1_000 });
+    const t = setup({ tools: [big.tool], limits: { resultBytes: 500 } });
+    const me = await t.client();
+    const done = await me.done(await me.start());
+    expect(done.result).toMatchObject({ isError: true });
+    expect(done.result?.content[0]?.text).toContain('larger than a task may keep');
+  });
+
+  it('on the bytes kept: older results make room, one of whoever holds the most for all', async () => {
+    const big = slow({ size: 1_000 });
+    const run = async (limits: Partial<TaskLimits>, people: readonly string[]) => {
+      const t = setup({ tools: [big.tool], limits });
+      const tasks: Array<{ get: () => Promise<unknown> }> = [];
+      for (const person of people) {
+        const c = await t.client({ person, key: person });
+        const id = await c.start();
+        expect((await c.done(id)).result?.isError).toBeUndefined();
+        tasks.push({ get: () => c.tasks.get(id) });
+      }
+      return Promise.all(
+        tasks.map((task) =>
+          task.get().then(
+            () => 'kept',
+            () => 'gone',
+          ),
+        ),
+      );
+    };
+    expect(await run({ bytesPerPerson: 1_500 }, ['ada', 'ada'])).toEqual(['gone', 'kept']);
+    expect(await run({ bytes: 3_500 }, ['bob', 'ada', 'ada', 'eve'])).toEqual([
+      'kept',
+      'gone',
+      'kept',
+      'kept',
+    ]);
   });
 
   it('hold for calls that arrive together on one hosting, as over stdio', async () => {
@@ -368,43 +544,15 @@ describe('the limits', () => {
         fetch: (input, init) => handler.fetch(new Request(String(input), init)),
       }),
     );
-    const outcomes = await Promise.all(
-      [1, 2, 3, 4].map(() => tasks.callTool({ name: 'slow_report', arguments: {} })),
-    );
-    const ids = outcomes.flatMap((o) => (o.kind === 'task' ? [o.task.taskId] : []));
-    expect(new Set(ids).size).toBe(2);
-    await until(() => report.state.started === 2);
+    const calls = [1, 2, 3, 4].map(() => tasks.callTool({ name: 'slow_report', arguments: {} }));
+    await until(() => report.state.started === 4);
     for (const release of releases.splice(0)) release();
+    const outcomes = await Promise.all(calls);
+    const ids = outcomes.flatMap((o) => (o.kind === 'task' ? [o.task.taskId] : []));
+    // The two past the limit were answered in their requests.
+    expect(new Set(ids).size).toBe(2);
     for (const id of ids) expect((await tasks.waitFor(id, { pollIntervalMs: 5 })).status).toBe('completed');
-    expect(events.filter((e) => e.status === 'ok')).toHaveLength(2);
-  });
-
-  it('on kept tasks', async () => {
-    const t = setup({ limits: { keptPerPerson: 1, kept: 2 } });
-    const ada = await t.client();
-    await ada.done(await ada.start());
-    expect(await ada.refusal()).toContain('too many recent tasks');
-    const bob = await t.client({ person: 'bob', key: 'bob' });
-    await bob.done(await bob.start());
-    const eve = await t.client({ person: 'eve', key: 'eve' });
-    expect(await eve.refusal()).toContain('as many tasks as it can');
-  });
-
-  it('on the size of one result, and of all that are kept', async () => {
-    for (const [limits, words] of [
-      [{ resultBytes: 500 }, 'larger than a task may keep'],
-      [{ bytesPerPerson: 1_500 }, 'too many results'],
-      [{ bytes: 1_500 }, 'too many results'],
-    ] as const) {
-      const big = slow({ size: 1_000 });
-      const t = setup({ tools: [big.tool], limits });
-      const me = await t.client();
-      if (!('resultBytes' in limits))
-        expect((await me.done(await me.start())).result?.isError).toBeUndefined();
-      const done = await me.done(await me.start());
-      expect(done.result).toMatchObject({ isError: true });
-      expect(done.result?.content[0]?.text).toContain(words);
-    }
+    expect(events.filter((e) => e.status === 'ok')).toHaveLength(4);
   });
 });
 

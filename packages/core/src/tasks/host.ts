@@ -10,9 +10,10 @@ import {
   TasksExtension,
 } from '@modelcontextprotocol/server/ext/tasks';
 import { type Clock, systemClock } from '../context.ts';
+import { Stop, type StopReason } from '../http/read.ts';
 import type { Logger } from '../logger.ts';
 import {
-  capError,
+  closingError,
   droppedResult,
   progressStatus,
   TASK_LIMITS,
@@ -39,7 +40,9 @@ export interface TaskBinding extends TaskView {
   readonly person: string;
   /** Everything that must be the same to see a task: person, token, grant and workspace. */
   readonly key: string;
-  /** Looks at the access again while a task runs. Undefined: it ended. Throws when it cannot be checked. */
+  /** Its workspace, which has a running limit of its own. Absent where there are none. */
+  readonly workspace?: string;
+  /** Looks at the access again, while a task runs and while its result is kept. Undefined: it ended. Throws when unknown. */
   readonly recheck?: () => Promise<TaskView | undefined>;
   readonly onCreate?: (work: TaskWork) => Promise<void>;
   readonly onCancel?: (tool: string) => Promise<void>;
@@ -50,16 +53,26 @@ export interface TaskBinding extends TaskView {
 export interface TaskHost {
   /** The hosting of one request, or of the one connection of stdio. `started`: a task was made through it. */
   forRequest(binding: TaskBinding): { readonly hosting: TaskHosting; readonly started: () => boolean };
+  /** What is kept now. */
+  kept(): { readonly tasks: number; readonly bytes: number };
   /** Stops all work, waits until it is recorded and forgets every task. Nothing starts afterwards. */
   close(): Promise<void>;
 }
 
-type Ending = 'time' | 'access' | 'closing';
+type Ending = 'time' | 'access' | 'unchecked' | 'closing';
+
+const REASON: Readonly<Record<Exclude<Ending, 'time'>, StopReason>> = {
+  access: 'access_ended',
+  unchecked: 'unchecked',
+  closing: 'shutdown',
+};
 
 interface Entry {
   readonly id: string;
   readonly person: string;
   readonly key: string;
+  readonly workspace: string | undefined;
+  readonly recheck: TaskBinding['recheck'];
   readonly scope: string;
   readonly tool: string;
   readonly createdAt: number;
@@ -97,12 +110,19 @@ export function createTaskHost(options: {
   const unfinished = new Set<Entry>();
   const runs = new Set<Promise<void>>();
   let closed = false;
+  let sweeper: ReturnType<typeof setInterval> | undefined;
+  let reviewing = false;
 
-  const drop = (entry: Entry): void => {
+  /** Forgets a task. Work that still runs is stopped: nobody can reach it any more. */
+  const drop = (entry: Entry, why: StopReason = 'access_ended'): void => {
     if (!entries.delete(entry.id)) return;
     clearTimeout(entry.timer);
     delete entry.result;
-    entry.abort.abort();
+    entry.abort.abort(new Stop(why));
+    if (entries.size === 0) {
+      clearInterval(sweeper);
+      sweeper = undefined;
+    }
   };
   const sweep = (): void => {
     const now = clock.now();
@@ -115,21 +135,77 @@ export function createTaskHost(options: {
     return bytes;
   };
 
+  /**
+   * The finished task to give up for a newer one: the oldest of whoever holds the most, or of `person`. A running one
+   * is never given up.
+   */
+  const spare = (size: (entry: Entry) => number, person?: string): Entry | undefined => {
+    const totals = new Map<string, number>();
+    for (const e of entries.values()) totals.set(e.person, (totals.get(e.person) ?? 0) + size(e));
+    const total = (e: Entry): number => totals.get(e.person) ?? 0;
+    let found: Entry | undefined;
+    for (const e of entries.values()) {
+      if (e.status === 'working' || size(e) === 0) continue;
+      if (person !== undefined && e.person !== person) continue;
+      if (found === undefined || total(e) > total(found)) found = e;
+    }
+    return found;
+  };
+  const one = (): number => 1;
+  const bytesOf = (entry: Entry): number => entry.bytes;
+
+  /** Drops the finished tasks whose owner lost the access. Looks once for each owner, not for each task. */
+  const review = async (): Promise<void> => {
+    sweep();
+    const owners = new Map<string, Entry[]>();
+    for (const e of entries.values()) {
+      if (e.status === 'working' || e.recheck === undefined) continue;
+      const own = owners.get(e.key);
+      if (own === undefined) owners.set(e.key, [e]);
+      else own.push(e);
+    }
+    for (const own of owners.values()) {
+      try {
+        const view = await own.at(-1)?.recheck?.();
+        for (const e of own) if (view === undefined || !within(view, e)) drop(e);
+      } catch (error) {
+        // Nothing is given away by keeping it: reading it takes a request whose access was just checked.
+        options.logger.error('could not check the access of kept tasks', { error });
+      }
+    }
+  };
+  const watch = (): void => {
+    sweeper ??= quiet(
+      setInterval(() => {
+        if (reviewing) return;
+        reviewing = true;
+        void review().finally(() => {
+          reviewing = false;
+        });
+      }, limits.sweepMs),
+    );
+  };
+
   /** Keeps the result of a task that is still running, or an error in its place when there is no room for it. */
   const complete = (entry: Entry, result: CallToolResult, requestId: string): void => {
     let kept = result;
     let text = JSON.stringify(kept);
     let bytes = new TextEncoder().encode(text).length;
-    const refuse =
-      bytes > limits.resultBytes
-        ? 'The result is larger than a task may keep, so it was dropped.'
-        : held(entry.person) + bytes > limits.bytesPerPerson || held() + bytes > limits.bytes
-          ? 'This server holds too many results to keep this one, so it was dropped.'
-          : undefined;
-    if (refuse !== undefined) {
-      kept = droppedResult(refuse, requestId);
+    if (bytes > limits.resultBytes) {
+      kept = droppedResult('The result is larger than a task may keep, so it was dropped.', requestId);
       text = JSON.stringify(kept);
       bytes = new TextEncoder().encode(text).length;
+    }
+    // Older finished tasks make room: one's own first, then those of whoever holds the most.
+    for (;;) {
+      const old =
+        held(entry.person) + bytes > limits.bytesPerPerson
+          ? spare(bytesOf, entry.person)
+          : held() + bytes > limits.bytes
+            ? spare(bytesOf)
+            : undefined;
+      if (old === undefined) break;
+      drop(old);
     }
     entry.status = 'completed';
     entry.message = kept.isError === true ? TASK_STATUS.doneWithError : TASK_STATUS.done;
@@ -149,7 +225,7 @@ export function createTaskHost(options: {
     const { signal } = entry.abort;
     const stop = (ending: Ending): void => {
       entry.ending ??= ending;
-      entry.abort.abort();
+      entry.abort.abort(ending === 'time' ? undefined : new Stop(REASON[ending]));
     };
     const limit = quiet(setTimeout(() => stop('time'), limits.timeLimitMs));
 
@@ -172,7 +248,7 @@ export function createTaskHost(options: {
             },
             (error) => {
               logger.error('could not check the access of a task', { error });
-              if (clock.now() - checked >= limits.uncheckedMs) stop('access');
+              if (clock.now() - checked >= limits.uncheckedMs) stop('unchecked');
             },
           )
           .finally(() => {
@@ -181,10 +257,24 @@ export function createTaskHost(options: {
       }, limits.recheckMs),
     );
 
+    /** The last look, tried again for a moment: one failed read should not cost a finished result. */
+    const lastLook = async (): Promise<'holds' | 'ended' | 'unknown'> => {
+      for (let n = 1; ; n++) {
+        try {
+          return (await holds()) ? 'holds' : 'ended';
+        } catch (error) {
+          logger.error('could not check the access of a task', { error, attempt: n });
+          if (n >= limits.lastChecks || signal.aborted) return 'unknown';
+          await new Promise((resolve) => setTimeout(resolve, limits.lastCheckWaitMs));
+        }
+      }
+    };
+
     // Work that was stopped gets a moment to end by itself; a function that ignores its signal is then left.
     let abandon: ReturnType<typeof setTimeout> | undefined;
+    let wait: () => void = () => undefined;
     const abandoned = new Promise<undefined>((resolve) => {
-      const wait = () => {
+      wait = () => {
         abandon = setTimeout(resolve, limits.abandonMs, undefined);
       };
       if (signal.aborted) wait();
@@ -202,13 +292,16 @@ export function createTaskHost(options: {
         }),
         abandoned,
       ]);
-      if (result === undefined) task.abandon();
-      // The last look, so that a result is only kept while the access holds.
-      if (entry.status === 'working' && entry.ending === undefined && !(await holds().catch(() => false)))
-        entry.ending = 'access';
+      if (result === undefined) task.abandon(signal);
+      // So that a result is only kept while the access holds.
+      if (entry.status === 'working' && entry.ending === undefined) {
+        const look = await lastLook();
+        if (look !== 'holds') entry.ending ??= look === 'ended' ? 'access' : 'unchecked';
+      }
       // Cancelled and expired tasks stay as they are.
       if (entry.status === 'working' && entries.has(entry.id)) {
         if (entry.ending === 'access') fail(entry, TASK_STATUS.accessEnded);
+        else if (entry.ending === 'unchecked') fail(entry, TASK_STATUS.unchecked);
         else if (entry.ending === 'time') fail(entry, TASK_STATUS.timeLimit);
         else if (entry.ending === 'closing' || result === undefined) fail(entry, TASK_STATUS.shutdown);
         else complete(entry, result, task.requestId);
@@ -219,28 +312,46 @@ export function createTaskHost(options: {
       if (entry.status === 'working') fail(entry, TASK_STATUS.shutdown);
     } finally {
       clearTimeout(limit);
+      // Dropping the task later aborts its signal: no timer may start then.
+      signal.removeEventListener('abort', wait);
       clearTimeout(abandon);
       clearInterval(beat);
       await binding.onEnd?.();
     }
   };
 
-  /** A new entry, when no limit refuses it. Nothing is awaited here, so no two calls pass the same count. */
-  const admit = (binding: TaskBinding, task: TaskWork): Entry => {
-    if (closed) throw capError('closed');
+  const keptBy = (person: string): number => [...entries.values()].filter((e) => e.person === person).length;
+
+  /** Whether a task can be started now. Finished tasks are never in the way: they make room. */
+  const room = (binding: TaskBinding): boolean => {
     sweep();
-    const mine = [...unfinished].filter((e) => e.person === binding.person).length;
-    if (mine >= limits.runningPerPerson) throw capError('running');
-    if (unfinished.size >= limits.running) throw capError('full');
-    const kept = [...entries.values()].filter((e) => e.person === binding.person).length;
-    if (kept >= limits.keptPerPerson) throw capError('kept');
-    if (entries.size >= limits.kept) throw capError('full');
+    const running = [...unfinished];
+    if (running.length >= limits.running) return false;
+    if (running.filter((e) => e.person === binding.person).length >= limits.runningPerPerson) return false;
+    const { workspace } = binding;
+    if (
+      workspace !== undefined &&
+      running.filter((e) => e.workspace === workspace).length >= limits.runningPerWorkspace
+    )
+      return false;
+    if (keptBy(binding.person) >= limits.keptPerPerson && spare(one, binding.person) === undefined)
+      return false;
+    return entries.size < limits.kept || spare(one) !== undefined;
+  };
+
+  /** A new entry. Nothing is awaited from `room` to here, so no two calls pass the same count. */
+  const admit = (binding: TaskBinding, task: TaskWork): Entry => {
+    if (closed || !room(binding)) throw closingError();
+    if (keptBy(binding.person) >= limits.keptPerPerson) drop(spare(one, binding.person) as Entry);
+    if (entries.size >= limits.kept) drop(spare(one) as Entry);
     const now = clock.now();
     const entry: Entry = {
       // 122 random bits: an id cannot be guessed, and it is not what protects the task.
       id: crypto.randomUUID(),
       person: binding.person,
       key: binding.key,
+      workspace: binding.workspace,
+      recheck: binding.recheck,
       scope: binding.scope,
       tool: task.tool,
       createdAt: now,
@@ -255,6 +366,7 @@ export function createTaskHost(options: {
     // So that a result leaves the memory on time, asked for or not.
     entry.timer = quiet(setTimeout(() => drop(entry), limits.ttlMs));
     entries.set(entry.id, entry);
+    watch();
     unfinished.add(entry);
     return entry;
   };
@@ -311,7 +423,7 @@ export function createTaskHost(options: {
           entry.status = 'cancelled';
           entry.message = TASK_STATUS.cancelled;
           entry.updatedAt = clock.now();
-          entry.abort.abort();
+          entry.abort.abort(new Stop('cancelled'));
           await binding.onCancel?.(entry.tool);
           return true;
         },
@@ -320,6 +432,7 @@ export function createTaskHost(options: {
       const hosting: TaskHosting = {
         extension,
         async start(sdk: ServerContext, task: TaskWork) {
+          if (!closed && !room(binding)) return undefined;
           const handle = await extension.create(sdk, {
             ttlMs: limits.ttlMs,
             pollIntervalMs: limits.pollIntervalMs,
@@ -344,11 +457,13 @@ export function createTaskHost(options: {
       return { hosting, started: () => started };
     },
 
+    kept: () => ({ tasks: entries.size, bytes: held() }),
+
     async close() {
       closed = true;
       for (const entry of unfinished) {
         entry.ending ??= 'closing';
-        entry.abort.abort();
+        entry.abort.abort(new Stop('shutdown'));
       }
       // A task admitted a moment ago gets its run while this waits.
       do await Promise.allSettled([...runs]);

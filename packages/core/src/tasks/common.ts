@@ -30,6 +30,8 @@ export interface TaskLimits {
   /** How long stopped work may take to end before it is recorded without it. */
   readonly abandonMs: number;
   readonly runningPerPerson: number;
+  /** Less than `running`, so that one workspace always leaves room for others. */
+  readonly runningPerWorkspace: number;
   /** Of one process. */
   readonly running: number;
   /** Tasks of one person, running or finished, that have not expired. */
@@ -40,6 +42,11 @@ export interface TaskLimits {
   /** All results kept for one person together. */
   readonly bytesPerPerson: number;
   readonly bytes: number;
+  /** How often the access behind kept results is checked again. */
+  readonly sweepMs: number;
+  /** Tries of the last access check of a task, and the wait between them. */
+  readonly lastChecks: number;
+  readonly lastCheckWaitMs: number;
 }
 
 export const TASK_LIMITS: TaskLimits = Object.freeze({
@@ -50,12 +57,16 @@ export const TASK_LIMITS: TaskLimits = Object.freeze({
   uncheckedMs: 15_000,
   abandonMs: 2_000,
   runningPerPerson: 3,
+  runningPerWorkspace: 6,
   running: 8,
   keptPerPerson: 20,
   kept: 100,
   resultBytes: 1024 * 1024,
   bytesPerPerson: 8 * 1024 * 1024,
   bytes: 32 * 1024 * 1024,
+  sweepMs: 15_000,
+  lastChecks: 4,
+  lastCheckWaitMs: 500,
 });
 
 /** What the work of a task is given. */
@@ -76,21 +87,31 @@ export interface TaskWork {
   /** Runs the tool. Never throws: a failure of the tool is a result with `isError`. */
   run(control: TaskControl): Promise<CallToolResult>;
   /** Records the call as failed, when stopped work does not end by itself. Does nothing once the call is recorded. */
-  abandon(): void;
+  abandon(signal: AbortSignal): void;
 }
 
 /** What a server that offers tasks is built with. */
 export interface TaskHosting {
   /** The SDK extension that answers `tasks/get`, `tasks/update` and `tasks/cancel`. */
   readonly extension: TasksExtension;
-  /** Starts the call as a task. Throws `SabError` when a limit refuses it: nothing runs then. */
-  start(sdk: ServerContext, work: TaskWork): Promise<TaskToolResult>;
+  /**
+   * Starts the call as a task. Undefined when there is no room for one: the caller answers it as a plain call. Throws
+   * `SabError` when this server is closing.
+   */
+  start(sdk: ServerContext, work: TaskWork): Promise<TaskToolResult | undefined>;
 }
 
 /** Status messages are fixed text and numbers: never an argument, a name or anything read from a store. */
 export const TASK_STATUS: Readonly<
   Record<
-    'started' | 'done' | 'doneWithError' | 'cancelled' | 'timeLimit' | 'shutdown' | 'accessEnded',
+    | 'started'
+    | 'done'
+    | 'doneWithError'
+    | 'cancelled'
+    | 'timeLimit'
+    | 'shutdown'
+    | 'accessEnded'
+    | 'unchecked',
     string
   >
 > = Object.freeze({
@@ -101,27 +122,18 @@ export const TASK_STATUS: Readonly<
   timeLimit: 'The task ran longer than this server allows.',
   shutdown: 'The server stopped before the task finished.',
   accessEnded: 'Access ended while the task was running.',
+  unchecked: 'The access could not be checked, so the task has no result. Start it again.',
 });
 
 export const progressStatus = (used: number, budget: number): string =>
   `Reading from the store: ${used} request(s) so far, at most ${budget}.`;
 
-export function capError(which: 'running' | 'kept' | 'full' | 'closed'): SabError {
-  const message = {
-    running: 'You already have as many tasks running as this server allows.',
-    kept: 'You have too many recent tasks on this server.',
-    full: 'This server holds as many tasks as it can.',
-    closed: 'This server is shutting down.',
-  }[which];
-  return new SabError(ErrorCode.RateLimited, message, {
-    hint:
-      which === 'kept'
-        ? 'Wait a few minutes until old results expire, then try again.'
-        : 'Wait for a running task to finish, or cancel one, then try again.',
-    details: { limit: `tasks-${which}` },
+export const closingError = (): SabError =>
+  new SabError(ErrorCode.RateLimited, 'This server is shutting down.', {
+    hint: 'Try again in a moment.',
+    details: { limit: 'tasks-closed' },
     localDetails: true,
   });
-}
 
 /**
  * The context of the work of a task: its signal in place of the one of the request, which has been answered, a budget
@@ -153,7 +165,7 @@ export function taskContext(ctx: ToolContext, control: TaskControl): ToolContext
 export function droppedResult(message: string, requestId: string): CallToolResult {
   return toToolErrorResult(
     new SabError(ErrorCode.LimitResponseTooLarge, message, {
-      hint: 'Ask a narrower question, or try again when earlier tasks have expired.',
+      hint: 'Ask a narrower question.',
     }),
     requestId,
   );
