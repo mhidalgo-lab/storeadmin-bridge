@@ -9,9 +9,11 @@
     "isolatedDeclarations": false,
     "customConditions": [],
     "paths": {
+      "storeadmin-bridge/sdk": ["../../packages/core/src/extensions/code/sdk.ts"],
       "@storeadmin-bridge/core": ["../../packages/core/src/index.ts"],
       "@storeadmin-bridge/storage": ["../../packages/storage/src/index.ts"],
       "@storeadmin-bridge/storage-sqlite": ["../../packages/storage-sqlite/src/index.ts"],
+      "@storeadmin-bridge/storage-d1": ["../../packages/storage-d1/src/index.ts"],
       "@storeadmin-bridge/admin-ui": ["../../packages/admin-ui/src/index.ts"],
       "@storeadmin-bridge/admin-ui/snippets": ["../../packages/admin-ui/src/snippets.ts"],
       "@storeadmin-bridge/auth": ["../../packages/auth/src/index.ts"],

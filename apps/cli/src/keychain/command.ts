@@ -28,9 +28,9 @@ export const KEYCHAIN_USAGE = `Usage:
 Then write ${KEYCHAIN_PREFIX}<name> where the configuration expects a secret, e.g. SAB_CONSUMER_KEY=${KEYCHAIN_PREFIX}<name>.
 For an integration all four settings get the same reference: each takes its own part.`;
 
-const VERBS = ['store', 'check', 'delete'] as const;
+export const KEYCHAIN_VERBS = ['store', 'check', 'delete'] as const;
 
-const STORE_FLAGS: FlagSpec = {
+export const STORE_FLAGS: FlagSpec = {
   url: 'string',
   kind: 'string',
   username: 'string',
@@ -46,7 +46,7 @@ async function run(args: readonly string[], io: KeychainIo, keychain: Keychain):
     io.out(KEYCHAIN_USAGE);
     return 0;
   }
-  const verb = VERBS.find((v) => v === word);
+  const verb = KEYCHAIN_VERBS.find((v) => v === word);
   if (verb === undefined) throw new UsageError(KEYCHAIN_USAGE);
   // Asking for help never does anything else, wherever it stands.
   if (rest.some((a) => a === '--help' || a.startsWith('--help='))) {

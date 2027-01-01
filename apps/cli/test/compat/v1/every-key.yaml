@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: Apache-2.0
+# Every key and every choice of storeadmin-bridge/v1, invented. Never edited (README in ADR-0033): a new key gets a new file.
+apiVersion: storeadmin-bridge/v1
+id: every-key
+version: 1.2.3
+title: Every key of the format (unofficial)
+requires:
+  modules: [Acme_Notes]
+platforms: [self-managed, saas]
+
+operations:
+  search_notes:
+    rest: GET /V1/acme/notes
+    search:
+      state: [eq, in]
+      created_at: [gteq, lteq]
+      title: [like]
+      kind: [eq]
+      store_id: [in]
+    sort: [created_at, title]
+    answer: { format: json, total: total_count, error: error }
+  note:
+    rest: GET /V1/acme/notes/{noteId}
+    params:
+      noteId: { type: integer, argument: note_id, description: Id of the note. }
+  by_kind:
+    rest: GET /V1/acme/kinds/{kind}
+    params:
+      kind: { enum: [open, closed], argument: kind_name, description: Which kind. }
+      words: { type: string, in: query, optional: true }
+      order: { enum: [old, new], in: query, optional: true }
+      store: { use: store_view, in: query }
+      page: { use: page, in: query }
+      size: { use: limit, in: query }
+    answer: { format: json-string, rows: data.items, keyed: true, total: data.total }
+  things:
+    graphql: >-
+      query ($store: Int) { acmeThings(storeId: $store) { items { uid label } } }
+    params:
+      store: { use: store_view }
+    answer: { rows: data.acmeThings.items }
+  statuses:
+    rest: GET /V1/acme/statuses
+  save_note:
+    rest: PUT /V1/acme/notes/{noteId}
+    params:
+      noteId: { type: integer, argument: note_id }
+    body:
+      note.title: { type: string, maxLength: 1000, argument: title, description: The new title., optional: true }
+      note.count: { type: integer }
+      note.weight: { type: number }
+      note.notify: { type: boolean, argument: notify }
+      note.state: { enum: [open, closed], argument: state, description: The new state., optional: true }
+      note.source: { value: assistant }
+      note.ratio: { value: 2.50 }
+      note.flag: { value: true }
+      note.mark: { value: "yes, été" }
+    answer: { error: errors }
+  add_note:
+    rest: POST /V1/acme/notes
+    body:
+      note.text: { type: string }
+
+lookups:
+  status_id: { operation: statuses, key: entity_id, label: label }
+
+tools:
+  search_notes:
+    title: Search notes
+    description: Finds notes by state, kind, title or day, newest first. One note is get_note. Paged.
+    operation: search_notes
+    fields: [entity_id, status_id, state, title, author.email]
+    personalData: [author.email]
+    storeScope: { filter: store_id }
+  get_note:
+    title: One note
+    description: Gets one note by its id. To find notes use search_notes.
+    operation: note
+    fields: [entity_id, title, store_id]
+    storeScope: { check: store_id }
+  list_by_kind:
+    title: Notes of one kind
+    description: Lists the notes of one kind. To search by a field use search_notes.
+    operation: by_kind
+    fields: [entity_id, title]
+    storeScope: { param: store }
+  list_things:
+    title: List things
+    description: Lists the things of the module, which belong to no store.
+    operation: things
+    fields: [uid, label]
+    storeScope: global
+  update_note:
+    title: Update a note
+    description: Changes one note of the module. To read notes use search_notes.
+    operation: save_note
+    fields: [title, state]
+    storeScope: hidden
+    write:
+      scope: all
+      before: note
+      compare: { note.title: title, note.state: state }
+      confirm:
+        - { title: Send a message to the author, when: notify }
+        - { title: Count it again }
+      irreversible: true
+  add_note:
+    title: Add a note
+    description: Adds one note in a store view. To change one use update_note.
+    operation: add_note
+    storeScope: hidden
+    write:
+      scope: store_view
+      irreversible: false

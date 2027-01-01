@@ -51,6 +51,32 @@ Usage:
 Settings are environment variables (SAB_*) or a file: docs/reference/configuration.md
 First steps: docs/guide/getting-started.md`;
 
+/** The words that `main` takes first: part of the public contract (ADR-0033). */
+export const COMMAND_NAMES = [
+  'stdio',
+  'serve',
+  'admin',
+  'login',
+  'keychain',
+  'doctor',
+  'extension',
+  'config',
+  'version',
+  'help',
+] as const;
+
+export const COMMAND_ALIASES = {
+  '--version': 'version',
+  '-v': 'version',
+  '--help': 'help',
+  '-h': 'help',
+} as const satisfies Readonly<Record<string, (typeof COMMAND_NAMES)[number]>>;
+
+const commandOf = (word: string): (typeof COMMAND_NAMES)[number] | undefined =>
+  Object.hasOwn(COMMAND_ALIASES, word)
+    ? COMMAND_ALIASES[word as keyof typeof COMMAND_ALIASES]
+    : COMMAND_NAMES.find((c) => c === word);
+
 /** Takes no secret and no token: snippets hold placeholders. */
 function configCommand(args: readonly string[], io: Io): number {
   const [client, flag, url, ...extra] = args;
@@ -88,7 +114,8 @@ export async function main(
   io: Io,
   env: Env = process.env,
 ): Promise<number | 'serving'> {
-  switch (argv[0] ?? 'stdio') {
+  const command = commandOf(argv[0] ?? 'stdio');
+  switch (command) {
     case 'stdio':
       try {
         await startStdio(loadConfig(env), env);
@@ -125,15 +152,15 @@ export async function main(
     case 'config':
       return configCommand(argv.slice(1), io);
     case 'version':
-    case '--version':
-    case '-v':
       io.out(VERSION);
       return 0;
     case 'help':
-    case '--help':
-    case '-h':
       io.out(USAGE);
       return 0;
+    case undefined:
+      break;
+    default:
+      command satisfies never;
   }
   io.err(`Unknown command.\n\n${USAGE}`);
   return 2;
