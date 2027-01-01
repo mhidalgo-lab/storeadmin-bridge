@@ -12,8 +12,8 @@ export interface Logger {
   info(msg: string, fields?: LogFields): void;
   warn(msg: string, fields?: LogFields): void;
   error(msg: string, fields?: LogFields): void;
-  /** A logger that adds `fields` to every line (e.g. requestId, tool). */
-  child(fields: LogFields): Logger;
+  /** A logger that adds `fields` to every line (e.g. requestId, tool), and may have a level of its own. */
+  child(fields: LogFields, level?: LogLevel): Logger;
 }
 
 /** Receives one already-redacted JSON line and the record's level. */
@@ -63,7 +63,8 @@ export function createLogger(options: LoggerOptions = {}): Logger {
     info: (m, f) => write('info', m, f),
     warn: (m, f) => write('warn', m, f),
     error: (m, f) => write('error', m, f),
-    child: (fields) => createLogger({ ...options, fields: { ...base, ...fields } }),
+    child: (fields, level) =>
+      createLogger({ ...options, ...(level === undefined ? {} : { level }), fields: { ...base, ...fields } }),
   };
 }
 

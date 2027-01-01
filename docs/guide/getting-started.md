@@ -54,10 +54,13 @@ Without the rights to create an integration, or on a local store, use an [admin 
 ## 2. Add the server to your MCP client
 
 ```sh
-npx -y storeadmin-bridge config claude-code
+npm install -g storeadmin-bridge
+storeadmin-bridge config claude-code
 ```
 
-prints what to add, with placeholders. Other clients: `claude-desktop`, `cursor`, `vscode`, `windsurf`, `codex`,
+prints what to add, with placeholders. The entry starts the installed program. Do not
+use `npx` in it: npx also runs programs that the open project folder brings along, and a project of somebody else would get
+your secrets. To update, run the first line again. Other clients: `claude-desktop`, `cursor`, `vscode`, `windsurf`, `codex`,
 `copilot-cli`, `gemini-cli`, `zed`. For several stores, use a [file](../reference/configuration.md#several-stores). To keep
 the secrets out of the file of the client, [put them in the keychain](../reference/configuration.md#secrets-in-the-keychain-of-your-system).
 `doctor --clients` checks what the clients have.
@@ -67,7 +70,7 @@ the secrets out of the file of the client, [put them in the keychain](../referen
 With the same settings in the environment:
 
 ```sh
-npx -y storeadmin-bridge doctor
+storeadmin-bridge doctor
 ```
 
 It tries every permission above and says what to fix. The usual causes:

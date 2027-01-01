@@ -10,8 +10,7 @@ The module must have a REST or GraphQL API. Many have none: then somebody has to
 
 ## 1. Draft it from the store
 
-The commands below need the program installed (`npm install -g storeadmin-bridge`), or `npx -y storeadmin-bridge` in place of
-`storeadmin-bridge`. With the settings of the store in the environment, as for `doctor`:
+The commands below need the program installed (`npm install -g storeadmin-bridge`). With the settings of the store in the environment, as for `doctor`:
 
 ```sh
 storeadmin-bridge extension init --from-store                    # which modules have endpoints

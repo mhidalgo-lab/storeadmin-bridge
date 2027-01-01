@@ -86,6 +86,11 @@ const caseSchema = z.strictObject({
 const fileSchema = z.strictObject({ cases: z.array(caseSchema).min(1).max(200) });
 type Case = z.infer<typeof caseSchema>;
 
+/** The shape of a tests file, for the record of the public contract (ADR-0033). */
+export function fixtureFileJsonSchema(): Record<string, unknown> {
+  return z.toJSONSchema(fileSchema, { io: 'input', unrepresentable: 'any' }) as Record<string, unknown>;
+}
+
 export interface FixtureCase {
   readonly name: string;
   /** Empty when the case passes. */

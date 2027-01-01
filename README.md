@@ -24,14 +24,15 @@ You need Node 24 or later, and an integration in the store with the
 [permissions you want to give](docs/guide/getting-started.md#1-create-an-integration-in-the-store).
 
 ```sh
-npx -y storeadmin-bridge config claude-code
+npm install -g storeadmin-bridge
+storeadmin-bridge config claude-code
 ```
 
 prints the command for Claude Code, with placeholders for your store. Other clients: `claude-desktop`, `cursor`, `vscode`,
 `windsurf`, `codex`, `copilot-cli`, `gemini-cli`, `zed`. Then, with the same settings in the environment, check the connection and every permission:
 
 ```sh
-npx -y storeadmin-bridge doctor
+storeadmin-bridge doctor
 ```
 
 The [getting started guide](docs/guide/getting-started.md) goes through it step by step.
@@ -79,9 +80,12 @@ or store views, whether customer data is shown, and how many calls a day. Every 
 
 ## More
 
+- [Documentation site](https://mhidalgo-lab.github.io/storeadmin-bridge/): these documents with search, and a page for each
+  tool and command
 - [Configuration](docs/reference/configuration.md): every setting, pack and tool
 - [Changes with approval](docs/guide/writes.md)
 - [Adobe Commerce as a Cloud Service](docs/guide/cloud-service.md), experimental
+- [Support, versions and deprecation](docs/reference/support.md): what stays the same from 1.0, also for your extensions
 - [Roadmap](docs/ROADMAP.md) and [releases](https://github.com/mhidalgo-lab/storeadmin-bridge/releases)
 - [Contributing](CONTRIBUTING.md), [security policy](SECURITY.md), [rules for changes](AGENTS.md)
 - [Decisions](docs/adr) and [research](docs/RESEARCH.md): why it is built like this, and how the platform behaves

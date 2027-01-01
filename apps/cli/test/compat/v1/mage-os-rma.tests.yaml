@@ -1,0 +1,248 @@
+# Cases for `storeadmin-bridge extension test mage-os-rma`. All data is invented.
+cases:
+  - name: searches returns, with labels and without customer data
+    tool: search_returns
+    args: { status_id: ['1'], created_at_from: 2026-01-01 }
+    answers:
+      search_returns:
+        items:
+          - entity_id: 12
+            increment_id: RMA-000000012
+            order_id: 34
+            customer_id: 56
+            customer_email: ada@example.com
+            customer_name: Ada Example
+            store_id: 1
+            status_id: 1
+            reason_id: 2
+            resolution_type_id: 3
+            created_at: '2026-01-12 08:00:00'
+            updated_at: '2026-01-13 09:00:00'
+        total_count: 1
+      statuses: { items: [{ entity_id: 1, label: Pending }], total_count: 1 }
+      reasons: { items: [{ entity_id: 2, label: Wrong size }], total_count: 1 }
+      resolutions: { items: [{ entity_id: 3, label: Exchange }], total_count: 1 }
+    expect:
+      rows: 1
+      shows: [RMA-000000012, Pending, Wrong size, Exchange, Customer data is hidden]
+      hides: [ada@example.com, Ada Example]
+
+  - name: searches the returns of a customer where that is allowed
+    tool: search_returns
+    args: { customer_email: ada@example.com, store_view: default }
+    customer_data: true
+    answers:
+      search_returns:
+        items:
+          - entity_id: 12
+            increment_id: RMA-000000012
+            order_id: 34
+            customer_id: 56
+            customer_email: ada@example.com
+            customer_name: Ada Example
+            store_id: 1
+            status_id: 1
+            reason_id: 2
+            resolution_type_id: 3
+            created_at: '2026-01-12 08:00:00'
+            updated_at: '2026-01-13 09:00:00'
+        total_count: 1
+      statuses: { items: [{ entity_id: 1, label: Pending }], total_count: 1 }
+      reasons: { items: [{ entity_id: 2, label: Wrong size }], total_count: 1 }
+      resolutions: { items: [{ entity_id: 3, label: Exchange }], total_count: 1 }
+    expect: { rows: 1, shows: [ada@example.com, Ada Example] }
+
+  - name: does not search by customer data where it is off
+    tool: search_returns
+    args: { customer_email: ada@example.com }
+    expect: { error: SAB_INPUT_INVALID, hides: [ada@example.com] }
+
+  - name: shows a return without customer data
+    tool: get_return
+    args: { return_number: RMA-000000012 }
+    answers:
+      get_return:
+        entity_id: 12
+        increment_id: RMA-000000012
+        order_id: 34
+        customer_id: 56
+        customer_email: ada@example.com
+        customer_name: Ada Example
+        store_id: 1
+        status_id: 1
+        reason_id: 2
+        resolution_type_id: 3
+        created_at: '2026-01-12 08:00:00'
+        updated_at: '2026-01-13 09:00:00'
+      statuses: { items: [{ entity_id: 1, label: Pending }], total_count: 1 }
+      reasons: { items: [{ entity_id: 2, label: Wrong size }], total_count: 1 }
+      resolutions: { items: [{ entity_id: 3, label: Exchange }], total_count: 1 }
+    expect: { rows: 1, shows: [Pending, Wrong size], hides: [ada@example.com, Ada Example] }
+
+  - name: shows a return with customer data where that is allowed
+    tool: get_return
+    args: { return_number: RMA-000000012 }
+    customer_data: true
+    answers:
+      get_return:
+        entity_id: 12
+        increment_id: RMA-000000012
+        order_id: 34
+        customer_id: 56
+        customer_email: ada@example.com
+        customer_name: Ada Example
+        store_id: 1
+        status_id: 1
+        reason_id: 2
+        resolution_type_id: 3
+        created_at: '2026-01-12 08:00:00'
+        updated_at: '2026-01-13 09:00:00'
+      statuses: { items: [{ entity_id: 1, label: Pending }], total_count: 1 }
+      reasons: { items: [{ entity_id: 2, label: Wrong size }], total_count: 1 }
+      resolutions: { items: [{ entity_id: 3, label: Exchange }], total_count: 1 }
+    expect: { rows: 1, shows: [ada@example.com, Ada Example] }
+
+  - name: does not show the return of another store view
+    tool: get_return
+    args: { return_number: RMA-000000012, store_view: fr }
+    answers:
+      get_return:
+        entity_id: 12
+        increment_id: RMA-000000012
+        order_id: 34
+        customer_id: 56
+        customer_email: ada@example.com
+        customer_name: Ada Example
+        store_id: 1
+        status_id: 1
+        reason_id: 2
+        resolution_type_id: 3
+        created_at: '2026-01-12 08:00:00'
+        updated_at: '2026-01-13 09:00:00'
+      statuses: { items: [{ entity_id: 1, label: Pending }], total_count: 1 }
+      reasons: { items: [{ entity_id: 2, label: Wrong size }], total_count: 1 }
+      resolutions: { items: [{ entity_id: 3, label: Exchange }], total_count: 1 }
+    expect: { error: SAB_NOT_FOUND }
+
+  - name: says when there is no such return
+    tool: get_return
+    args: { return_number: RMA-999999999 }
+    answers:
+      statuses: { items: [{ entity_id: 1, label: Pending }], total_count: 1 }
+      reasons: { items: [{ entity_id: 2, label: Wrong size }], total_count: 1 }
+      resolutions: { items: [{ entity_id: 3, label: Exchange }], total_count: 1 }
+      get_return: { http_status: 404, body: { message: 'The RMA with increment id "%1" does not exist.', parameters: [RMA-999999999] } }
+    expect: { error: SAB_NOT_FOUND }
+
+  - name: lists the items of a return with their condition
+    tool: list_return_items
+    args: { return_id: 12 }
+    answers:
+      list_items:
+        items:
+          - { entity_id: 1, order_item_id: 90, qty_requested: 2, qty_approved: 1, qty_returned: 1, condition_id: 4 }
+          # The store leaves empty fields out.
+          - { entity_id: 2, order_item_id: 91, qty_requested: 1, condition_id: 4 }
+        total_count: 2
+      conditions: { items: [{ entity_id: 4, label: Unopened }], total_count: 1 }
+    expect: { rows: 2, shows: [Unopened] }
+
+  - name: says when the return of the items does not exist
+    tool: list_return_items
+    args: { return_id: 999 }
+    answers:
+      conditions: { items: [], total_count: 0 }
+      list_items: { http_status: 404, body: { message: 'The RMA with id "%1" does not exist.', parameters: [999] } }
+    expect: { error: SAB_NOT_FOUND }
+
+  - name: lists comments without the text of people
+    tool: list_return_comments
+    args: { return_id: 12 }
+    answers:
+      list_comments:
+        items:
+          - entity_id: 5
+            author_type: customer
+            author_name: Ada Example
+            comment: The sleeves are too long.
+            is_visible_to_customer: true
+            created_at: '2026-01-12 08:05:00'
+        total_count: 1
+    expect: { rows: 1, shows: [customer], hides: [Ada Example, The sleeves are too long.] }
+
+  - name: lists the text of comments where customer data is allowed
+    tool: list_return_comments
+    args: { return_id: 12, is_visible_to_customer: 'true' }
+    customer_data: true
+    answers:
+      list_comments:
+        items:
+          - entity_id: 5
+            author_type: customer
+            author_name: Ada Example
+            comment: The sleeves are too long.
+            is_visible_to_customer: true
+            created_at: '2026-01-12 08:05:00'
+        total_count: 1
+    expect: { rows: 1, shows: [Ada Example, The sleeves are too long.] }
+
+  - name: says when the return of the comments does not exist
+    tool: list_return_comments
+    args: { return_id: 999 }
+    answers:
+      list_comments: { http_status: 404, body: { message: 'The RMA with id "%1" does not exist.', parameters: [999] } }
+    expect: { error: SAB_NOT_FOUND }
+
+  - name: adds an internal note, sending exactly the declared body
+    tool: add_return_comment
+    args: { return_id: 12, comment: The parcel arrived., visible_to_customer: false }
+    answers:
+      return_by_id: { entity_id: 12, increment_id: RMA-000000012, order_id: 34, status_id: 1 }
+      add_comment: { entity_id: 6 }
+    expect:
+      shows: [RMA-000000012, The parcel arrived., 'the whole store', 'Done:']
+      hides: [The customer can read this comment in their account]
+      request:
+        method: POST
+        path: /V1/rma/12/comments
+        scope: all
+        body:
+          comment:
+            comment: The parcel arrived.
+            is_visible_to_customer: false
+            author_type: admin
+            author_name: Store team
+
+  - name: asks in a box of its own before the customer can read a comment
+    tool: add_return_comment
+    args: { return_id: 12, comment: We received your parcel., visible_to_customer: true }
+    answers:
+      return_by_id: { entity_id: 12, increment_id: RMA-000000012, order_id: 34, status_id: 1 }
+      add_comment: { entity_id: 7 }
+    expect:
+      shows: [The customer can read this comment in their account]
+      request:
+        method: POST
+        path: /V1/rma/12/comments
+        scope: all
+        body:
+          comment:
+            comment: We received your parcel.
+            is_visible_to_customer: true
+            author_type: admin
+            author_name: Store team
+
+  - name: sends nothing when the person declines
+    tool: add_return_comment
+    args: { return_id: 12, comment: Not to be sent., visible_to_customer: false }
+    approval: decline
+    answers:
+      return_by_id: { entity_id: 12, increment_id: RMA-000000012, order_id: 34, status_id: 1 }
+    expect: { shows: [Declined] }
+
+  - name: proposes nothing for a return that does not exist
+    tool: add_return_comment
+    args: { return_id: 999, comment: Hello., visible_to_customer: false }
+    answers:
+      return_by_id: { http_status: 404, body: { message: 'No such entity.' } }
+    expect: { error: SAB_NOT_FOUND }

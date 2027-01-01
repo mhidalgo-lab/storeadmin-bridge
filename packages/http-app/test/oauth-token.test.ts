@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The token and revocation endpoints (ADR-0020).
 import { hashToken, newOAuthSecret } from '@storeadmin-bridge/auth';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   actions,
   CLIENT_ID,
@@ -255,6 +255,45 @@ describe('failed sign-ins and limits', () => {
     for (let i = 0; i < 20; i++) await from('203.0.113.50');
     await from('203.0.113.51');
     expect((await actions(s.p)).filter((a) => a.startsWith('oauth.refused'))).toHaveLength(2);
+  });
+
+  it.each(['/oauth/token', '/oauth/revoke', '/oauth/authorize'])(
+    'somebody without an account cannot use up the writes of the host: %s',
+    async (path) => {
+      const s = await scene({ deps: { failureWrites: { burst: 5, perMinute: 2 } } });
+      const hit = vi.spyOn(s.p.storage.limits, 'hit');
+      const row = vi.spyOn(s.p.storage.audit, 'append');
+      const send = () =>
+        path === '/oauth/authorize'
+          ? s.p.app.request(`${PUBLIC_URL}${path}`, { headers: { 'x-test-ip': '203.0.113.60' } })
+          : post(s.p, path, { client_id: CLIENT_ID }, { 'x-test-ip': '203.0.113.60' });
+      const statuses: number[] = [];
+      for (let i = 0; i < 300; i++) statuses.push((await send()).status);
+      // The limit still holds in this process, and what it costs is bounded.
+      expect(statuses.at(-1)).toBe(429);
+      expect(hit.mock.calls.length + row.mock.calls.length).toBeLessThanOrEqual(20);
+    },
+  );
+
+  it('keeps the limit while the share of writes comes back', async () => {
+    const s = await scene({ deps: { failureWrites: { burst: 5, perMinute: 10 } } });
+    let allowed = 0;
+    for (let i = 0; i < 590; i++) {
+      s.p.advance(100);
+      if (
+        (await post(s.p, '/oauth/token', { client_id: CLIENT_ID }, { 'x-test-ip': '203.0.113.62' }))
+          .status !== 429
+      )
+        allowed += 1;
+    }
+    expect(allowed).toBeLessThanOrEqual(120);
+  });
+
+  it('does not write for a refusal that is known already', async () => {
+    const s = await scene();
+    const hit = vi.spyOn(s.p.storage.limits, 'hit');
+    for (let i = 0; i < 400; i++) await post(s.p, '/oauth/token', {}, { 'x-test-ip': '203.0.113.61' });
+    expect(hit.mock.calls.length).toBeLessThanOrEqual(125);
   });
 
   it('does not count a request that carries no credential', async () => {

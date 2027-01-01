@@ -10,7 +10,11 @@ import { hashToken, newToken } from '@storeadmin-bridge/auth';
 import { ErrorCode, type FetchLike, isSabError, outboundFetch, readCapped } from '@storeadmin-bridge/core';
 import { adminApi, createAppServices } from '@storeadmin-bridge/http-app';
 import { ConfigError, type Env, present } from '../config.ts';
+import { proxied } from '../proxy.ts';
 import type { Runtime } from '../serve/boot.ts';
+
+/** What says where a remote server is. */
+export const ADMIN_ENV_KEYS = ['SAB_ADMIN_URL', 'SAB_ADMIN_TOKEN'] as const;
 
 export interface ApiReply {
   readonly status: number;
@@ -129,6 +133,14 @@ export function openRemote(env: Env, send: FetchLike = outboundFetch): Transport
     throw new ConfigError('SAB_ADMIN_URL must not contain credentials, a query or a fragment.');
   if (!/^saba_[A-Za-z0-9_-]{43}$/.test(token))
     throw new ConfigError('SAB_ADMIN_TOKEN is not an admin token (saba_...).');
+  if (proxied(parsed.origin, env))
+    throw new ConfigError(
+      'SAB_ADMIN_URL uses http, and a proxy of the environment would get the admin token in clear text. Name this host in NO_PROXY.',
+    );
+  if (parsed.protocol === 'https:' && env['NODE_TLS_REJECT_UNAUTHORIZED'] === '0')
+    throw new ConfigError(
+      'The admin token is not sent while NODE_TLS_REJECT_UNAUTHORIZED=0 turns certificate checks off. Remove it; for a certificate of your own, use NODE_EXTRA_CA_CERTS.',
+    );
   return {
     async request(method, path, body) {
       let res: Response;

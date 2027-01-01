@@ -1,0 +1,59 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+// The landing page. It is ours, not a page of docs/.
+import { Card, CardGrid } from '@astrojs/starlight/components';
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { pageUrl } from '../../src/markdown.ts';
+import { GITHUB } from '../../src/paths.ts';
+
+const at = (page: string) => pageUrl(`${page}.md`);
+---
+
+<StarlightPage
+  frontmatter={{
+    title: 'storeadmin-bridge documentation',
+    template: 'splash',
+    editUrl: false,
+    hero: {
+      tagline:
+        'An unofficial MCP server that lets AI assistants read an Adobe Commerce, Magento Open Source or Mage-OS store. Not affiliated with Adobe. Read-only until you allow changes. Run it on your machine or host it for a team.',
+      actions: [
+        { text: 'Quick start', link: at('guide/getting-started'), icon: 'right-arrow' },
+        { text: 'Self-host a server', link: at('guide/self-hosting'), variant: 'minimal' },
+      ],
+    },
+  }}
+>
+  <CardGrid>
+    <Card title="Get started" icon="rocket">
+      <a href={at('guide/getting-started')}>Connect your store</a>, add the server to your
+      <a href={at('reference/clients')}>MCP client</a> and see the
+      <a href={at('reference/configuration')}>configuration</a>.
+    </Card>
+    <Card title="Ask the store" icon="magnifier">
+      Every <a href={at('tools/index')}>tool</a> and <a href={at('cli/index')}>command</a>, and how
+      <a href={at('guide/writes')}>changes are approved</a>.
+    </Card>
+    <Card title="Your own modules" icon="puzzle">
+      <a href={at('extensions/index')}>Extensions</a>: a <a href={at('guide/extensions')}>YAML file</a> or
+      <a href={at('guide/code-extensions')}>code</a> in TypeScript.
+    </Card>
+    <Card title="Host it for a team" icon="setting">
+      <a href={at('guide/self-hosting')}>Self-hosting</a>,
+      <a href={at('guide/cloudflare')}>Cloudflare Workers</a>, the
+      <a href={at('guide/admin-panel')}>panel</a> and <a href={at('guide/connect-apps')}>apps with OAuth</a>.
+    </Card>
+    <Card title="Security" icon="approve-check-circle">
+      The <a href={at('THREAT-MODEL')}>threat model</a>: what is protected and what is not. How to
+      <a href={`${GITHUB}/blob/main/SECURITY.md`}>report a vulnerability</a>.
+    </Card>
+    <Card title="Why it is built like this" icon="open-book">
+      The <a href={at('adr/index')}>decisions</a> and the <a href={at('RESEARCH')}>research</a> on how the platform
+      behaves.
+    </Card>
+  </CardGrid>
+  <p>
+    storeadmin-bridge is an independent open-source project. It is not affiliated with, endorsed by or supported by
+    Adobe. See the <a href={`${GITHUB}/blob/main/NOTICE`}>notice</a>.
+  </p>
+</StarlightPage>

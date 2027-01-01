@@ -29,6 +29,14 @@
     {
       "includes": ["scripts/**", "apps/cli/**", "dev/**", "spikes/**", "e2e/**"],
       "linter": { "rules": { "suspicious": { "noConsole": "off" } } }
+    },
+    {
+      "includes": ["site/**"],
+      "linter": { "rules": { "suspicious": { "noConsole": "off" } } }
+    },
+    {
+      "includes": ["site/astro/**/*.astro"],
+      "linter": { "rules": { "correctness": { "noUnusedImports": "off", "noUnusedVariables": "off" } } }
     }
   ]
 }
