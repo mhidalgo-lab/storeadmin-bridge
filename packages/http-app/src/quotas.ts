@@ -13,7 +13,7 @@ import {
   quotaPeriods,
   type Storage,
 } from '@storeadmin-bridge/storage';
-import { appendAudit, type ToolAuditContext } from './audit.ts';
+import { appendAudit, appendAuditOnce, type ToolAuditContext } from './audit.ts';
 
 const FIELDS: Readonly<
   Record<
@@ -105,12 +105,17 @@ export async function openQuota(
   const settle = async (actual: number, audit?: NewAuditRecord): Promise<void> => {
     const delta = actual - (settled ? 0 : cost);
     settled = true;
+    if (delta === 0) {
+      if (audit !== undefined) await appendAudit(storage, logger, audit);
+      return;
+    }
     try {
-      if (delta !== 0) await storage.quotas.settle(row.grant.id, charge.day, delta, audit);
-      else if (audit !== undefined) await storage.audit.append(audit);
+      await storage.quotas.settle(row.grant.id, charge.day, delta, audit);
     } catch (error) {
-      // The reservation stays: the count errs on the side of the quota.
+      // The reservation stays: the count errs on the side of the quota. The row of the call, a sent change
+      // included, is not given up with it.
       logger.error('could not record a call against its quota', { error });
+      if (audit !== undefined) await appendAuditOnce(storage, logger, audit);
     }
   };
   return {

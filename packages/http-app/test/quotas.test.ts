@@ -272,6 +272,28 @@ describe('store request quotas', () => {
   });
 });
 
+describe('a settlement that fails', () => {
+  for (const applied of [false, true])
+    it(`keeps the audit row of the call, once, when the batch ${applied ? 'was' : 'was not'} applied`, async () => {
+      const t = await testApp();
+      const me = await t.person();
+      await setWorkspace(t, me, { upstreamPerDay: 1000 });
+      await warm(t, me);
+      const settle = t.storage.quotas.settle;
+      let failed = 0;
+      t.storage.quotas.settle = async (...a) => {
+        if (applied) await settle(...a);
+        failed++;
+        throw new Error('the answer was lost');
+      };
+      // It ends before it made what it declares, so there is something to settle.
+      await run(t, me, 'diagnose_product', { sku: 'NOPE', store_view: 'default' });
+      expect(failed).toBe(1);
+      const rows = (await t.audit()).filter((r) => r.action === 'diagnose_product');
+      expect(rows).toHaveLength(1);
+    });
+});
+
 describe('quotas and changes (ADR-0023)', () => {
   const scene = async (callsPerDay: number) => {
     const store = thingStore();
@@ -333,7 +355,7 @@ describe('quotas in the admin API', () => {
     // Anything else in the same change keeps the ordinary name.
     await a.api(a.admin, 'PATCH', `/workspaces/${me.workspace.id}`, {
       name: 'Renamed',
-      quotas: { callsPerDay: 6 },
+      quotas: { callsPerDay: 4 },
     });
     expect((await a.audit()).map((r) => r.action)).toContain('workspace.update');
 
@@ -342,7 +364,7 @@ describe('quotas in the admin API', () => {
     expect(u.body.items).toEqual([
       expect.objectContaining({
         grantId: me.grant.id,
-        quotas: { callsPerDay: 6, callsPerMonth: 9 },
+        quotas: { callsPerDay: 4, callsPerMonth: 9 },
         usage: expect.objectContaining({ callsDay: 1 }),
       }),
     ]);
@@ -350,6 +372,40 @@ describe('quotas in the admin API', () => {
       quotas: { upstreamPerDay: null, callsPerMonth: null },
     });
     expect(cleared.body.quotas).toBeUndefined();
+  });
+
+  it('lets an admin set a quota where there is none and lower one, and only an owner loosen it', async () => {
+    const a = await adminApp();
+    const me = await a.person();
+    const path = `/workspaces/${me.workspace.id}`;
+    const patch = (who: typeof a.admin, quotas: object) => a.api(who, 'PATCH', path, { quotas });
+    const now = async () => (await a.storage.workspaces.get(me.workspace.id))?.quotas;
+
+    expect((await patch(a.admin, { callsPerDay: 5, upstreamPerDay: null })).status).toBe(200);
+    expect((await patch(a.admin, { callsPerDay: 4, callsPerMonth: 50 })).status).toBe(200);
+    expect((await patch(a.admin, { callsPerDay: 4 })).status).toBe(200);
+    for (const quotas of [
+      { callsPerDay: null },
+      { callsPerDay: 5 },
+      { callsPerMonth: 40, callsPerDay: null },
+    ]) {
+      const refused = await patch(a.admin, quotas);
+      expect(refused.status, JSON.stringify(quotas)).toBe(403);
+      expect(refused.text).toContain('Only an owner can raise or remove a quota');
+    }
+    expect(await now()).toEqual({ callsPerDay: 4, callsPerMonth: 50 });
+    expect((await patch(a.owner, { callsPerDay: 9, callsPerMonth: null })).status).toBe(200);
+    expect(await now()).toEqual({ callsPerDay: 9 });
+  });
+
+  it('refuses quotas on a grant an admin makes for themselves', async () => {
+    const a = await adminApp();
+    const me = await a.person();
+    const own = { workspaceId: me.workspace.id, userId: a.admin.userId, extensions: [] };
+    for (const quotas of [{ callsPerDay: 'unlimited' }, { callsPerDay: 1 }])
+      expect((await a.api(a.admin, 'POST', '/grants', { ...own, quotas })).status).toBe(403);
+    const made = await a.api(a.admin, 'POST', '/grants', own);
+    expect(made.status, made.text).toBe(201);
   });
 
   it('refuses values that are not a quota, members, and an admin on their own grant', async () => {
@@ -401,5 +457,25 @@ describe('quotas in the panel', () => {
     const usagePage = await owner.get(`${page}/usage`);
     expect(usagePage.status).toBe(200);
     expect(usagePage.text).toContain('1 of 3');
+  });
+
+  it('tells an admin what only an owner can do, and offers no more', async () => {
+    const p = await panelApp();
+    const me = await p.person();
+    await p.storage.workspaces.update(me.workspace.id, { quotas: { callsPerDay: 5 } });
+    const page = `/admin/workspaces/${me.workspace.id}`;
+    const owner = await p.signIn('owner');
+    expect((await owner.get(page)).text).not.toContain('Only an owner can raise or remove');
+    const admin = await p.signIn('admin');
+    const html = (await admin.get(page)).text;
+    expect(html).toContain('Only an owner can raise or remove a quota');
+    expect(html).toMatch(
+      /<input[^>]*name="callsPerDay"[^>]*required[^>]*max="5"|<input[^>]*name="callsPerDay"[^>]*max="5"/,
+    );
+    expect((await admin.submit(`${page}/quotas`, { callsPerDay: '' })).status).toBe(403);
+    expect((await admin.submit(`${page}/quotas`, { callsPerDay: '6' })).status).toBe(403);
+    const lower = await admin.submit(`${page}/quotas`, { callsPerDay: '3', callsPerMonth: '' });
+    expect(lower.status, lower.text).toBe(303);
+    expect((await p.storage.workspaces.get(me.workspace.id))?.quotas).toEqual({ callsPerDay: 3 });
   });
 });
