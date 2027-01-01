@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // The promise to the authors of extensions (ADR-0033): what was valid stays valid, keeps its digest, its tool names and
 // arguments, and does what its tests file says. The files of compat/ are never edited, and what is recorded of them is
-// never written again: UPDATE_CONTRACT=1 only adds the files that have no record yet.
+// never written again: UPDATE_CONTRACT=1 only adds the files that have no record yet (run it with
+// `--project cli contract.test extension-compat`).
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
@@ -133,6 +134,13 @@ const unused = (schema: unknown, values: readonly unknown[]): string[] => {
   for (const value of values) used(schema, value, '', seen);
   return [...possible(schema, '', new Set())].filter((p) => !seen.has(p)).sort();
 };
+
+describe('the frozen files', () => {
+  // `contract.txt` lists them too, so a file and its record cannot go together unseen.
+  it('are all there, each with its record', () => {
+    expect(Object.keys(records()).sort(), HOW).toEqual([...manifests, ...modules].sort());
+  });
+});
 
 describe('a manifest of storeadmin-bridge/v1', () => {
   it.each(manifests)('%s keeps its digest and its tools, and behaves', async (name) => {

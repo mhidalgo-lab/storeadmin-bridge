@@ -224,6 +224,37 @@ function adminApiLines(): string[] {
   ];
 }
 
+/**
+ * `storeadmin-bridge/sdk` as it is published: what the entry says itself, and the file that it passes on. A name that the
+ * entry no longer passes on shows as removed lines.
+ */
+function publishedSdkLines(): string[] {
+  const entry = 'apps/cli/src/sdk.ts';
+  const statements = read(entry)
+    .replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '')
+    .split(';')
+    .map(tidy)
+    .filter((s) => s !== '');
+  const passed = statements.flatMap((s) => {
+    const from = /^export \* from '(.+)'$/.exec(s)?.[1];
+    return from === undefined ? [] : sdkLines(readFileSync(new URL(from, new URL(entry, root)), 'utf8'));
+  });
+  const { exports } = JSON.parse(read('apps/cli/package.json')) as { exports: Record<string, unknown> };
+  return [
+    `sdk package export ./sdk ${JSON.stringify(exports['./sdk'])}`,
+    ...statements.map((s) => `sdk entry ${s}`),
+    // What the entry declares itself, next to what it passes on.
+    ...sdkLines(read(entry)),
+    ...passed,
+  ];
+}
+
+/** The files that freeze the extension formats: one that is gone is a removed line. */
+const frozenLines = (): string[] =>
+  ['v1', 'code-v1'].flatMap((dir) =>
+    readdirSync(new URL(`apps/cli/test/compat/${dir}/`, root)).map((f) => `extension frozen ${dir}/${f}`),
+  );
+
 /** The two extension formats (ADR-0014, ADR-0024), the tests file, and the tools of the extensions in the package. */
 async function extensionLines(): Promise<string[]> {
   const bundled = await Promise.all(
@@ -251,7 +282,8 @@ async function extensionLines(): Promise<string[]> {
       MAX_CODE_REQUESTS,
       CODE_TIMEOUT_MS,
     }).map(([name, value]) => `extension limit ${name}=${value}`),
-    ...sdkLines(read('packages/core/src/extensions/code/sdk.ts')),
+    ...publishedSdkLines(),
+    ...frozenLines(),
   ];
 }
 
@@ -261,8 +293,11 @@ function pluginLines(): string[] {
     name: string;
     userConfig: Record<string, { type: string; required?: boolean; sensitive?: boolean }>;
   };
+  const servers = JSON.parse(read(`${dir}/.mcp.json`)) as { mcpServers: Record<string, unknown> };
   return [
     `plugin ${manifest.name}`,
+    // Part of the names of permission rules. How it starts the server is not part of the contract.
+    ...Object.keys(servers.mcpServers).map((name) => `plugin mcp-server ${name}`),
     ...Object.entries(manifest.userConfig).map(
       ([key, c]) =>
         `plugin setting ${key} type=${c.type}${c.required ? ' required' : ''}${c.sensitive ? ' sensitive' : ''}`,
@@ -330,8 +365,10 @@ export function contractMessage({ removed, added }: ReturnType<typeof compareCon
   const show = (sign: string, lines: readonly string[]) => lines.map((l) => `  ${sign} ${l}`).join('\n');
   return [
     'The public contract differs from docs/reference/contract.txt (ADR-0033).',
-    'A removed line, a changed line or a new "requires" line is a removal or a narrowing: it needs an ADR and a',
-    'changeset. A pure addition needs a changeset. Then record it: UPDATE_CONTRACT=1 pnpm vitest run contract.test',
+    'A removed or changed line is a removal or a narrowing: it needs an ADR and a changeset.',
+    'Read the added lines too: a new "requires" or "reserved-argument" line, a new required member of an SDK interface,',
+    'or "value" lines where any text was accepted, narrow as well. A pure addition needs a changeset. Then record it:',
+    'UPDATE_CONTRACT=1 pnpm vitest run --project cli contract.test extension-compat',
     removed.length === 0 ? '' : `Removed:\n${show('-', removed)}`,
     added.length === 0 ? '' : `Added:\n${show('+', added)}`,
   ]

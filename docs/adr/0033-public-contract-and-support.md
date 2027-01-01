@@ -29,7 +29,9 @@ Within one major version nothing below is removed, renamed or narrowed. Addition
 | Files | `SAB_CONFIG` keys; the configuration export format: a newer release reads every earlier format version |
 | Extensions | the manifest and code extension formats, below |
 | Database | the upgrade path, below |
-| Claude Code plugin | its name, settings, commands and skills |
+| Claude Code plugin | its name, the name of its MCP server (`storeadmin`, part of permission rules), settings, commands and skills |
+| Tokens | device and admin tokens that were issued keep working after an upgrade, until they expire or are revoked |
+| CLI exit codes | 0 means success and any other value does not |
 | Docker image | user 65532, volume `/data`, the entrypoint (arguments replace `stdio`), the tags `X.Y.Z`, `X.Y` and `latest` |
 
 ### Extension formats
@@ -58,7 +60,7 @@ an author who uses a new key has to say it next to the file.
 both. `v1` is then deprecated under the rule below, and reading it stops only in a new major. A `v2` file has another digest, so
 whoever installs it reviews it again.
 
-Two things around a manifest can change, and we say so:
+Two things around a manifest can change in a minor release, and with them a manifest that was accepted can stop being usable:
 
 - **Names.** Every built-in tool name starts with `add`, `compare`, `create`, `diagnose`, `generate`, `get`, `list`, `report`,
   `search`, `update`, or is `whoami`, and new ones keep to that list. A served name starts with the extension id, so an id that
@@ -104,6 +106,11 @@ It refuses a database written by a newer one. Going back means restoring a backu
   - MCP Tasks (ADR-0030).
 - The `@storeadmin-bridge/*` workspace packages. They are not published; only the `storeadmin-bridge` package is.
 - The database table layout, and how many upstream requests a tool needs (its declared cost).
+- How an MCP client entry or the plugin starts the server: the command and its arguments, and what `config` prints.
+- Which versions of Adobe Commerce, Magento Open Source and Mage-OS, and which MCP protocol versions, are supported.
+- Which non-zero exit code a command ends with.
+- That sign-ins of the panel, OAuth tokens of apps and keychain entries survive an upgrade: no test holds that for every
+  earlier release. An upgrade may ask to sign in or store a secret again, and the changelog says so.
 - The minimum Node.js version. It may rise in a minor release, with a changelog entry, and only past a version that Node.js
   itself no longer supports.
 - Telemetry metric, span and attribute names. They may change in a minor release, with a changelog entry.
@@ -125,8 +132,10 @@ the server itself:
 
 - `extension check` of the new version says where the manifest is refused. Run it before an upgrade.
 - A local server does not start, and names the extension.
-- A team server leaves the installed version out: its tools are gone, the panel says that the server cannot load the version
-  that is on, and the log has `extension left out`.
+- A team server leaves an installed **manifest** out: its tools are gone, the panel says that the server cannot load the
+  version that is on, and the log has `extension left out`.
+- A refused **code extension** is part of the deployment: `serve` does not start, and the Worker does not start either, so it
+  answers no request. Check it with the new version before you deploy.
 
 ### Deprecation
 
@@ -141,21 +150,28 @@ until the removal.
 ### Support
 
 From 1.0.0: the latest minor of the current major gets every fix. The previous major gets security fixes for 6 months after the
-next major is released. Below 1.0 only the latest release is supported. Backports ship from `release/x.y` branches, which the
-release workflow accepts ([releasing](../dev/releasing.md)).
+next major is released. Below 1.0 only the latest release is supported.
+
+A backport is made on a `release/x.y` branch. This repository's release workflow starts by itself on `main` only, so there it is
+run by hand on that branch. The shared workflow it calls publishes such a version under the npm tag `release-x.y` and refuses
+`latest` outside `main`, and it does not move the image tag `latest`. No backport has been released from this repository, so
+this is not shown to work here.
 
 ### The guard
 
 `docs/reference/contract.txt` lists the contract one line per item, built from the registries in the code.
 `apps/cli/test/contract.test.ts` fails when the code and the file differ and says that a removal or a narrowing needs an ADR and
-a changeset. It runs with `pnpm test`, so in CI and before every release. Before 1.0 it keeps the same discipline: the file
-changes on purpose. The command that records a change is `UPDATE_CONTRACT=1 pnpm vitest run contract.test`.
+a changeset. Some narrowings only add a line: a new reserved argument, a new required member of an SDK interface, or a list
+of values where any text was accepted. The person who records them reads the added lines for that.
+It runs with `pnpm test`, so in CI and before every release. Before 1.0 it keeps the same discipline: the file
+changes on purpose. The command that records a change is `UPDATE_CONTRACT=1 pnpm vitest run --project cli contract.test extension-compat`.
 
 `apps/cli/test/extension-compat.test.ts` guards the extension formats. `apps/cli/test/compat/` holds manifests and code
 extensions frozen as they are: the three bundled ones and the example of today, and one of each that uses every key and every
 choice of its format. Each must be accepted, have the recorded digest, tool names and arguments, and pass its tests file. The code
 ones are also type checked against the SDK. A new key fails the test until a **new** file uses it. The files and their records
-are never edited; the update command only records new files. Changing one needs an ADR.
+are never edited; the update command only records new files. `contract.txt` lists the files, so removing one shows there.
+Changing or removing one needs an ADR.
 
 The guard does not see the following; reviews cover them:
 

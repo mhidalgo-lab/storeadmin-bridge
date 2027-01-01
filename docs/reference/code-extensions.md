@@ -6,7 +6,8 @@ Unknown keys are refused.
 
 What you can rely on from 1.0.0: an extension that a release accepts stays accepted for the whole major, with the same digest
 and tool names, and its module still type checks against the SDK, except where a security fix must refuse it. A newer key is
-refused by an older server, and a newer member of `store` is missing there.
+refused by an older server, and a newer member of `store` is missing there. A new built-in pack with the same name as your
+id, or a tool list past 60,000 characters, can still stop it from being used.
 [The promise in full](../adr/0033-public-contract-and-support.md#extension-formats).
 
 ## Top level

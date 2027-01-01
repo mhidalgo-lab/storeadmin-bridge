@@ -18,7 +18,7 @@ No store is needed for the tests.
 - One topic per pull request, with tests and a Conventional Commit title.
 - Add a changeset (`pnpm changeset`) for anything users of the npm package would notice.
 - `docs/reference/contract.txt` records the public contract: record a change with `UPDATE_CONTRACT=1 pnpm vitest run
-  contract.test`; a removal or a narrowing also needs an ADR ([ADR-0033](docs/adr/0033-public-contract-and-support.md)).
+  --project cli contract.test extension-compat`; a removal or a narrowing (also one that only adds a line) needs an ADR ([ADR-0033](docs/adr/0033-public-contract-and-support.md)).
 - Sign off every commit (`git commit -s`), certifying the [Developer Certificate of Origin
   1.1](https://developercertificate.org/). CI checks it.
 
