@@ -12,7 +12,14 @@ import { MIGRATIONS, MIGRATIONS_TABLE, migrationBatch } from './migrations.ts';
 import { createOAuthStore } from './oauth.ts';
 import { createPendingWriteStore, endedWith } from './pending-writes.ts';
 import { createPersonalStorage } from './personal-storage.ts';
-import { checkQuotas, createQuotaStore } from './quotas.ts';
+import {
+  checkQuotas,
+  createQuotaStore,
+  parseRemovedGrant,
+  QUOTA_FIELDS,
+  quotasAre,
+  removedGrantKey,
+} from './quotas.ts';
 import {
   AUDIT_COLS,
   accessSql,
@@ -205,6 +212,10 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
             [uid],
           ),
           guarded('DELETE FROM grants WHERE user_id = ?', [uid]),
+          guarded(`DELETE FROM settings WHERE key LIKE 'gq:%' AND substr(key, -length(?)) = ?`, [
+            `:${uid}`,
+            `:${uid}`,
+          ]),
           patchSql(
             'users',
             uid,
@@ -454,18 +465,29 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
         need(patch.storeAdminUrl === null || isText(patch.storeAdminUrl, 200), 'workspaces.storeAdminUrl');
         sets.push(['store_admin_url', patch.storeAdminUrl]);
       }
+      const seen = opts?.ifQuotas;
+      let guard = exists('workspaces', wid);
+      if (seen !== undefined) {
+        const same = quotasAre('quotas', seen.workspace);
+        guard = {
+          sql: `EXISTS (SELECT 1 FROM workspaces WHERE id = ? AND ${same.sql})`,
+          params: [wid, ...same.params],
+        };
+      }
       const statements: SqlStatement[] = [];
       if (patch.credentialId !== undefined) {
         if (current.mode !== 'shared') conflict('a personal workspace has no credential');
         await needCredentialOf(patch.credentialId, current.storeId);
         sets.push(['credential_id', patch.credentialId]);
         statements.push({
-          sql: 'DELETE FROM store_profiles WHERE workspace_id = ? AND credential_id <> ?',
-          params: [wid, patch.credentialId],
+          sql: `DELETE FROM store_profiles WHERE workspace_id = ? AND credential_id <> ? AND ${guard.sql}`,
+          params: [wid, patch.credentialId, ...guard.params],
         });
       }
-      statements.push(patchSql('workspaces', wid, sets));
-      await write(statements, { audit: opts?.audit, guard: exists('workspaces', wid) });
+      // Last: the guard reads what this changes.
+      statements.push(patchSql('workspaces', wid, sets, guard));
+      const res = await write(statements, { audit: opts?.audit, guard });
+      if (seen !== undefined && !res[res.length - 1]?.changes) quotasMoved(await workspaces.get(wid));
       return (await workspaces.get(wid)) ?? notFound('workspace');
     },
     async delete(wid, now, opts) {
@@ -486,6 +508,10 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
           from('grant_extensions'),
           from('grants'),
           from('workspace_extensions'),
+          {
+            sql: 'DELETE FROM settings WHERE key >= ? AND key < ?',
+            params: [removedGrantKey(wid, ''), `gq:${wid};`],
+          },
           from('workspaces', 'id'),
         ],
         { audit: opts?.audit, guard: exists('workspaces', wid), fk: 'delete' },
@@ -718,10 +744,16 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
     need(Array.isArray(ids) && ids.every((e) => isText(e, 64)), 'grants.extensions');
     return [...new Set(ids)].sort();
   };
-  const grantExtension = (grantId: string, extensionId: string): SqlStatement => ({
-    sql: 'INSERT INTO grant_extensions (grant_id, workspace_id, extension_id) SELECT id, workspace_id, ? FROM grants WHERE id = ?',
-    params: [extensionId, grantId],
+  const grantExtension = (grantId: string, extensionId: string, guard?: Guard): SqlStatement => ({
+    sql: `INSERT INTO grant_extensions (grant_id, workspace_id, extension_id) SELECT id, workspace_id, ? FROM grants WHERE id = ?${guard ? ` AND ${guard.sql}` : ''}`,
+    params: [extensionId, grantId, ...(guard?.params ?? [])],
   });
+  function quotasMoved(row: unknown): never {
+    if (row === undefined) notFound('record');
+    return conflict('the quotas changed while this was saved: read them again');
+  }
+  const removedGrant = (key: string): Promise<string | undefined> =>
+    one('SELECT value FROM settings WHERE key = ?', [key], (r) => String(r['value']));
 
   const grants: Storage['grants'] = {
     async create(input, now, opts) {
@@ -731,6 +763,21 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
       const ids = unique(input.extensions);
       if ((await workspaces.get(input.workspaceId)) === undefined) notFound('workspace');
       if ((await users.get(input.userId)) === undefined) notFound('user');
+      const key = removedGrantKey(input.workspaceId, input.userId);
+      const left = await removedGrant(key);
+      const removed = left === undefined ? undefined : parseRemovedGrant(left);
+      const seen = opts?.ifQuotas;
+      let guard: Guard | undefined;
+      if (seen !== undefined) {
+        const same = quotasAre('quotas', seen.workspace);
+        if (QUOTA_FIELDS.some((f) => (seen.removed?.[f] ?? null) !== (removed?.quotas?.[f] ?? null)))
+          quotasMoved(input);
+        guard = {
+          sql: `EXISTS (SELECT 1 FROM workspaces WHERE id = ? AND ${same.sql})
+            AND (SELECT value FROM settings WHERE key = ?) IS ?`,
+          params: [input.workspaceId, ...same.params, key, left ?? null],
+        };
+      }
       const gid = id('grt');
       const values: SqlValue[] = [
         gid,
@@ -742,21 +789,41 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
         input.storeLimit ? JSON.stringify(input.storeLimit.storeViews) : null,
         now,
         bit(input.writes === true),
-        quotaColumn(input.quotas),
+        quotaColumn({ ...removed?.quotas, ...input.quotas }),
       ];
-      await writeGrant(input.workspaceId, ids, () =>
-        write(
+      const made: Guard = { sql: 'EXISTS (SELECT 1 FROM grants WHERE id = ?)', params: [gid] };
+      let changes = 0;
+      await writeGrant(input.workspaceId, ids, async () => {
+        const res = await write(
           [
             {
-              sql: `INSERT INTO grants (${GRANT_COLS.join(', ')}) VALUES (${marks(values)})`,
-              params: values,
+              sql: `INSERT INTO grants (${GRANT_COLS.join(', ')}) SELECT ${marks(values)}${guard ? ` WHERE ${guard.sql}` : ''}`,
+              params: [...values, ...(guard?.params ?? [])],
             },
             ...ids.map((e) => grantExtension(gid, e)),
+            ...(removed === undefined
+              ? []
+              : [
+                  {
+                    sql: `UPDATE quota_usage SET grant_id = ? WHERE grant_id = ? AND ${made.sql}`,
+                    params: [gid, removed.grant, ...made.params],
+                  },
+                  {
+                    sql: `DELETE FROM settings WHERE key = ? AND ${made.sql}`,
+                    params: [key, ...made.params],
+                  },
+                ]),
           ],
-          { audit: forCreate(opts, gid), fk: 'create' },
-        ),
-      );
+          { audit: forCreate(opts, gid), guard, fk: 'create' },
+        );
+        changes = res[0]?.changes ?? 0;
+      });
+      if (guard !== undefined && changes === 0) quotasMoved(input);
       return (await grants.get(gid)) as GrantRecord;
+    },
+    async removedQuotas(workspaceId, userId) {
+      const left = await removedGrant(removedGrantKey(workspaceId, userId));
+      return left === undefined ? undefined : parseRemovedGrant(left).quotas;
     },
     get: (gid) => one(`SELECT ${grantSelect()} FROM grants WHERE id = ?`, [gid], mapGrant),
     list: (page) =>
@@ -790,18 +857,41 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
         checkQuotas(patch.quotas, 'grants.quotas', { unlimited: true, removal: true });
         sets.push(['quotas', JSON.stringify(patch.quotas)]);
       }
-      const statements: SqlStatement[] = [patchSql('grants', gid, sets)];
+      const seen = opts?.ifQuotas;
+      let guard: Guard | undefined;
+      if (seen !== undefined) {
+        const own = quotasAre('g.quotas', seen.grant);
+        const ws = quotasAre('w.quotas', seen.workspace);
+        guard = {
+          sql: `EXISTS (SELECT 1 FROM grants g JOIN workspaces w ON w.id = g.workspace_id
+            WHERE g.id = ? AND ${own.sql} AND ${ws.sql})`,
+          params: [gid, ...own.params, ...ws.params],
+        };
+      }
+      const statements: SqlStatement[] = [];
       let ids: string[] = [];
       if (patch.extensions !== undefined) {
         ids = unique(patch.extensions);
         statements.push(
-          { sql: 'DELETE FROM grant_extensions WHERE grant_id = ?', params: [gid] },
-          ...ids.map((e) => grantExtension(gid, e)),
+          {
+            sql: `DELETE FROM grant_extensions WHERE grant_id = ?${guard ? ` AND ${guard.sql}` : ''}`,
+            params: [gid, ...(guard?.params ?? [])],
+          },
+          ...ids.map((e) => grantExtension(gid, e, guard)),
         );
       }
-      await writeGrant(current.workspaceId, ids, () =>
-        write(statements, { audit: opts?.audit, guard: exists('grants', gid), fk: 'create' }),
-      );
+      // Last: the guard reads what this changes.
+      statements.push(patchSql('grants', gid, sets, guard));
+      let changes = 0;
+      await writeGrant(current.workspaceId, ids, async () => {
+        const res = await write(statements, {
+          audit: opts?.audit,
+          guard: guard ?? exists('grants', gid),
+          fk: 'create',
+        });
+        changes = res[res.length - 1]?.changes ?? 0;
+      });
+      if (guard !== undefined && changes === 0) quotasMoved(await grants.get(gid));
       return (await grants.get(gid)) ?? notFound('grant');
     },
     async delete(gid, now, opts) {
@@ -825,6 +915,15 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
             params: [gid],
           },
           ...endedWith({ sql: 'grant_id = ?', params: [gid] }),
+          // Before the row goes: what a grant made again continues with (ADR-0028).
+          {
+            sql: `INSERT INTO settings (key, value)
+              SELECT 'gq:' || workspace_id || ':' || user_id, json_object('grant', id, 'quotas', json(quotas))
+                FROM grants WHERE id = ?
+                AND (quotas IS NOT NULL OR EXISTS (SELECT 1 FROM quota_usage WHERE grant_id = grants.id))
+              ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+            params: [gid],
+          },
           { sql: 'DELETE FROM grant_extensions WHERE grant_id = ?', params: [gid] },
           { sql: 'DELETE FROM grants WHERE id = ?', params: [gid] },
         ],

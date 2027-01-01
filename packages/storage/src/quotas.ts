@@ -68,6 +68,30 @@ export function effectiveQuotas(
   return out;
 }
 
+/** Holds only while `column` still has the quotas that were read: a change made on them is one step with the check. */
+export const quotasAre = (column: string, seen: GrantQuotaSettings | undefined) => ({
+  sql: QUOTA_FIELDS.map((f) => `json_extract(${column}, '$.${f}') IS ?`).join(' AND '),
+  params: QUOTA_FIELDS.map((f) => seen?.[f] ?? null),
+});
+
+/**
+ * What a removed grant leaves for one that is made again for the same person (ADR-0028), in `settings`: its own
+ * quotas, and its id, under which its counts are.
+ */
+export const removedGrantKey = (workspaceId: string, userId: string): string => `gq:${workspaceId}:${userId}`;
+
+export function parseRemovedGrant(text: string): {
+  readonly grant: string;
+  readonly quotas: GrantQuotaSettings | undefined;
+} {
+  const value = JSON.parse(text) as { grant?: unknown; quotas?: unknown };
+  if (typeof value.grant !== 'string') throw new Error('storage row: a removed grant without its id');
+  return {
+    grant: value.grant,
+    quotas: value.quotas === null ? undefined : parseQuotas(JSON.stringify(value.quotas), true),
+  };
+}
+
 const DAY_MS = 86_400_000;
 
 /** The UTC calendar periods `now` is in (epoch milliseconds). */

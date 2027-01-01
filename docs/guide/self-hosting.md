@@ -196,7 +196,8 @@ storeadmin-bridge admin workspace update staging --calls-per-day 200 --upstream-
 storeadmin-bridge admin workspace usage staging --remote
 ```
 
-Only an owner can raise or remove a quota of a workspace; an admin can set one where there is none, or lower one.
+Only an owner can loosen a quota, of a workspace or of one person: an admin can set one and lower one. A grant that is removed
+and made again keeps its own quotas and what was used.
 `none` removes one from the workspace; on a grant, `inherit` goes back to the workspace. A call that no longer fits answers
 `SAB_QUOTA_EXCEEDED` with when it resets. A call is admitted only while its tool's declared requests still fit. To send traces,
 metrics and logs of the server to your collector: [observability](observability.md).

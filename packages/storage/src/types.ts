@@ -930,7 +930,8 @@ export interface Storage {
         quotas?: QuotaPatch<QuotaSettings>;
         storeAdminUrl?: string | null;
       },
-      opts?: MutationOptions,
+      /** With `ifQuotas`, only while the quotas are still these: otherwise conflict, and nothing is written. */
+      opts?: MutationOptions & { ifQuotas?: { workspace: QuotaSettings | undefined } },
     ): Promise<WorkspaceRecord>;
     /** With its grants, personal credentials, extensions and profiles; revokes its device tokens. One batch. */
     delete(id: string, now: number, opts?: MutationOptions): Promise<void>;
@@ -986,12 +987,20 @@ export interface Storage {
     ): Promise<void>;
   };
   readonly grants: {
-    /** Conflict when the user has a grant on the workspace, or an extension is not on there. */
+    /**
+     * Conflict when the user has a grant on the workspace, or an extension is not on there. A grant made again takes
+     * the own quotas of the removed one, under those of `input`, and its counts. With `ifQuotas`, only while the
+     * quotas of the workspace and of the removed grant are still these.
+     */
     create(
       input: Omit<GrantRecord, 'id' | 'createdAt'>,
       now: number,
-      opts?: MutationOptions,
+      opts?: MutationOptions & {
+        ifQuotas?: { workspace: QuotaSettings | undefined; removed: GrantQuotaSettings | undefined };
+      },
     ): Promise<GrantRecord>;
+    /** The own quotas of the grant this person had on the workspace, when it was removed with some. */
+    removedQuotas(workspaceId: string, userId: string): Promise<GrantQuotaSettings | undefined>;
     get(id: string): Promise<GrantRecord | undefined>;
     list(page?: PageRequest & { workspaceId?: string; userId?: string }): Promise<Page<GrantRecord>>;
     /** `extensions` replaces the whole list; conflict when one is not on in the workspace. */
@@ -1001,7 +1010,10 @@ export interface Storage {
         storeLimit?: StoreLimitRecord | null;
         quotas?: QuotaPatch<GrantQuotaSettings>;
       },
-      opts?: MutationOptions,
+      /** With `ifQuotas`, only while those of the workspace and of the grant are still these. */
+      opts?: MutationOptions & {
+        ifQuotas?: { workspace: QuotaSettings | undefined; grant: GrantQuotaSettings | undefined };
+      },
     ): Promise<GrantRecord>;
     /** Revokes the user's device tokens for that workspace and deletes their personal credential, in the same batch. */
     delete(id: string, now: number, opts?: MutationOptions): Promise<void>;

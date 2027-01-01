@@ -38,19 +38,26 @@ export function QuotaForm(props: {
   readonly csrf: string;
   readonly values: QuotaValues | undefined;
   readonly grant?: { readonly defaults: QuotaValues | undefined } | undefined;
-  /** For an admin on a workspace: a quota that is set can be lowered, not raised or removed. */
+  /** For an admin: a quota that applies can be lowered, not raised, lifted or removed. */
   readonly lowerOnly?: boolean | undefined;
 }) {
-  const ceiling = (field: keyof QuotaValues): number | undefined => {
-    const set = props.values?.[field];
-    return props.lowerOnly === true && typeof set === 'number' ? set : undefined;
+  /** What an admin may still enter: at most what applies now, and empty only where that raises nothing. */
+  const ceiling = (field: keyof QuotaValues) => {
+    if (props.lowerOnly !== true) return undefined;
+    const own = props.values?.[field];
+    const inherited = props.grant?.defaults?.[field];
+    const most = own ?? inherited;
+    if (typeof most !== 'number') return undefined;
+    return { most, required: own !== undefined && !(typeof inherited === 'number' && inherited <= most) };
   };
   const hint = (field: keyof QuotaValues): string => {
-    const most = ceiling(field);
-    if (most !== undefined) return `At most ${most}: only an owner can raise or remove it.`;
+    const limit = ceiling(field);
+    if (limit?.required === true) return `At most ${limit.most}: only an owner can raise or remove it.`;
     if (props.grant === undefined) return 'Leave empty for no quota.';
-    const own = props.grant.defaults?.[field];
-    return `Leave empty to use the workspace's (${own ?? 'no quota'}), or write unlimited.`;
+    const inherited = props.grant.defaults?.[field] ?? 'no quota';
+    const empty = `Leave empty to use the workspace's (${inherited})`;
+    if (limit !== undefined) return `At most ${limit.most}. ${empty}.`;
+    return props.lowerOnly === true ? `${empty}.` : `${empty}, or write unlimited.`;
   };
   return (
     <section aria-label="Quotas">
@@ -68,7 +75,7 @@ export function QuotaForm(props: {
       ) : null}
       <Form action={props.action} csrf={props.csrf} label="Quotas">
         {(Object.keys(QUOTA_LABELS) as (keyof QuotaValues)[]).map((field) => {
-          const most = ceiling(field);
+          const limit = ceiling(field);
           return (
             <TextField
               name={field}
@@ -76,7 +83,9 @@ export function QuotaForm(props: {
               maxlength={10}
               value={props.values?.[field]}
               hint={hint(field)}
-              {...(most === undefined ? {} : { type: 'number' as const, min: 1, max: most, required: true })}
+              {...(limit === undefined
+                ? {}
+                : { type: 'number' as const, min: 1, max: limit.most, required: limit.required })}
             />
           );
         })}

@@ -239,6 +239,7 @@ export function grantPage(props: GrantProps): string {
             csrf={csrf}
             values={grant.quotas}
             grant={{ defaults: w.quotas }}
+            lowerOnly={!owner}
           />
           <h2>Remove</h2>
           <DangerForm
