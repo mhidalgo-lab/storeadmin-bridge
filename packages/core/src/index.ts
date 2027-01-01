@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 export { TtlCache } from './cache.ts';
+export {
+  ADMIN_PAGES,
+  type AdminLink,
+  type AdminRecord,
+  adminLinks,
+  MAX_ADMIN_LINKS,
+  normaliseAdminUrl,
+} from './commerce/admin-links.ts';
 export * from './commerce/admin-login.ts';
 export { at, pickFields, type Row } from './commerce/answer.ts';
 export * from './commerce/connection.ts';
@@ -52,6 +60,17 @@ export { cleanStructured, RESULT_META_KEY, shapeResult } from './output/result.t
 export { cleanText, htmlToText } from './output/text.ts';
 export { bindingHash, decodeCursor, encodeCursor } from './paging.ts';
 export { offeredPrompts, PROMPTS, type PromptDefinition } from './prompts.ts';
+export {
+  type CachedAnswer,
+  type CacheKey,
+  type CachePolicy,
+  type CacheUse,
+  createCacheUse,
+  MAX_CACHE_TTL_MS,
+  QUERY_CACHE_LIMITS,
+  QueryCache,
+  type SharedCacheTier,
+} from './query-cache.ts';
 export { redact, redactValue } from './redact.ts';
 export * from './registry.ts';
 export { RESOURCES, type StaticResource } from './resources.ts';

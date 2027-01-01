@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { Row } from '../commerce/answer.ts';
 import { defineOperation, type Operation } from '../extensions/manifest.ts';
 import { shapeResult } from '../output/result.ts';
+import { CACHE_MODEL } from '../query-cache.ts';
 import type { Pack } from '../registry.ts';
 import { defineStoreTool } from '../store-tool.ts';
 import { together } from '../together.ts';
@@ -11,15 +12,18 @@ import type { Access } from './access.ts';
 import { attempt, filtersFrom, list, num, PAGE, pageResult, rowsIn, yes } from './shared.ts';
 import { stocks } from './stock.ts';
 
-export const sources: Operation = defineOperation('inventory.sources', {
-  rest: 'GET /V1/inventory/sources',
-  search: {},
-  sort: ['source_code'],
-});
-export const stockSources: Operation = defineOperation('inventory.stock_sources', {
-  rest: 'GET /V1/inventory/stock-source-links',
-  search: {},
-});
+export const sources: Operation = defineOperation(
+  'inventory.sources',
+  { rest: 'GET /V1/inventory/sources', search: {}, sort: ['source_code'] },
+  undefined,
+  CACHE_MODEL,
+);
+export const stockSources: Operation = defineOperation(
+  'inventory.stock_sources',
+  { rest: 'GET /V1/inventory/stock-source-links', search: {} },
+  undefined,
+  CACHE_MODEL,
+);
 export const sourceQuantities: Operation = defineOperation('inventory.source_quantities', {
   rest: 'GET /V1/inventory/source-items',
   search: { source_code: ['eq'], quantity: ['lteq'], status: ['eq'] },

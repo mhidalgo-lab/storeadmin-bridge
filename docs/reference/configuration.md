@@ -16,6 +16,7 @@ start, so a typing mistake is never ignored.
 | `SAB_PACKS` | Packs to turn on, separated by commas. Default: the [first table below](#packs). A list replaces it, so name those too |
 | `SAB_EXTENSIONS` | Extensions to turn on, separated by commas: ids of those that come with the package, or full paths of files. A path with a comma needs `SAB_CONFIG`. See [Extensions](#extensions) |
 | `SAB_CODE_EXTENSIONS` | [Code extensions](../guide/code-extensions.md) to load: **full paths** of files, separated by commas. Relative paths and package names go in `code_extensions` of `SAB_CONFIG`, which must then be a full path. **Their code runs with all the rights of the server.** Then turned on as the others are; a single store has all of them |
+| `SAB_STORE_ADMIN_URL` | Address of the Admin with its front name, such as `https://store.example.com/admin`. Answers then [link to records there](#links-to-the-admin). Default: no links |
 | `SAB_CUSTOMER_DATA` | `true` shows personal data of customers. Default `false` |
 | `SAB_PLATFORM` | Not needed: the address says it. `self-managed` or `saas`; a value that does not fit the address stops the start |
 | `SAB_WRITES` | `true` offers the tools that [change something](#changes), from the packs you name. A person approves each change. Default `false` |
@@ -150,7 +151,7 @@ connections:
       org_id: <organization id>@AdobeOrg
 ```
 
-Other keys: `platform`, and `bearer_token` under `integration`. Without `default`, and with several stores, a call must
+Other keys: `store_admin_url` (see [Links to the Admin](#links-to-the-admin)), `platform`, and `bearer_token` under `integration`. Without `default`, and with several stores, a call must
 name one.
 
 ## For the whole server
@@ -160,6 +161,7 @@ name one.
 | `SAB_CALL_BUDGET` | Most requests to a store in one tool call, 1 to 100 | 20 |
 | `SAB_CONCURRENCY` | Most requests to a store at the same time, 1 to 25. | 3 |
 | `SAB_LOG_LEVEL` | `debug`, `info`, `warn` or `error` | `info` |
+| `SAB_CACHE` | `true` keeps answers that [change rarely](#query-cache) for a few minutes | `false` |
 | `SAB_STATE_DIR` | Folder for logins made by hand, and for what is known about each store | `~/.local/state/storeadmin-bridge`, or `%LOCALAPPDATA%` on Windows |
 
 ## Telemetry
@@ -176,10 +178,30 @@ For stdio, `serve` and the Worker. Off by default. What is sent and how: [observ
 | `SAB_OTEL_INTERVAL_MS` | How often stdio and `serve` send, 1000 to 300000. Not on the Worker | 10000 |
 | `SAB_OTEL_SERVICE_NAME` | `service.name` | `storeadmin-bridge` |
 
+## Query cache
+
+With `SAB_CACHE=true` the server keeps what describes the shape of the store for 5 minutes (websites, stores, store views and
+their configuration, categories, attributes, stock sources and stocks) or 10 (names of customer groups and of return
+attributes). Orders, customers, products, prices, stock, coupons, content and everything of extensions are always asked anew, as
+is all that a change is planned and checked with. An answer that used kept data says so, with its age. A change made in the
+store shows after up to that time ([ADR-0025](../adr/0025-query-cache.md)).
+
+## Links to the Admin
+
+The address ends at the front name of the Admin: do not copy the page and key that a browser shows after it.
+
+With the address of the Admin set, answers about one order, product, customer, page, block, price rule, company, return,
+attribute or order document link to its page there. On a team server it is a field of the workspace that only an owner sets, in
+the panel or with `admin workspace update <slug> --store-admin-url <address>` (`--clear-store-admin-url` removes it).
+
+Stores add a secret key to Admin addresses by default ("Add Secret Key to URLs"). The server cannot know it, so most links then
+open the dashboard once you are signed in: product and company pages open. Leave the setting on unless your security people
+decide otherwise. Without it, a page on another site can send your signed-in browser to an Admin address that acts in your name.
+
 ## The team server
 
 `storeadmin-bridge serve` takes other settings: stores and credentials are added with its admin commands, never here. A
-setting of the lists above stops its start, except the first three for the whole server and those of telemetry. How to run it:
+setting of the lists above stops its start, except `SAB_CALL_BUDGET`, `SAB_CONCURRENCY`, `SAB_LOG_LEVEL`, `SAB_CACHE` and those of telemetry. How to run it:
 [self-hosting](../guide/self-hosting.md).
 
 | Variable | Meaning | Default |
@@ -250,6 +272,7 @@ The same server on a Worker with D1: [guide](../guide/cloudflare.md). `pnpm cf:s
 | `SAB_PUBLIC_URL` | Variable | As for `serve`. Required | |
 | `SAB_PLAN` | Variable | `free` or `paid`, your Workers plan. Sets the default and the most of `SAB_CALL_BUDGET`, and how large an answer of a store may be | `free` |
 | `SAB_ALLOWED_STORE_DOMAINS`, `SAB_AUDIT_RETENTION_DAYS`, `SAB_CALL_BUDGET`, `SAB_CONCURRENCY`, `SAB_LOG_LEVEL`, `SAB_TEST_MODE` | Variable | As above. They may only lower what the plan allows | |
+| `SAB_CACHE` | Variable | As above. Between isolates it uses the Cache API, which does nothing on a `workers.dev` address | `false` |
 | `SAB_WRITES`, `SAB_WRITES_EXPERIMENTAL`, `SAB_WRITE_LIMIT`, `SAB_WRITE_LIMIT_SERVER`, `SAB_WRITE_PRICE_CHANGE_PCT` | Variable | As above. On Free, a tool that writes and needs more than 6 requests is not offered | |
 
 Of [telemetry](#telemetry), `SAB_OTEL_HEADERS` is a secret, the others are variables and `SAB_OTEL_INTERVAL_MS` stops the Worker.

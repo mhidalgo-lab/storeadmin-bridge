@@ -7,6 +7,7 @@ import { ErrorCode, SabError } from '../errors.ts';
 import { UNQUEUED_LIMITERS } from '../http/limiter.ts';
 import { discard, readCapped, throwIfStopped } from '../http/read.ts';
 import type { FetchLike } from '../outbound.ts';
+import type { QueryCache } from '../query-cache.ts';
 import type { Secret } from '../secret.ts';
 import { recordedFetch } from '../telemetry/record.ts';
 import type { RequestKind } from '../telemetry/types.ts';
@@ -90,6 +91,8 @@ export interface SessionOptions {
   readonly savedLogins?: SavedLogins;
   /** Holds back requests over the limit of this connection. Default: none. */
   readonly limiter?: Limiter;
+  /** Told of a refused credential, so that nothing it was answered before is served again (ADR-0025). */
+  readonly queryCache?: QueryCache;
   /** Shared by the sessions of one credential. Default: one of this session's own. */
   readonly signIn?: SignInState;
   readonly loginTurns?: LoginTurns;
@@ -128,6 +131,8 @@ const PROBE: StoreRequest = { path: '/V1/modules', query: [['searchCriteria[page
  */
 export const NONCE_RE: RegExp = /^The nonce is already being used/;
 
+const REFUSALS: ReadonlySet<string> = new Set([ErrorCode.UpstreamAuth, ErrorCode.SignInRequired]);
+
 export class StoreSession {
   readonly connection: Connection;
   readonly limiter: Limiter;
@@ -149,6 +154,24 @@ export class StoreSession {
    * errors of the store included.
    */
   async get(request: StoreRequest | 'schema', ctx: CallContext): Promise<Response> {
+    return this.#refusals(() => this.#get(request, ctx));
+  }
+
+  /** Every way a credential is found to be refused ends in one of these two errors, thrown from here. */
+  async #refusals<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof SabError && REFUSALS.has(error.code)) this.#revoke();
+      throw error;
+    }
+  }
+
+  #revoke(): void {
+    this.#o.queryCache?.revoke(connectionKey(this.connection));
+  }
+
+  async #get(request: StoreRequest | 'schema', ctx: CallContext): Promise<Response> {
     let used: Secret | undefined;
     const first = await this.#attempt(request, ctx, (token) => {
       used = token;
@@ -186,6 +209,17 @@ export class StoreSession {
    * twice. `onSend`: called right before it leaves, so what fails earlier has surely changed nothing.
    */
   async write(
+    request: StoreWrite,
+    ticket: WriteTicket,
+    ctx: CallContext,
+    onSend: () => void,
+  ): Promise<Response> {
+    const res = await this.#refusals(() => this.#write(request, ticket, ctx, onSend));
+    if (res.status === 401) this.#revoke();
+    return res;
+  }
+
+  async #write(
     request: StoreWrite,
     ticket: WriteTicket,
     ctx: CallContext,

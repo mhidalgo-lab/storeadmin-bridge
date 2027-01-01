@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // CMS pages and blocks (ADR-0021). The store never says which store views show one, so neither do we.
+
 import { z } from 'zod';
+import { adminLinks } from '../commerce/admin-links.ts';
 import type { Filter } from '../commerce/request.ts';
 import { ErrorCode, SabError } from '../errors.ts';
 import { defineOperation, type Operation } from '../extensions/manifest.ts';
@@ -192,6 +194,7 @@ const getContent = defineStoreTool({
         { source: 'content', text: content },
       ],
       structured: { ...record, content },
+      links: adminLinks(call.connection, [[args.kind, found['id']]]),
     });
   },
 });

@@ -2,7 +2,7 @@
 // `/workspaces` and `/grants`: who may use which store, and how much of it. Admins manage them; only an owner switches
 // customer data or changes on or picks the credential of a workspace, and an admin changes no grant of an owner, of
 // another admin or its own (ADR-0016, ADR-0023).
-import { BUILT_IN_PACKS, MAX_CATALOGUE_CHARS } from '@storeadmin-bridge/core';
+import { BUILT_IN_PACKS, MAX_CATALOGUE_CHARS, normaliseAdminUrl } from '@storeadmin-bridge/core';
 import type {
   CredentialRecord,
   GrantRecord,
@@ -123,6 +123,15 @@ async function signInFor(
   return { mode: 'shared', storeId: credential.storeId, credentialId: credential.id };
 }
 
+/** The address as it is kept. People click on links built from it, so it is held to what a store address is. */
+function adminAddress(q: Req, written: string): string {
+  const got = normaliseAdminUrl(written);
+  if ('problem' in got) throw invalid('storeAdminUrl', got.problem);
+  if (!q.deps.config.testMode && !got.url.startsWith('https:'))
+    throw invalid('storeAdminUrl', 'must start with https://');
+  return got.url;
+}
+
 /** What gives people more than they had needs an owner who signed in a moment ago. */
 function wider(q: Req, what: string): void {
   q.requireOwner(what);
@@ -154,6 +163,9 @@ export function workspaceRoutes(route: Route): void {
     const body = await q.body(WorkspaceCreate);
     if (body.customerData || body.writes || body.writesExperimental || body.writeApproval === 'client')
       q.requireRecent();
+    // Also for the address of the Admin: people click on the links.
+    if (body.storeAdminUrl !== undefined) q.requireRecent();
+    const storeAdminUrl = body.storeAdminUrl === undefined ? undefined : adminAddress(q, body.storeAdminUrl);
     const signIn = await signInFor(q, body);
     const packs = body.packs ?? DEFAULT_PACKS;
     refuseOversize(0, await catalogueChars(q.services, packs, []));
@@ -163,6 +175,7 @@ export function workspaceRoutes(route: Route): void {
         name: body.name,
         ...signIn,
         ...(body.storeView === undefined ? {} : { storeView: body.storeView }),
+        ...(storeAdminUrl === undefined ? {} : { storeAdminUrl }),
         packs,
         customerData: body.customerData,
         writes: body.writes,
@@ -179,7 +192,14 @@ export function workspaceRoutes(route: Route): void {
   route('PATCH', '/workspaces/:id', { action: 'workspace.update' }, async (q) => {
     const current = await workspaceOf(q);
     const sent = await q.body(WorkspacePatch);
-    const { customerData, writes, writesExperimental, writeApproval, quotas, ...body } = sent;
+    const { customerData, writes, writesExperimental, writeApproval, quotas, storeAdminUrl, ...body } = sent;
+    const address = typeof storeAdminUrl === 'string' ? adminAddress(q, storeAdminUrl) : storeAdminUrl;
+    // Also to take it away: only an owner says where the links of a workspace go.
+    const moved = address !== undefined && address !== (current.storeAdminUrl ?? null);
+    if (moved) {
+      q.requireOwner('change the address of the Admin of a workspace');
+      q.requireRecent();
+    }
     if (customerData === true && !current.customerData) wider(q, CUSTOMER_DATA);
     if (writes === true && current.writes !== true) wider(q, WRITES);
     if (writesExperimental === true && current.writesExperimental !== true)
@@ -209,6 +229,7 @@ export function workspaceRoutes(route: Route): void {
         current.id,
         defined({
           ...body,
+          storeAdminUrl: moved ? address : undefined,
           customerData: kept(q, customerData),
           writes: kept(q, writes),
           writesExperimental: kept(q, writesExperimental),

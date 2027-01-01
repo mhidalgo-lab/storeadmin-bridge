@@ -14,6 +14,7 @@ import { freezeContext, type ToolContext, webCryptoRandom } from './context.ts';
 import { ERROR_META_KEY, ErrorCode, SabError, toToolErrorResult } from './errors.ts';
 import { envelopeRenderer, newEnvelopeId } from './output/envelope.ts';
 import { offeredPrompts, PROMPTS } from './prompts.ts';
+import { createCacheUse } from './query-cache.ts';
 import { RESOURCES } from './resources.ts';
 import { telemetryPack, telemetryTool } from './telemetry/names.ts';
 import type { TelemetryObserver, ToolOutcome, UpstreamRecord } from './telemetry/types.ts';
@@ -254,8 +255,11 @@ function build(options: BuildServerOptions, changes: boolean): ChangingServer {
             renderUntrusted: envelopeRenderer(newEnvelopeId(webCryptoRandom)),
           });
         const upstream: UpstreamRecord[] = [];
+        const base = contextFor();
         const ctx = freezeContext({
-          ...contextFor(),
+          ...base,
+          // Only a tool call reads from the query cache; each has its own account of it.
+          ...(base.queryCache === undefined ? {} : { cacheUse: createCacheUse() }),
           ...(telemetry === undefined
             ? {}
             : {

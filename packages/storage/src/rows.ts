@@ -55,6 +55,7 @@ export const WORKSPACE_COLS = [
   'writes_experimental',
   'write_approval',
   'quotas',
+  'store_admin_url',
 ] as const;
 export const IDENTITY_COLS = [
   'id',
@@ -311,6 +312,7 @@ export function mapWorkspace(r: R): WorkspaceRecord {
     writesExperimental: bool(r, 'writes_experimental'),
     writeApproval: str(r, 'write_approval') as WorkspaceRecord['writeApproval'],
     quotas: quotas === undefined ? undefined : parseQuotas<QuotaSettings>(quotas, false),
+    storeAdminUrl: optStr(r, 'store_admin_url'),
     createdAt: int(r, 'created_at'),
   });
 }

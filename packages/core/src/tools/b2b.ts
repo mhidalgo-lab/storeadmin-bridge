@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Adobe Commerce with B2B: companies, their credit and catalog, and negotiable quotes (ADR-0021).
+
 import { z } from 'zod';
+import { adminLinks } from '../commerce/admin-links.ts';
 import type { Row } from '../commerce/answer.ts';
 import { outsideLimit } from '../commerce/store-limit.ts';
 import { defineOperation, type Operation } from '../extensions/manifest.ts';
@@ -273,6 +275,7 @@ const getCompany = defineStoreTool({
         ...(prices === undefined ? {} : { shared_catalog: prices }),
         ...(contact === undefined ? {} : { contact }),
       },
+      links: adminLinks(call.connection, [['company', c['id']]]),
     });
   },
 });

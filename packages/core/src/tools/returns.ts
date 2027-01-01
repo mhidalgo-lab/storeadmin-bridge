@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Returns of Adobe Commerce (ADR-0021). The returns module of Mage-OS has other endpoints and an extension of its own.
+
 import { z } from 'zod';
+import { adminLinks } from '../commerce/admin-links.ts';
 import type { Row } from '../commerce/answer.ts';
 import type { Filter } from '../commerce/request.ts';
 import { outsideLimit } from '../commerce/store-limit.ts';
 import { ErrorCode, SabError } from '../errors.ts';
 import { defineOperation, type Operation } from '../extensions/manifest.ts';
 import { shapeResult } from '../output/result.ts';
+import { CACHE_LABELS } from '../query-cache.ts';
 import type { Pack } from '../registry.ts';
 import { defineStoreTool } from '../store-tool.ts';
 import { together } from '../together.ts';
@@ -39,9 +42,12 @@ export const returns: Operation = defineOperation('returns.returns', {
   },
   sort: ['date_requested', 'entity_id'],
 });
-export const returnAttributes: Operation = defineOperation('returns.attributes', {
-  rest: 'GET /V1/returnsAttributeMetadata',
-});
+export const returnAttributes: Operation = defineOperation(
+  'returns.attributes',
+  { rest: 'GET /V1/returnsAttributeMetadata' },
+  undefined,
+  CACHE_LABELS,
+);
 
 const STATES = [
   'pending',
@@ -329,6 +335,12 @@ const getReturn = defineStoreTool({
           : []),
       ],
       structured: { return: record, lines, tracking, ...(personal ? { comments } : {}) },
+      links: adminLinks(call.connection, [
+        ['return', r['entity_id'], r['increment_id']],
+        // Only when the order itself was read and found inside the limit.
+        ['order', theOrder?.['entity_id'], r['order_increment_id']],
+        ['customer', r['customer_id']],
+      ]),
     });
   },
 });

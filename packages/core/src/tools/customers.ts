@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Customers and their groups (ADR-0021). Without permission for customer data only ids, groups and dates are asked for.
+
 import { z } from 'zod';
+import { adminLinks } from '../commerce/admin-links.ts';
 import type { Row } from '../commerce/answer.ts';
 import type { Filter } from '../commerce/request.ts';
 import { noSuchRecord } from '../commerce/run.ts';
@@ -8,6 +10,7 @@ import { outsideLimit } from '../commerce/store-limit.ts';
 import { ErrorCode, SabError } from '../errors.ts';
 import { defineOperation, type Operation } from '../extensions/manifest.ts';
 import { shapeResult } from '../output/result.ts';
+import { CACHE_LABELS } from '../query-cache.ts';
 import type { Pack } from '../registry.ts';
 import { defineStoreTool, type StoreCall } from '../store-tool.ts';
 import { together } from '../together.ts';
@@ -41,11 +44,12 @@ export const customers: Operation = defineOperation('customer.customers', {
   },
   sort: ['created_at', 'entity_id'],
 });
-export const customerGroups: Operation = defineOperation('customer.groups', {
-  rest: 'GET /V1/customerGroups/search',
-  search: { code: ['like'] },
-  sort: ['id'],
-});
+export const customerGroups: Operation = defineOperation(
+  'customer.groups',
+  { rest: 'GET /V1/customerGroups/search', search: { code: ['like'] }, sort: ['id'] },
+  undefined,
+  CACHE_LABELS,
+);
 
 /** The names of the groups by id, as text. A store has few of them; one past the first hundred keeps its id only. */
 export async function groupNames(call: StoreCall): Promise<Map<string, unknown>> {
@@ -298,6 +302,7 @@ const getCustomer = defineStoreTool({
             ]),
       ],
       structured: { customer, ...(addresses === undefined ? {} : { addresses }) },
+      links: adminLinks(call.connection, [['customer', c['id']]]),
     });
   },
 });

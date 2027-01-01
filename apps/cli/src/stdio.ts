@@ -17,6 +17,7 @@ import {
   newRequestId,
   outboundFetch,
   Profiles,
+  QueryCache,
   systemClock,
   type ToolContext,
   Toolset,
@@ -53,7 +54,9 @@ export function createHost(given: Config, env: Env, logger: Logger, options: Hos
   const config = options.extensions === undefined ? given : { ...given, ...options.extensions.switched };
   const { limits } = config;
   const dir = stateDir(env);
+  const queryCache = config.cache === true ? new QueryCache({ clock: systemClock }) : undefined;
   const stores = createStores(config.connections, config.defaultConnection, {
+    ...(queryCache === undefined ? {} : { queryCache }),
     fetch: options.fetch ?? outboundFetch,
     limiters: new LimiterPool(config.concurrency),
     savedLogins: new LoginFile(dir),
@@ -105,6 +108,7 @@ export function createHost(given: Config, env: Env, logger: Logger, options: Hos
       stores,
       toolset,
       labels,
+      ...(queryCache === undefined ? {} : { queryCache }),
       ...(writes === undefined ? {} : { writes }),
       grantedTools: [],
     }),

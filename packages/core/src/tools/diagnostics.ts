@@ -2,6 +2,7 @@
 // Two questions that take several reads and some knowledge of the platform. Each check says pass, attention, fail or
 // unknown, and never guesses: what could not be read is unknown.
 
+import { adminLinks } from '../commerce/admin-links.ts';
 import type { Row } from '../commerce/answer.ts';
 import { connectionKey } from '../commerce/connection.ts';
 import { hasModule } from '../commerce/profile.ts';
@@ -46,6 +47,7 @@ const check = (name: string, result: Verdict, detail: string): Check => ({ check
 
 const diagnoseProduct = defineStoreTool({
   name: 'diagnose_product',
+  live: true,
   title: 'Diagnose a product',
   description:
     'Explain why a shopper cannot see or buy a product in a store view: checks status, visibility, website, categories, price and stock, and compares them with what the storefront really answers to a guest (not on Adobe Commerce as a Cloud Service). Use get_product to see plain values, and get_stock for quantities. Not paged. Up to 4 store requests.',
@@ -56,7 +58,10 @@ const diagnoseProduct = defineStoreTool({
   input: { sku: SKU },
   async handler(args, call) {
     const { sku } = args;
+    // The id is only asked for to link the product.
+    const linked = call.connection.storeAdminUrl === undefined ? [] : ['id'];
     const p = await readProduct(call, sku, [
+      ...linked,
       'sku',
       'type_id',
       'status',
@@ -255,7 +260,14 @@ const diagnoseProduct = defineStoreTool({
         );
       else checks.push(check('storefront', 'pass', 'The storefront shows it to a guest, in stock.'));
     }
-    return diagnosis(call, 'one product', checks, notes, { sku });
+    return diagnosis(
+      call,
+      'one product',
+      checks,
+      notes,
+      { sku },
+      adminLinks(call.connection, [['product', p['id']]]),
+    );
   },
 });
 
@@ -304,6 +316,7 @@ const DAY_MS = 86_400_000;
 
 const diagnoseOrder = defineStoreTool({
   name: 'diagnose_order',
+  live: true,
   title: 'Diagnose an order',
   description:
     'Explain why an order is stuck or what it is waiting for: on hold, payment review, payment, invoice or shipment, and for how many days nothing changed. For its content use get_order, and for tracking numbers list_order_documents. Not paged.',
@@ -417,12 +430,19 @@ const diagnoseOrder = defineStoreTool({
         ),
       );
     }
-    return diagnosis(call, 'one order', checks, notes, {
-      order_number: o['increment_id'],
-      order_id: o['entity_id'],
-      state: o['state'],
-      status: o['status'],
-    });
+    return diagnosis(
+      call,
+      'one order',
+      checks,
+      notes,
+      {
+        order_number: o['increment_id'],
+        order_id: o['entity_id'],
+        state: o['state'],
+        status: o['status'],
+      },
+      adminLinks(call.connection, [['order', o['entity_id'], o['increment_id']]]),
+    );
   },
 });
 

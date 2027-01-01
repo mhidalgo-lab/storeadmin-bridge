@@ -381,6 +381,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
       need(input.storeView === undefined || isText(input.storeView, 64), 'workspaces.storeView');
       need(input.mode === 'shared' || input.mode === 'personal', 'workspaces.mode');
       if (input.quotas !== undefined) checkQuotas(input.quotas, 'workspaces.quotas', {});
+      need(input.storeAdminUrl === undefined || isText(input.storeAdminUrl, 200), 'workspaces.storeAdminUrl');
       if ((await stores.get(input.storeId)) === undefined) notFound('store');
       if ((input.mode === 'shared') !== (input.credentialId !== undefined))
         conflict('a shared workspace has a credential and a personal one has none');
@@ -401,6 +402,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
         bit(input.writesExperimental === true),
         input.writeApproval ?? 'panel',
         quotaColumn(input.quotas),
+        input.storeAdminUrl ?? null,
       ];
       await write(
         [
@@ -447,6 +449,10 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
       if (patch.storeView !== undefined) {
         need(patch.storeView === null || isText(patch.storeView, 64), 'workspaces.storeView');
         sets.push(['store_view', patch.storeView]);
+      }
+      if (patch.storeAdminUrl !== undefined) {
+        need(patch.storeAdminUrl === null || isText(patch.storeAdminUrl, 200), 'workspaces.storeAdminUrl');
+        sets.push(['store_admin_url', patch.storeAdminUrl]);
       }
       const statements: SqlStatement[] = [];
       if (patch.credentialId !== undefined) {

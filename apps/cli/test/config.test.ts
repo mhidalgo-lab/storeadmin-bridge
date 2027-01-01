@@ -263,3 +263,36 @@ connections:
     expect(problem({ SAB_CONFIG: file(yaml.replace('writes: true', 'writes: "true"')) })).toContain('writes');
   });
 });
+
+describe('the query cache', () => {
+  it('is off unless SAB_CACHE says so, also beside a file', () => {
+    expect(loadConfig(URL_).cache).toBeUndefined();
+    expect(loadConfig({ ...URL_, SAB_CACHE: 'false' }).cache).toBeUndefined();
+    expect(loadConfig({ SAB_CACHE: 'true' }).cache).toBe(true);
+    expect(problem({ SAB_CACHE: 'yes' })).toMatch(/SAB_CACHE must be one of/);
+  });
+});
+
+describe('the address of the Admin', () => {
+  it('is read from the environment and the file, and checked', () => {
+    const env = { ...URL_, ...OAUTH, SAB_STORE_ADMIN_URL: 'https://admin.example.com/backend/' };
+    expect(loadConfig(env).connections[0]?.storeAdminUrl).toBe('https://admin.example.com/backend');
+    expect(loadConfig({ ...URL_, ...OAUTH }).connections[0]).not.toHaveProperty('storeAdminUrl');
+    expect(problem({ ...env, SAB_STORE_ADMIN_URL: 'http://admin.example.com' })).toMatch(
+      /^SAB_STORE_ADMIN_URL must start with https/,
+    );
+    const yaml = (address: string) =>
+      file(`connections:
+  one:
+    url: https://store.example.com
+    store_admin_url: ${address}
+    integration:
+      bearer_token: \${T}
+`);
+    const ok = loadConfig({ SAB_CONFIG: yaml('https://store.example.com/admin'), T: 'x' });
+    expect(ok.connections[0]?.storeAdminUrl).toBe('https://store.example.com/admin');
+    expect(problem({ SAB_CONFIG: yaml('https://a:b@store.example.com'), T: 'x' })).toMatch(
+      /^connections\.one\.store_admin_url must not contain/,
+    );
+  });
+});

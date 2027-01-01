@@ -434,6 +434,12 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
         expect(u).toMatchObject({ name: 'Renamed', packs: ['catalog'], storeView: 'fr' });
         expect(await s.profiles.get(ws.id, cred.id, 1)).toBe('{"a":1}'); // the same credential keeps it
         expect('storeView' in (await s.workspaces.update(ws.id, { storeView: null }))).toBe(false);
+        const address = 'https://admin.example.com/backend';
+        expect(await s.workspaces.update(ws.id, { storeAdminUrl: address })).toMatchObject({
+          storeAdminUrl: address,
+        });
+        expect((await s.workspaces.get(ws.id))?.storeAdminUrl).toBe(address);
+        expect('storeAdminUrl' in (await s.workspaces.update(ws.id, { storeAdminUrl: null }))).toBe(false);
         const second = await mkCred(store.id, 'second');
         await s.workspaces.update(ws.id, { credentialId: second.id });
         expect(await s.profiles.get(ws.id, cred.id, 1)).toBeUndefined();

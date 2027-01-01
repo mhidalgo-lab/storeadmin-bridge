@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { z } from 'zod';
+import { type AdminRecord, adminLinks } from '../commerce/admin-links.ts';
 import type { Row } from '../commerce/answer.ts';
 import type { Filter } from '../commerce/request.ts';
 import { outsideLimit } from '../commerce/store-limit.ts';
@@ -380,6 +381,10 @@ const getOrder = defineStoreTool({
           : [{ source: 'customer', rows: facts(customer), columns: ['field', 'value'] }]),
       ],
       structured: { order: record, lines, history, ...(customer === undefined ? {} : { customer }) },
+      links: adminLinks(call.connection, [
+        ['order', o['entity_id'], o['increment_id']],
+        ['customer', o['customer_id']],
+      ]),
     });
   },
 });
@@ -409,7 +414,9 @@ const listOrderDocuments = defineStoreTool({
           limit: 100,
         }),
       ).rows;
-    const common = ['increment_id', 'created_at'];
+    // The id of a document is only asked for to link it.
+    const linked = call.connection.storeAdminUrl === undefined ? [] : ['entity_id'];
+    const common = [...linked, 'increment_id', 'created_at'];
     const [inv, shp, memo] = await together([
       attempt(read(invoices, [...common, 'state', 'grand_total'])),
       attempt(
@@ -435,21 +442,32 @@ const listOrderDocuments = defineStoreTool({
           throw outsideLimit();
     const rows: Row[] = [];
     const notes: string[] = [];
-    const add = (kind: string, got: typeof inv, row: (r: Row) => Row) => {
+    const documents: Array<[AdminRecord, unknown, unknown]> = [
+      ['order', order['entity_id'], order['increment_id']],
+    ];
+    const add = (kind: string, record: AdminRecord, got: typeof inv, row: (r: Row) => Row) => {
       if ('failed' in got)
         notes.push(`The ${kind}s could not be read (${got.failed}): whether there are any is not known.`);
       else
-        for (const r of got.value)
+        for (const r of got.value) {
           rows.push({ kind, number: r['increment_id'], created_at: r['created_at'], ...row(r) });
+          documents.push([record, r['entity_id'], r['increment_id']]);
+        }
     };
-    add('invoice', inv, (r) => ({ state: INVOICE_STATE[num(r['state'])], total: r['grand_total'] }));
-    add('shipment', shp, (r) => ({
+    add('invoice', 'invoice', inv, (r) => ({
+      state: INVOICE_STATE[num(r['state'])],
+      total: r['grand_total'],
+    }));
+    add('shipment', 'shipment', shp, (r) => ({
       quantity: r['total_qty'],
       tracking: list(r['tracks']).map((t) =>
         `${t['title'] ?? t['carrier_code'] ?? ''} ${t['track_number'] ?? ''}`.trim(),
       ),
     }));
-    add('credit memo', memo, (r) => ({ state: MEMO_STATE[num(r['state'])], total: r['grand_total'] }));
+    add('credit memo', 'credit_memo', memo, (r) => ({
+      state: MEMO_STATE[num(r['state'])],
+      total: r['grand_total'],
+    }));
     return shapeResult(call.ctx, {
       summary: `${rows.length} document(s) of this order, ${call.where}.`,
       notes,
@@ -461,6 +479,7 @@ const listOrderDocuments = defineStoreTool({
         },
       ],
       structured: { order_number: order['increment_id'], order_id: order['entity_id'], items: rows },
+      links: adminLinks(call.connection, documents),
     });
   },
 });

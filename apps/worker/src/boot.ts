@@ -22,8 +22,9 @@ import {
 import { type AppDeps, createApp } from '@storeadmin-bridge/http-app';
 import { type D1DriverOptions, openD1Storage } from '@storeadmin-bridge/storage-d1';
 import { BUNDLED_EXTENSIONS } from './bundled-extensions.ts';
+import { cacheApiTier } from './cache.ts';
 import { parseWorkerEnv, type WorkerConfig, WorkerConfigError, type WorkerEnv } from './env.ts';
-import { gateOptions, optionalShares } from './plans.ts';
+import { gateOptions, optionalShares, sharedCacheCalls } from './plans.ts';
 
 export interface WorkerRuntime {
   readonly config: WorkerConfig;
@@ -100,6 +101,17 @@ export async function bootRuntime(env: WorkerEnv, options: BootOptions = {}): Pr
   const storage = openD1Storage(env.DB, options.onUsage === undefined ? {} : { onUsage: options.onUsage });
   await storage.migrate();
 
+  const sharedCalls = sharedCacheCalls(config.plan, config.telemetry?.signals);
+  const sharedCache = config.app.cache === true ? cacheApiTier(config.app.publicUrl, sharedCalls) : undefined;
+  if (config.app.cache === true && sharedCalls === 0)
+    logger.warn(
+      `SAB_PLAN=${config.plan.name} leaves no room for the Cache API beside telemetry: answers are kept in each isolate only`,
+    );
+  if (sharedCache !== undefined && new URL(config.app.publicUrl).hostname.endsWith('.workers.dev'))
+    logger.warn(
+      'SAB_CACHE is on: the Cache API does nothing on a workers.dev address, so answers are kept in each isolate only',
+    );
+
   let warnedNoAddress = false;
   const telemetry = fitted(config, logger);
   const clock = options.clock ?? systemClock;
@@ -144,6 +156,7 @@ export async function bootRuntime(env: WorkerEnv, options: BootOptions = {}): Pr
     // Free may write 100,000 rows a day. Enough to block an address (30 failures a minute) three times over.
     failureWrites: { burst: 100, perMinute: 10 },
     gate: gateOptions(config.plan, config.app.limits),
+    ...(sharedCache === undefined ? {} : { sharedCache }),
   };
   if (config.app.testMode)
     logger.warn('SAB_TEST_MODE is on: loopback stores are allowed. Never use this in production.');

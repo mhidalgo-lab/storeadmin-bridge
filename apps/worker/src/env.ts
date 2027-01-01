@@ -50,6 +50,7 @@ export const WORKER_ENV_KEYS = [
   'SAB_PUBLIC_URL',
   'SAB_ALLOWED_STORE_DOMAINS',
   'SAB_AUDIT_RETENTION_DAYS',
+  'SAB_CACHE',
   'SAB_CALL_BUDGET',
   'SAB_CONCURRENCY',
   'SAB_LOG_LEVEL',
@@ -208,6 +209,7 @@ export function parseWorkerEnv(env: WorkerEnv): WorkerConfig {
   const app: AppConfig = {
     publicUrl: publicUrl(text(env, 'SAB_PUBLIC_URL')),
     testMode,
+    ...(oneOf(env, 'SAB_CACHE', ['true', 'false'], 'false') === 'true' ? { cache: true } : {}),
     ...signInFrom(env, testMode),
     allowedDomains,
     allowPrivateAddresses: false,

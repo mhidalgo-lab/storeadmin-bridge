@@ -66,6 +66,8 @@ export async function tryCredential(
   q: Req,
   store: StoreRecord,
   credential: Credential,
+  /** Of a stored credential, as its connections are keyed: a refusal then drops what they were answered (ADR-0025). */
+  key?: string,
 ): Promise<CredentialValidation> {
   const { config, clock, random } = q.deps;
   // The policy, or what the host resolves to, may have changed since the address was saved.
@@ -79,6 +81,7 @@ export async function tryCredential(
     platform: platformOf(url.url),
     credential,
     customerData: false,
+    ...(key === undefined ? {} : { key }),
   };
   const found = (status: 'ok' | 'unknown', errorCode?: string): CredentialValidation => ({
     checkedAt: clock.now(),

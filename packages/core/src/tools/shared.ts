@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // What the read tools have in common: arguments, pages, and turning values of the store into words.
 import { z } from 'zod';
+import type { AdminLink } from '../commerce/admin-links.ts';
 import type { Row } from '../commerce/answer.ts';
 import type { Filter, OperationInput } from '../commerce/request.ts';
 import type { OperationResult } from '../commerce/run.ts';
@@ -186,6 +187,7 @@ export function diagnosis(
   checks: readonly Check[],
   notes: readonly string[],
   extra: Row,
+  links: readonly AdminLink[] = [],
 ): ToolOutput {
   const count = (v: Verdict) => checks.filter((c) => c.result === v).length;
   const counts = (['fail', 'attention', 'unknown', 'pass'] as const)
@@ -196,5 +198,6 @@ export function diagnosis(
     notes,
     blocks: [{ source: 'checks', rows: checks, columns: ['check', 'result', 'detail'] }],
     structured: { ...extra, checks },
+    links,
   });
 }

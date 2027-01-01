@@ -7,6 +7,7 @@ import {
   type Connection,
   type Credential,
   fitsPlatform,
+  normaliseAdminUrl,
   normaliseStoreUrl,
   type Platform,
   platformOf,
@@ -137,6 +138,8 @@ export async function resolveAccess(
   if (signIn !== undefined && !fitsPlatform(signIn.kind, platform))
     return invalid('the kind of sign-in does not fit the store');
   const writes = writeSwitches(row, platform, deployment);
+  const admin =
+    workspace.storeAdminUrl === undefined ? undefined : normaliseAdminUrl(workspace.storeAdminUrl);
   const connection: Connection = Object.freeze({
     name: workspace.slug,
     // Changes with every new secret, so that nothing remembered of the old one is used.
@@ -146,6 +149,8 @@ export async function resolveAccess(
     ...(signIn === undefined ? {} : { credential: signIn }),
     ...(workspace.mode === 'personal' ? { personal: true } : {}),
     ...(workspace.storeView === undefined ? {} : { storeView: workspace.storeView }),
+    // A row that holds something else than an address gives no links, and stops nobody from working.
+    ...(admin !== undefined && 'url' in admin ? { storeAdminUrl: admin.url } : {}),
     packs: Object.freeze(
       BUILT_IN_PACKS.map((p) => p.id).filter((p) => workspace.packs.includes(p) && grant.packs.includes(p)),
     ),

@@ -415,6 +415,25 @@ describe('entries and places', () => {
     }
   });
 
+  it('checks the cache switch and the address of the Admin, without repeating them', () => {
+    const base = { SAB_URL: URL_, SAB_BEARER_TOKEN: 'keychain:a' };
+    const said = (env: Record<string, string>) =>
+      checkEntry(local({ ...base, ...env }), 'local server', 'cursor', []);
+    expect(said({ SAB_CACHE: 'true', SAB_STORE_ADMIN_URL: 'https://store.example.test/admin' })).toEqual([]);
+    for (const [env, name] of [
+      [{ SAB_CACHE: 'SENTINEL' }, 'SAB_CACHE'],
+      [
+        { SAB_STORE_ADMIN_URL: 'https://store.example.test/admin/dashboard/key/SENTINEL' },
+        'SAB_STORE_ADMIN_URL',
+      ],
+    ] as const) {
+      const found = said(env);
+      expect(found, name).toEqual([expect.objectContaining({ level: 'problem' })]);
+      expect(found[0]?.message).toContain(name);
+      expect(found[0]?.message).not.toContain('SENTINEL');
+    }
+  });
+
   it('lists deprecated settings from the data it is given', () => {
     const entry = local({ SAB_URL: URL_, SAB_BEARER_TOKEN: 'keychain:a', SAB_OLD: '1' });
     expect(checkEntry(entry, 'local server', 'cursor', [{ name: 'SAB_OLD', instead: 'SAB_NEW' }])).toEqual([

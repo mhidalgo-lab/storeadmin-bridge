@@ -7,6 +7,7 @@ import {
   imsProblem,
   KEYCHAIN_PREFIX,
   MAX_CONCURRENCY,
+  normaliseAdminUrl,
   normaliseStoreUrl,
   PLATFORMS,
   parseTelemetrySettings,
@@ -171,6 +172,7 @@ const CHOICES: Readonly<Record<string, readonly string[]>> = {
   SAB_WRITES: ['true', 'false'],
   SAB_WRITES_EXPERIMENTAL: ['true', 'false'],
   SAB_LOG_LEVEL: LOG_LEVELS,
+  SAB_CACHE: ['true', 'false'],
 };
 const NUMBERS: Readonly<Record<string, number>> = {
   SAB_CALL_BUDGET: 100,
@@ -360,6 +362,11 @@ function checkForms(s: Shape, add: Add): void {
   checkTelemetry(s, literal, rule);
   const code = literal('SAB_CODE_EXTENSIONS');
   if (code !== undefined) rule(() => codeExtensionsFromEnv(code));
+  const admin = literal('SAB_STORE_ADMIN_URL');
+  // The problem is in words of ours: it never repeats the address.
+  const address = admin === undefined ? undefined : normaliseAdminUrl(admin);
+  if (address !== undefined && 'problem' in address)
+    add('problem', `SAB_STORE_ADMIN_URL ${address.problem}.`);
   const client = literal('SAB_IMS_CLIENT_ID')?.trim();
   const org = literal('SAB_IMS_ORG_ID')?.trim();
   // A stand-in for the one that is absent, which is not what is wrong here.

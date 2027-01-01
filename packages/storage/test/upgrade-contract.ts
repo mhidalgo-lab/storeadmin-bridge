@@ -40,8 +40,8 @@ async function snapshot(d: SqlDriver) {
   return { tables, indexes: named('index'), triggers: Object.keys(named('trigger')) };
 }
 
-/** What steps 5 and 6 added: switches, pending writes, quotas. Left out to compare the rest with what was there. */
-const ADDED = ['writes', 'writes_experimental', 'write_approval', 'quotas'];
+/** What steps 5 to 7 added: switches, pending writes, quotas, the address of the Admin. Left out to compare the rest. */
+const ADDED = ['writes', 'writes_experimental', 'write_approval', 'quotas', 'store_admin_url'];
 const added = (name: string): boolean => ADDED.includes(name);
 const oldRows = (rows: ReadonlyArray<Record<string, unknown>>) =>
   rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !added(k))));

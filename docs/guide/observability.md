@@ -24,7 +24,7 @@ The standard `OTEL_EXPORTER_OTLP_*` and `OTEL_SERVICE_NAME` variables are **not*
 - **Worker:** set `SAB_OTEL` and `SAB_OTEL_ENDPOINT` in `vars`. The headers are a secret: run `pnpm cf:setup` with
   `SAB_OTEL_HEADERS` in its environment, or `wrangler secret put SAB_OTEL_HEADERS`. After a call, the Worker sends at most one
   request for each signal. They count as subrequests: the Free plan has room for two, so with all three signals it sends traces and
-  metrics and no log records. Sending also uses CPU time, which has not been measured on a Free Worker: if you hit the limit, send
+  metrics and no log records, and nothing is left for the query cache between isolates. Sending also uses CPU time, which has not been measured on a Free Worker: if you hit the limit, send
   fewer signals.
 
 The receiver must accept `application/json` (not gRPC or protobuf). The `otlp` receiver of the OpenTelemetry Collector does.

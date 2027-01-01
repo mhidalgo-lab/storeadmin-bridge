@@ -40,6 +40,7 @@ export const SERVE_ENV_KEYS = [
   'SAB_ALLOW_PRIVATE_ADDRESSES',
   'SAB_AUDIT_RETENTION_DAYS',
   'SAB_TEST_MODE',
+  'SAB_CACHE',
   'SAB_CALL_BUDGET',
   'SAB_CONCURRENCY',
   'SAB_LOG_LEVEL',
@@ -165,6 +166,7 @@ export function parseServeEnv(env: Env): ServeConfig {
   const app: AppConfig = {
     publicUrl: parsePublicUrlSetting(publicUrl),
     testMode,
+    ...(flag(env, 'SAB_CACHE') ? { cache: true } : {}),
     ...signInFrom(env, testMode),
     allowedDomains,
     allowPrivateAddresses: flag(env, 'SAB_ALLOW_PRIVATE_ADDRESSES'),

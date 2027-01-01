@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // A store in memory with invented data, that answers like the real ones measured in docs/RESEARCH.md: `fields`,
 // search criteria, `items: null` past the last page, a database error for an unknown field, and its error texts.
+import type { SessionOptions } from '../../src/commerce/session.ts';
 import { type Connection, type FetchLike, Secret, StoreSession } from '../../src/index.ts';
 
 type Row = Record<string, unknown>;
@@ -208,10 +209,12 @@ export const storeFetch =
 export function fakeStore(
   extra: Handler = () => undefined,
   over: Partial<Connection> = {},
+  options: Partial<Pick<SessionOptions, 'queryCache'>> = {},
 ): { readonly session: StoreSession; readonly requests: readonly FakeRequest[] } {
   const requests: FakeRequest[] = [];
   const fetch = storeFetch((r) => extra(r) ?? builtIn(r), requests);
   const session = new StoreSession({
+    ...options,
     connection: {
       name: 'fake',
       url: 'https://store.example.com',

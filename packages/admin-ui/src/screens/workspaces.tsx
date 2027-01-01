@@ -39,6 +39,10 @@ export interface WorkspaceRow {
   readonly writes?: boolean | undefined;
 }
 
+const ADMIN_URL_LABEL = 'Address of the Admin';
+const ADMIN_URL_HINT =
+  'With it, answers link to records there, such as https://store.example.com/admin. Empty: no links.';
+
 export interface WorkspacesProps extends PageFrame {
   readonly rows: readonly WorkspaceRow[];
   readonly next?: string | undefined;
@@ -123,6 +127,7 @@ export interface WorkspaceCreateProps extends PageFrame {
         readonly slug?: string | undefined;
         readonly name?: string | undefined;
         readonly storeView?: string | undefined;
+        readonly storeAdminUrl?: string | undefined;
         readonly packs: readonly string[];
         readonly customerData: boolean;
         readonly writes?: boolean | undefined;
@@ -162,6 +167,15 @@ export function workspaceCreatePage(props: WorkspaceCreateProps): string {
         hint="Code used when a call names none. Empty: the store's default."
         maxlength={64}
         value={typedIn(p)?.storeView}
+        spellcheck={false}
+      />
+      <TextField
+        name="storeAdminUrl"
+        id={`${p}-storeAdminUrl`}
+        label={ADMIN_URL_LABEL}
+        hint={ADMIN_URL_HINT}
+        maxlength={200}
+        value={typedIn(p)?.storeAdminUrl}
         spellcheck={false}
       />
       <fieldset>
@@ -290,6 +304,9 @@ export interface WorkspaceExtensionItem {
 export interface WorkspaceDetailProps extends PageFrame {
   readonly workspace: WorkspaceRow & {
     readonly storeView?: string | undefined;
+    readonly storeAdminUrl?: string | undefined;
+    /** What the field shows: the stored one, or what was just typed. */
+    readonly storeAdminUrlTyped?: string | undefined;
     readonly credentialId?: string | undefined;
     readonly createdAt: number;
     readonly quotas?: QuotaValues | undefined;
@@ -443,6 +460,19 @@ export function workspacePage(props: WorkspaceDetailProps): string {
           hint="Code used when a call names none. Empty: the store's default."
           value={w.storeView}
           maxlength={64}
+          spellcheck={false}
+        />
+        {owner ? (
+          // Sent only when it was changed; "-" stands for none, which a form cannot tell from an absent field.
+          <input type="hidden" name="storeAdminUrlWas" value={w.storeAdminUrl ?? '-'} />
+        ) : null}
+        <TextField
+          name="storeAdminUrl"
+          label={ADMIN_URL_LABEL}
+          hint={owner ? ADMIN_URL_HINT : 'Only an owner can change it.'}
+          value={w.storeAdminUrlTyped}
+          maxlength={200}
+          disabled={!owner}
           spellcheck={false}
         />
         {w.mode === 'shared' ? (

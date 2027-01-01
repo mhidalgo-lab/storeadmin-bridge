@@ -5,6 +5,7 @@ import type { GiveBack, ToolContext } from '../context.ts';
 import { ErrorCode, isSabError, SabError } from '../errors.ts';
 import { isPaged, type Operation } from '../extensions/manifest.ts';
 import { readCapped, retryAfterMs, throwIfStopped, waitUnlessStopped } from '../http/read.ts';
+import { cacheKey, noteCacheHit } from '../query-cache.ts';
 import { redact } from '../redact.ts';
 import { statusError } from './admin-login.ts';
 import { at, pickFields, type Row, rowsOf } from './answer.ts';
@@ -247,9 +248,82 @@ export async function runOperation(
     limit: Math.min(ctx.limits.maxRows, Math.max(1, Math.trunc(input.limit ?? ctx.limits.defaultRows))),
   };
   const view = input.storeView === undefined ? {} : { storeView: input.storeView };
+  const rest = 'rest' in op ? restRequest(op, input, paging) : undefined;
+  const asked = () => ask(ctx, session, op, input, paging, view, rest, options);
+  const { queryCache: queries, cacheUse: use } = ctx;
+  const { connection } = session;
+  const { credential } = connection;
+  const policy = op.cache;
+  if (queries === undefined) return asked();
+  const name = connectionKey(connection);
+  /** A refused credential loses all that was kept for it, and a missing permission what this operation answered. */
+  const guarded = async (): Promise<OperationResult> => {
+    try {
+      return await asked();
+    } catch (error) {
+      if (isSabError(error)) {
+        if (error.code === ErrorCode.UpstreamAuth || error.code === ErrorCode.SignInRequired)
+          queries.revoke(name);
+        if (error.code === ErrorCode.UpstreamForbidden) queries.revoke(name, op.id);
+      }
+      throw error;
+    }
+  };
+  if (use === undefined || policy === undefined || rest === undefined || credential === undefined)
+    return guarded();
+
+  const key = await cacheKey({ ...connection, credential }, name, op.id, [
+    rest.path,
+    rest.query ?? [],
+    input.storeView ?? connection.storeView ?? '',
+    input.fields,
+    paging.page,
+    paging.limit,
+    input.all === true,
+  ]);
+  // What a person's own login was answered stays in this process. So does what an admin user's password was: the key is a
+  // fast hash over it, and a password, unlike the secrets the store makes, can be guessed.
+  const share = connection.personal !== true && credential.kind !== 'admin';
+  const pending = use.inflight.get(key.digest);
+  const work =
+    pending ??
+    (async () => {
+      const hit = await queries.get(key, policy, use, share);
+      if (hit !== undefined) {
+        noteCacheHit(use, hit.storedAt);
+        return hit.json;
+      }
+      // Before asking: what is revoked while the store answers must not be filled again by this answer.
+      const askedAt = queries.now();
+      const result = await guarded();
+      const json = JSON.stringify(result);
+      // Nothing in it may be a store that answered something unexpected, or is not set up yet: ask again.
+      const found = result.kind === 'list' ? result.rows.length : Object.keys(result.record).length;
+      if (found > 0) await queries.set(key, json, policy, use, share, askedAt);
+      return json;
+    })();
+  use.inflight.set(key.digest, work);
+  try {
+    return JSON.parse((await work) as string) as OperationResult;
+  } finally {
+    use.inflight.delete(key.digest);
+  }
+}
+
+/** Asks the store. */
+async function ask(
+  ctx: ToolContext,
+  session: StoreSession,
+  op: Operation,
+  input: OperationInput,
+  paging: Paging,
+  view: { readonly storeView?: string },
+  rest: ReturnType<typeof restRequest> | undefined,
+  options: RunOptions,
+): Promise<OperationResult> {
   let body: unknown;
   if ('rest' in op) {
-    const request = restRequest(op, input, paging);
+    const request = rest as ReturnType<typeof restRequest>;
     const got = await withRetries(ctx, session, op, () => session.get({ ...request, ...view }, ctx), options);
     if (got.status !== 200)
       throw restFailure(op, got, (input.storeView ?? session.connection.storeView) !== undefined);
