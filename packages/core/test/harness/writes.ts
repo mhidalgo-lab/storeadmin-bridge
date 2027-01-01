@@ -9,6 +9,7 @@ import {
   createStores,
   type FetchLike,
   MemoryWriteApprovals,
+  type ToolCallEvent,
   type ToolContext,
   type ToolDefinition,
   webCryptoRandom,
@@ -62,6 +63,7 @@ export interface WriteSetupOptions {
   readonly approvals?: MemoryWriteApprovals;
   /** What the host adds to every context, such as a query cache. */
   readonly context?: Partial<ToolContext>;
+  readonly onToolCall?: (event: ToolCallEvent) => void;
 }
 
 const everyBox = (asked: WriteSetup['asked'][number]): Answer => ({
@@ -101,6 +103,7 @@ export async function writeSetup(o: WriteSetupOptions): Promise<WriteSetup> {
       tools: o.tools,
       contextFor: () => testContext({ stores, clock: time, logger, writes: approvals, ...o.context }),
       sessionful: era === 'session',
+      ...(o.onToolCall === undefined ? {} : { onToolCall: o.onToolCall }),
     });
   const asked: WriteSetup['asked'] = [];
   const client = new Client(
