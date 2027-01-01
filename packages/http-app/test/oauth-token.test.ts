@@ -275,6 +275,20 @@ describe('failed sign-ins and limits', () => {
     },
   );
 
+  it('keeps the limit while the share of writes comes back', async () => {
+    const s = await scene({ deps: { failureWrites: { burst: 5, perMinute: 10 } } });
+    let allowed = 0;
+    for (let i = 0; i < 590; i++) {
+      s.p.advance(100);
+      if (
+        (await post(s.p, '/oauth/token', { client_id: CLIENT_ID }, { 'x-test-ip': '203.0.113.62' }))
+          .status !== 429
+      )
+        allowed += 1;
+    }
+    expect(allowed).toBeLessThanOrEqual(120);
+  });
+
   it('does not write for a refusal that is known already', async () => {
     const s = await scene();
     const hit = vi.spyOn(s.p.storage.limits, 'hit');

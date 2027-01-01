@@ -181,7 +181,7 @@ export async function openRuntime(config: ServeConfig, options: OpenOptions): Pr
         files: loose.map((f) => `${f.file} (${f.mode})`),
         hint: 'They hold sealed secrets and personal data: chmod 600 them, unless a group needs them on purpose.',
       });
-    let proxyWarned = false;
+    let proxyWarnAgainAt = 0;
     const deps: AppDeps = {
       storage,
       keyring,
@@ -207,9 +207,12 @@ export async function openRuntime(config: ServeConfig, options: OpenOptions): Pr
       clientAddress: (request, env) => {
         const socket = socketAddress(env);
         const forwarded = request.headers.get('x-forwarded-for');
-        // Once: anybody can send the header.
-        if (!proxyWarned && looksLikeUnknownProxy(socket, forwarded, config.trustedProxies)) {
-          proxyWarned = true;
+        // Seldom: anybody can send the header.
+        if (
+          Date.now() >= proxyWarnAgainAt &&
+          looksLikeUnknownProxy(socket, forwarded, config.trustedProxies)
+        ) {
+          proxyWarnAgainAt = Date.now() + 60 * 60_000;
           logger.warn(
             'a request with X-Forwarded-For came from an address that is not in SAB_TRUSTED_PROXIES. If it is your proxy, add it: until then everybody behind it counts as one client, and wrong tokens of one lock out all',
             { address: socket },

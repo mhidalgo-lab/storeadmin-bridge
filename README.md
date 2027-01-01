@@ -24,14 +24,15 @@ You need Node 24 or later, and an integration in the store with the
 [permissions you want to give](docs/guide/getting-started.md#1-create-an-integration-in-the-store).
 
 ```sh
-npx --prefix / -y storeadmin-bridge config claude-code
+npm install -g storeadmin-bridge
+storeadmin-bridge config claude-code
 ```
 
 prints the command for Claude Code, with placeholders for your store. Other clients: `claude-desktop`, `cursor`, `vscode`,
 `windsurf`, `codex`, `copilot-cli`, `gemini-cli`, `zed`. Then, with the same settings in the environment, check the connection and every permission:
 
 ```sh
-npx --prefix / -y storeadmin-bridge doctor
+storeadmin-bridge doctor
 ```
 
 The [getting started guide](docs/guide/getting-started.md) goes through it step by step.

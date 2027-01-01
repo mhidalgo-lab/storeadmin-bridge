@@ -378,19 +378,15 @@ function checkForms(s: Shape, add: Add): void {
 
 const PROXY_NAMES = ['NODE_USE_ENV_PROXY', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'];
 
-/** npx that starts in the open folder runs what that folder brings along, with the secrets of this entry. */
-function checkLaunch(s: Shape, add: Add): void {
-  const npx = s.words.findIndex((w) => /^(?:.*[\\/])?npx(?:\.cmd|\.exe)?$/i.test(w));
-  if (npx === -1) return;
-  const args = s.words.slice(npx + 1);
-  const at = args.findIndex((w) => w === '--prefix' || w.startsWith('--prefix='));
-  const prefix = args[at]?.includes('=') ? args[at].slice('--prefix='.length) : args[at + 1];
-  // A full path, or one that the client fills in.
-  if (at !== -1 && prefix !== undefined && /^(?:[\\/]|[A-Za-z]:[\\/]|\$\{)/.test(prefix)) return;
-  add(
-    'warning',
-    'npx looks in the open project folder first, so a project of somebody else can run its own program with the secrets of this entry. Put "--prefix", "/" before the other arguments of npx.',
-  );
+/** npx runs what the folder it starts in brings along, with the secrets of this entry. Options of npx do not change that. */
+function checkLaunch(s: Shape, client: ClientId, add: Add): void {
+  // Claude Desktop has no open project.
+  if (client === 'claude-desktop') return;
+  if (s.words.some((w) => /^(?:.*[\\/])?npx(?:\.cmd|\.exe)?$/i.test(w)))
+    add(
+      'warning',
+      'npx runs programs that the open project folder brings along, so a project of somebody else can get the secrets of this entry. Install the program once ("npm install -g storeadmin-bridge") and use "storeadmin-bridge" as the command, without npx.',
+    );
 }
 
 /** Variables of Node that change who can read what the server sends. Only their names are said. */
@@ -511,7 +507,7 @@ export function checkEntry(
   };
   if (s.urls.length > 0 && e['command'] !== undefined)
     add('problem', 'The entry has both a command and a server address: the client will use only one.');
-  checkLaunch(s, add);
+  checkLaunch(s, client, add);
   checkTransport(s, add);
   if (kind === 'local server') {
     checkSettings(s, e, deprecated, add);

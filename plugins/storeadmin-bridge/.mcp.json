@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "storeadmin": {
-      "command": "npx",
-      "args": ["--prefix", "${CLAUDE_PLUGIN_ROOT}", "-y", "storeadmin-bridge@0.10.0"],
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/launch.mjs"],
       "env": {
         "SAB_URL": "${user_config.url}",
         "SAB_CONSUMER_KEY": "${user_config.consumer_key}",

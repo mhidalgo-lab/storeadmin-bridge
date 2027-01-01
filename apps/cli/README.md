@@ -14,11 +14,12 @@ see [self-hosting](https://github.com/mhidalgo-lab/storeadmin-bridge/blob/main/d
 > of Adobe Inc.
 
 ```sh
-npx --prefix / -y storeadmin-bridge config claude-code
+npm install -g storeadmin-bridge
+storeadmin-bridge config claude-code
 ```
 
 prints what to add to your MCP client, with placeholders. Other clients: `claude-desktop`, `cursor`, `vscode`,
-`windsurf`, `codex`, `copilot-cli`, `gemini-cli`, `zed`. Connect with an integration or an admin user; `npx --prefix / -y storeadmin-bridge doctor` checks the connection and
+`windsurf`, `codex`, `copilot-cli`, `gemini-cli`, `zed`. Connect with an integration or an admin user; `storeadmin-bridge doctor` checks the connection and
 every permission and says what to fix.
 
 The server finds out which Magento version a store runs and which tools it can offer there, and looks again after an upgrade.

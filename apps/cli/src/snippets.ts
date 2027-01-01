@@ -2,12 +2,7 @@
 // `storeadmin-bridge config <client>`: what to add to an MCP client. Placeholders only, never a real value. Two forms:
 // the local stdio server (here) and a team server (`--remote`, the builders of the admin panel). Sources and dates of
 // each format: docs/reference/clients.md.
-import {
-  clientSnippets,
-  NPX_ARGS,
-  serverName,
-  TOKEN_PLACEHOLDER,
-} from '@storeadmin-bridge/admin-ui/snippets';
+import { clientSnippets, serverName, TOKEN_PLACEHOLDER } from '@storeadmin-bridge/admin-ui/snippets';
 
 export const CLIENTS = [
   'claude-code',
@@ -32,7 +27,11 @@ const ENV: Readonly<Record<string, string>> = {
   SAB_URL: 'https://store.example.com',
   ...Object.fromEntries(Object.entries(SECRETS).map(([k, label]) => [k, `<${label}>`])),
 };
-const NPX = { command: 'npx', args: [...NPX_ARGS, 'storeadmin-bridge'] };
+/**
+ * The installed program, not npx: a client starts it in the open project, and npx runs what that folder brings along
+ * (`node_modules/.bin`, also for its own shell), with the secrets of the entry.
+ */
+const PROGRAM = { command: 'storeadmin-bridge', args: [] as string[] };
 const json = (value: unknown): string => JSON.stringify(value, null, 2);
 
 export function snippet(client: Client): string {
@@ -42,24 +41,24 @@ export function snippet(client: Client): string {
       return [
         'claude mcp add storeadmin',
         ...Object.entries(ENV).map(([k, v]) => `-e ${k}="${v}"`),
-        `-- npx ${NPX_ARGS.join(' ')} storeadmin-bridge`,
+        '-- storeadmin-bridge',
       ].join(' ');
     case 'claude-desktop':
     case 'windsurf':
     case 'gemini-cli':
-      return json({ mcpServers: { storeadmin: { ...NPX, env: ENV } } });
+      return json({ mcpServers: { storeadmin: { ...PROGRAM, env: ENV } } });
     case 'cursor':
-      return json({ mcpServers: { storeadmin: { type: 'stdio', ...NPX, env: ENV } } });
+      return json({ mcpServers: { storeadmin: { type: 'stdio', ...PROGRAM, env: ENV } } });
     case 'copilot-cli':
     case 'vscode':
-      return json({ mcpServers: { storeadmin: { type: 'local', ...NPX, env: ENV, tools: ['*'] } } });
+      return json({ mcpServers: { storeadmin: { type: 'local', ...PROGRAM, env: ENV, tools: ['*'] } } });
     case 'zed':
-      return json({ context_servers: { storeadmin: { ...NPX, env: ENV } } });
+      return json({ context_servers: { storeadmin: { ...PROGRAM, env: ENV } } });
     case 'codex':
       return [
         '[mcp_servers.storeadmin]',
-        `command = "${NPX.command}"`,
-        `args = ${JSON.stringify(NPX.args)}`,
+        `command = "${PROGRAM.command}"`,
+        `args = ${JSON.stringify(PROGRAM.args)}`,
         '',
         '[mcp_servers.storeadmin.env]',
         ...Object.entries(ENV).map(([k, v]) => `${k} = ${JSON.stringify(v)}`),

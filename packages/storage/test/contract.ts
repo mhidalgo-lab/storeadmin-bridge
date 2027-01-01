@@ -1329,8 +1329,23 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
           T0,
         );
         expect(await get(hex(12))).toBeDefined();
+        // Enabling who is enabled changes nothing; who was disabled by an older version loses what was left.
+        await s.users.update(user.id, { disabledAt: null });
+        expect(await get(hex(12))).toBeDefined();
+        await s.users.update(user.id, { disabledAt: T0 });
+        await s.tokens.create(
+          { kind: 'device', userId: user.id, workspaceId: ws.id, name: 'old', hash: hex(13) },
+          T0,
+        );
+        await s.users.update(user.id, { disabledAt: null });
+        expect(await get(hex(13))).toBeUndefined();
+        await s.tokens.create(
+          { kind: 'device', userId: user.id, workspaceId: ws.id, name: 'newer', hash: hex(14) },
+          T0,
+        );
+        expect(await get(hex(14))).toBeDefined();
         await s.grants.delete(grantId, T0 + 2);
-        expect(await get(hex(12))).toBeUndefined();
+        expect(await get(hex(14))).toBeUndefined();
         const bo = await mkUser('bo@example.com');
         await s.tokens.create(
           { kind: 'device', userId: bo.id, workspaceId: ws.id, name: 'x', hash: hex(11) },

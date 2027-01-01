@@ -64,10 +64,11 @@ function failedSignIns(deps: AppDeps): FailedSignIns {
       const now = clock.now();
       const seen = counted.get(key);
       if (seen !== undefined && !seen.allowed) return seen;
-      let next: WindowHit;
-      if (exact || mayCount(now)) next = await storage.limits.hit(key, limit, windowMs, now);
-      else {
-        const count = (seen?.count ?? 0) + 1;
+      const stored = exact || mayCount(now) ? await storage.limits.hit(key, limit, windowMs, now) : undefined;
+      let next = stored;
+      // What only this process counted is not in the store: the higher count holds until the window known here ends.
+      if (next === undefined || (next.allowed && seen !== undefined)) {
+        const count = Math.max(stored?.count ?? 0, (seen?.count ?? 0) + 1);
         next = {
           allowed: count <= limit,
           count: Math.min(count, limit),

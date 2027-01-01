@@ -178,6 +178,20 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
             ...endedWith(guard),
           );
       }
+      // Versions before 0.11 left the tokens of a disabled person: they end here. Nothing for who is enabled already.
+      if (patch.disabledAt === null) {
+        const guard: Guard = {
+          sql: 'user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NOT NULL)',
+          params: [uid, uid],
+        };
+        statements.push(
+          {
+            sql: `UPDATE tokens SET revoked_at = ? WHERE revoked_at IS NULL AND ${guard.sql}`,
+            params: [opts?.audit?.at ?? Date.now(), ...guard.params],
+          },
+          ...endedWith(guard),
+        );
+      }
       // A member has no admin tokens, and becoming an admin again must not bring the old ones back.
       if (patch.role === 'member')
         statements.push({
