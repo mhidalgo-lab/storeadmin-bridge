@@ -993,6 +993,12 @@ export async function planImport(input: PlanInput): Promise<Planned> {
       effectiveQuotas(workspace.quotas, quotas),
     );
     if (limits.length > 0) wider.push(`grant ${name}: quota raised or removed (${limits.join(', ')})`);
+    // It would outlast a quota that the workspace gets later.
+    const exempt = QUOTA_FIELDS.filter(
+      (f) => quotas?.[f] === 'unlimited' && current.quotas?.[f] !== 'unlimited' && !limits.includes(f),
+    );
+    if (exempt.length > 0)
+      wider.push(`grant ${name}: no quota, also when the workspace gets one (${exempt.join(', ')})`);
     grantSwitches(name, g, current);
     changes.grantUpdates.push(record(current.id));
     changes.audit.push(

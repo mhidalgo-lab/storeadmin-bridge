@@ -143,6 +143,23 @@ describe('telemetry settings of the CLI', () => {
       expect(loadConfig({ ...base, ...fine })).toHaveProperty('telemetry');
   });
 
+  it('a store on this computer is refused where such a proxy would read its credential', () => {
+    const proxy = { NODE_USE_ENV_PROXY: '1', HTTP_PROXY: 'http://proxy.example.test:3128' };
+    const local = { SAB_URL: 'http://localhost:8080', SAB_BEARER_TOKEN: 'SENTINEL' };
+    const start = () => loadConfig({ ...local, ...proxy });
+    expect(start).toThrow(ConfigError);
+    expect(start).toThrow(/SAB_URL in NO_PROXY/);
+    expect(start).not.toThrow(/SENTINEL/);
+    for (const fine of [
+      local,
+      { ...local, HTTP_PROXY: proxy.HTTP_PROXY },
+      { ...local, ...proxy, NO_PROXY: 'localhost' },
+      { ...local, ...proxy, SAB_URL: 'https://store.example.test' },
+      { ...proxy, SAB_URL: local.SAB_URL },
+    ])
+      expect(loadConfig(fine).connections).toHaveLength(1);
+  });
+
   it('gives up on a hung collector for good when the process stops', async () => {
     const settings = parseTelemetrySettings({
       SAB_OTEL: 'true',
@@ -182,6 +199,30 @@ describe('telemetry settings of the CLI', () => {
     await telemetry.shutdown();
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect([sent, aborted]).toEqual([1, 1]);
+  });
+
+  it('waits no longer for it than the process has left', async () => {
+    const settings = parseTelemetrySettings({
+      SAB_OTEL: 'true',
+      SAB_OTEL_ENDPOINT: 'https://collector.example.test',
+      SAB_OTEL_TIMEOUT_MS: '10000',
+    });
+    let aborted = 0;
+    const telemetry = startProcessTelemetry(settings as TelemetrySettings, {
+      host: 'serve',
+      logger: createLogger({ sink: () => {} }),
+      fetch: (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => {
+            aborted++;
+            reject(new Error('aborted'));
+          });
+        }),
+    });
+    const before = performance.now();
+    await telemetry.shutdown(100);
+    expect(performance.now() - before).toBeLessThan(5_000);
+    expect(aborted).toBeGreaterThan(0);
   });
 
   it('are never printed by doctor', async () => {

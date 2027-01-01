@@ -884,6 +884,19 @@ describe('a grant that is made again by an import', () => {
   });
 });
 
+it('says that a grant is lifted out of a quota the workspace may get later', async () => {
+  const t = await server();
+  const workspace = await t.addWorkspace('a', { mode: 'personal' });
+  await t.addGrant(workspace.id, await t.addUser('Bo'));
+  const file = edit(await exportFrom(t), (doc) => {
+    doc.grants[0].quotas.callsPerDay = 'unlimited';
+  });
+  const shown = await dry(t, file, { update: true });
+  expect(shown.status, shown.text).toBe(200);
+  expect(shown.body.wider).toHaveLength(1);
+  expect(shown.body.wider[0]).toMatch(/no quota, also when the workspace gets one \(callsPerDay\)/);
+});
+
 describe('a hostile file', () => {
   it('changes nothing, and no message repeats what it holds', async () => {
     const s = await source();

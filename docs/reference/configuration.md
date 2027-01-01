@@ -7,7 +7,7 @@ start, so a typing mistake is never ignored.
 
 | Variable | Meaning |
 |---|---|
-| `SAB_URL` | Address of the storefront, such as `https://store.example.com`. `http://` only for a store on this computer |
+| `SAB_URL` | Address of the storefront, such as `https://store.example.com`. `http://` only for a store on this computer; where Node is told to use a proxy, name its host in `NO_PROXY` too |
 | `SAB_CONSUMER_KEY`, `SAB_CONSUMER_SECRET`, `SAB_ACCESS_TOKEN`, `SAB_ACCESS_TOKEN_SECRET` | An integration (recommended). In the store's admin: System > Extensions > Integrations |
 | `SAB_BEARER_TOKEN` | An integration token used alone. Stores refuse this by default |
 | `SAB_ADMIN_USERNAME`, `SAB_ADMIN_PASSWORD` | An admin user. The password may be left out: `login` then asks for it |
@@ -212,13 +212,14 @@ attribute or order document link to its page there. On a team server it is a fie
 the panel or with `admin workspace update <slug> --store-admin-url <address>` (`--clear-store-admin-url` removes it).
 
 Stores add a secret key to Admin addresses by default ("Add Secret Key to URLs"). The server cannot know it, so most links then
-open the dashboard once you are signed in: product and company pages open. Leave the setting on unless your security people
+open the dashboard once you are signed in: only order, product and company pages open. Leave the setting on unless your security people
 decide otherwise. Without it, a page on another site can send your signed-in browser to an Admin address that acts in your name.
 
 ## The team server
 
 `storeadmin-bridge serve` takes other settings: stores and credentials are added with its admin commands, never here. A
-setting of the lists above stops its start, except `SAB_CALL_BUDGET`, `SAB_CONCURRENCY`, `SAB_LOG_LEVEL`, `SAB_CACHE`, `SAB_TASKS` and those of telemetry. How to run it:
+setting of the lists above stops its start, except `SAB_CALL_BUDGET`, `SAB_CONCURRENCY`, `SAB_LOG_LEVEL`, `SAB_CACHE`,
+`SAB_TASKS`, those of telemetry, and those that the table below names again. How to run it:
 [self-hosting](../guide/self-hosting.md).
 
 | Variable | Meaning | Default |

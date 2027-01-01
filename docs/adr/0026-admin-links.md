@@ -35,19 +35,20 @@ that no cap removes them, at most 20. Without the address the output and the req
 for the id as one more field.
 
 **Secret key.** With "Add Secret Key to URLs" on, which is the default, the Admin answers a link without the key by showing the
-dashboard, except for a few pages that are open without it. The server cannot make the key: it is tied to the person's session.
+dashboard, except for the pages of orders, products and companies, which are open without it. The server cannot make the key: it is tied to the person's session.
 The guide says so. We do not advise switching it off: it protects signed-in admins against links of other sites that act in
 their name (cross-site request forgery).
 
 ## Page paths, and how they were checked
 
 Read in the controllers and routes of both local stores (Mage-OS and Adobe Commerce, sources in the containers): the route, the
-controller of the page and the name of the parameter it reads. Nothing was opened in a signed-in browser, so the pages were
-**not tried by hand**.
+controller of the page and the name of the parameter it reads. Then opened in a signed-in browser on both stores (2027-01-01), with
+the secret key on and off. With it on, order, product and company pages opened and the others showed the dashboard. With it off,
+each opened the right record. Invoices and credit memos were **not tried**: the stores have none.
 
 | Record | Path after the address | Note |
 |---|---|---|
-| Order, invoice, shipment, credit memo | `sales/<kind>/view/<kind>_id/N` | |
+| Order, invoice, shipment, credit memo | `sales/<kind>/view/<kind>_id/N` | Order: open without the secret key |
 | Product | `catalog/product/edit/id/N` | Open without the secret key |
 | Attribute | `catalog/product_attribute/edit/attribute_id/N` | |
 | Customer | `customer/index/edit/id/N` | |
@@ -56,7 +57,7 @@ controller of the page and the name of the parameter it reads. Nothing was opene
 | Company | `company/index/edit/id/N` | Adobe Commerce only. Open without the secret key |
 | Return | `admin/rma/edit/id/N` | Adobe Commerce only; the route of the module is `admin` |
 
-**To verify:** that each page opens in a signed-in browser; on Adobe Commerce, that the ids of price rules and CMS records are
+**To verify:** the pages of invoices and credit memos; on Adobe Commerce, that the ids of price rules and CMS records are
 those the Admin takes where Content Staging is used. Adobe Commerce as a Cloud Service has another Admin, which was not looked
 at: the paths may not fit there.
 

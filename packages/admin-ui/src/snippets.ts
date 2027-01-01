@@ -5,7 +5,8 @@
 //    https://code.claude.com/docs/en/mcp
 //  - Claude Desktop: remote servers go through the `mcp-remote` bridge in `claude_desktop_config.json`, with the header
 //    value kept in `env` so the argument has no space (https://www.npmjs.com/package/mcp-remote)
-//  - VS Code: `.vscode/mcp.json`, top-level `servers`, `type: "http"` (https://code.visualstudio.com/docs/copilot/customization/mcp-servers)
+//  - VS Code: the files and the form of the Copilot CLI. Its own `servers` in `.vscode/mcp.json` is deprecated and goes
+//    away in February 2027 (https://code.visualstudio.com/docs/agents/reference/mcp-configuration, read 2027-01-01)
 //  - Cursor: `~/.cursor/mcp.json` or `.cursor/mcp.json`, top-level `mcpServers`, `url` + `headers` (https://docs.cursor.com/context/mcp)
 //  - Windsurf: `~/.codeium/windsurf/mcp_config.json`, top-level `mcpServers`, `serverUrl` + `headers`
 //    (https://docs.devin.ai/windsurf/plugins/cascade/mcp.md, read 2026-12-22)
@@ -56,6 +57,9 @@ export interface ClientSnippet {
 /** Shown in place of the token before one exists. */
 export const TOKEN_PLACEHOLDER = '<your-device-token>';
 
+const VSCODE_FILES =
+  'Add the entry to ~/.copilot/mcp-config.json (all projects) or .mcp.json (one project), which VS Code and the Copilot CLI read.';
+
 const json = (value: unknown): string => JSON.stringify(value, null, 2);
 const bearer = (token: string): string => `Bearer ${token}`;
 
@@ -81,12 +85,6 @@ export function claudeDesktop(i: SnippetInput): string {
         env: { SAB_AUTH: bearer(i.token) },
       },
     },
-  });
-}
-
-export function vscode(i: SnippetInput): string {
-  return json({
-    servers: { [i.name]: { type: 'http', url: i.url, headers: { Authorization: bearer(i.token) } } },
   });
 }
 
@@ -158,8 +156,8 @@ export function oauthSnippets(i: Omit<SnippetInput, 'token'>): SignInSnippet[] {
     {
       id: 'vscode',
       label: 'VS Code',
-      where: 'Save as .vscode/mcp.json in your project, or run "MCP: Open User Configuration".',
-      code: json({ servers: { [i.name]: { type: 'http', url: i.url } } }),
+      where: VSCODE_FILES,
+      code: json({ mcpServers: { [i.name]: { type: 'http', url: i.url, tools: ['*'] } } }),
     },
     {
       id: 'cursor',
@@ -190,9 +188,9 @@ export function clientSnippets(i: SnippetInput): ClientSnippet[] {
     {
       id: 'vscode',
       label: 'VS Code',
-      where: 'Save as .vscode/mcp.json in your project, or run "MCP: Open User Configuration".',
+      where: VSCODE_FILES,
       language: 'json',
-      code: vscode(i),
+      code: copilotCli(i),
     },
     {
       id: 'cursor',

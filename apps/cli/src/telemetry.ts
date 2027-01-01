@@ -16,7 +16,8 @@ import {
 export interface ProcessTelemetry extends TelemetrySource {
   readonly observer: TelemetryObserver;
   /** Sends what is waiting and stops the timer; gives up after the export timeout. Never rejects. */
-  shutdown(): Promise<void>;
+  /** Waits for the last export, at most this long and never longer than the time limit of one. */
+  shutdown(withinMs?: number): Promise<void>;
 }
 
 export function startProcessTelemetry(
@@ -41,7 +42,7 @@ export function startProcessTelemetry(
   return {
     observer: exporter.observer,
     scope: () => ({ observer: exporter.observer, done: () => undefined }),
-    shutdown() {
+    shutdown(withinMs = settings.timeoutMs) {
       stopping ??= (async () => {
         clearInterval(timer);
         let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -49,11 +50,14 @@ export function startProcessTelemetry(
           // The second export takes what arrived while the first one ran.
           exporter.flush().then(() => (exporter.pending() ? exporter.flush() : undefined)),
           new Promise<void>((resolve) => {
-            deadline = setTimeout(() => {
-              // Without this a hung collector holds the process for one time limit per batch.
-              exporter.abort();
-              resolve();
-            }, settings.timeoutMs);
+            deadline = setTimeout(
+              () => {
+                // Without this a hung collector holds the process for one time limit per batch.
+                exporter.abort();
+                resolve();
+              },
+              Math.min(withinMs, settings.timeoutMs),
+            );
           }),
         ]);
         clearTimeout(deadline);
