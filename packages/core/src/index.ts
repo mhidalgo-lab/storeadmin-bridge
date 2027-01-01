@@ -29,6 +29,7 @@ export {
   codeExtensionPack,
 } from './extensions/code/runtime.ts';
 export { CODE_API_VERSION, defineExtension } from './extensions/code/sdk.ts';
+export { describeThrown } from './extensions/code/thrown.ts';
 export {
   draftManifest,
   type ManifestDraft,

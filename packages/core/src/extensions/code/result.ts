@@ -6,6 +6,7 @@ import { isPlainObject } from './snapshot.ts';
 const MAX_TABLES = 5;
 const MAX_ROWS = 500;
 const MAX_COLUMNS = 50;
+/** Names of a record, and items of a list that is a value. */
 const MAX_VALUES = 100;
 const MAX_NOTES = 20;
 const MAX_LINE = 2_000;
@@ -16,8 +17,6 @@ const MAX_TOTAL = 200_000;
 /** Names keys and columns. Anything else could be text of the store where no envelope is. */
 const NAME_RE = /^(?!__proto__$)[A-Za-z_]\w{0,59}$/;
 const TABLE_RE = /^[a-z][a-z0-9_]{0,29}$/;
-/** Keys that the server uses beside the tables. */
-const TAKEN: ReadonlySet<string> = new Set(['record', 'summary', 'messages', 'notes', 'truncated']);
 
 /** The message holds places and our words only, never a key or a value of the result. */
 export class WrongShape extends Error {}
@@ -65,10 +64,10 @@ export function checkResult(given: Result | unknown): CheckedResult {
     if (typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) return v;
     return wrong(where, 'has a value that is not a text, a number, a boolean, null or a list of them');
   };
-  const values = (v: unknown, where: string): Record<string, Value> => {
+  const values = (v: unknown, where: string, max = MAX_COLUMNS): Record<string, Value> => {
     const from = object(v, where);
     const keys = Object.keys(from);
-    if (keys.length > MAX_COLUMNS) wrong(where, `has more than ${MAX_COLUMNS} keys`);
+    if (keys.length > max) wrong(where, `has more than ${max} keys`);
     return Object.fromEntries(
       keys.map((key, i) => {
         if (!NAME_RE.test(key)) wrong(where, `has a key (number ${i + 1}) that is not a name, such as "sku"`);
@@ -87,7 +86,7 @@ export function checkResult(given: Result | unknown): CheckedResult {
     const where = `tables.${i}`;
     const { name, rows, columns, ...more } = object(t, where);
     if (Object.keys(more).length > 0) wrong(where, 'may only have name, rows and columns');
-    if (typeof name !== 'string' || !TABLE_RE.test(name) || TAKEN.has(name) || names.has(name))
+    if (typeof name !== 'string' || !TABLE_RE.test(name) || names.has(name))
       return wrong(where, 'needs a name of its own in lowercase, such as "products"');
     names.add(name);
     const read = list(rows, `${where}.rows`, MAX_ROWS).map((r, n) => values(r, `${where}.rows.${n}`));
@@ -105,7 +104,7 @@ export function checkResult(given: Result | unknown): CheckedResult {
     notes: (notes === undefined ? [] : list(notes, 'notes', MAX_NOTES)).map((n, i) =>
       text(n, `notes.${i}`, MAX_LINE),
     ),
-    ...(record === undefined ? {} : { record: values(record, 'record') }),
+    ...(record === undefined ? {} : { record: values(record, 'record', MAX_VALUES) }),
     tables: made,
     cut,
   };

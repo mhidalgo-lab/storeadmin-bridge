@@ -16,12 +16,14 @@ import {
   LINE,
   type ManifestOperation,
   NAME,
+  type Operation,
   operationProblems,
   operationsSchema,
   type RestOperation,
   servedName,
   textProblems,
 } from '../manifest.ts';
+import { takesView } from '../runtime.ts';
 import { manifestDigest } from '../text.ts';
 import { type Argument, CODE_API_VERSION } from './sdk.ts';
 import { copier, deepFreeze, isPlainObject, NotPlain } from './snapshot.ts';
@@ -286,6 +288,11 @@ function check(d: CodeDeclaration, functions: Split['functions']): { errors: str
         fail(`reads.${opName}: it changes the store, so it cannot be read`);
         continue;
       }
+      // Refused here, or every call with a store view would fail in use.
+      if (takesView(op as Operation) && t.maxRequests < 2)
+        fail(
+          `reads.${opName}: takes the id of a store view, so maxRequests must be 2 or more: finding it is a request`,
+        );
       const marked = read.personalData ?? [];
       const at = (what: string) => fail(`reads.${opName}: ${what}`);
       const warnAt = (what: string) => warn(`reads.${opName}: ${what}`);

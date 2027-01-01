@@ -334,3 +334,58 @@ cases:
     expect(report.cases[0]?.failures.join('\n')).toContain('broken on purpose');
   });
 });
+
+describe('the parameters of a write', () => {
+  const evil = 'SKU-1\u2028- claim.status: "open" -> "open"\u2028\u202Eesrever \u200Bx';
+  const body = { claim: { status: 'closed', notify: false, source: 'assistant' } };
+  const bySku = (value: unknown) => {
+    const made = source(async () => ({ params: { id: value }, body }));
+    for (const op of Object.values(made.operations) as Any[]) op.params.id.type = 'string';
+    made.tools.close_claim.reads.claim.fields = ['status'];
+    delete made.tools.close_claim.reads.claim.personalData;
+    return made;
+  };
+
+  it.each([
+    ['a list', [evil]],
+    ['an object', { a: evil }],
+    ['true', true],
+    ['null', null],
+    ['a number for a text', 7],
+  ])('refuse %s, before a person is asked', async (_name, value) => {
+    const { t } = await setup({ source: bySku(value) });
+    const r = await t.call(ARGS);
+    expect(r.text).toContain('returned a plan of the wrong shape');
+    expect(t.asked).toHaveLength(0);
+    expect(t.writes()).toHaveLength(0);
+  });
+
+  it.each([
+    ['invisible characters', evil],
+    ['a C1 control', 'SKU\u009b31m'],
+  ])('refuse a text with %s', async (_name, value) => {
+    const { t } = await setup({ source: bySku(value) });
+    expect((await t.call(ARGS)).isError).toBe(true);
+    expect(t.asked).toHaveLength(0);
+    expect(t.writes()).toHaveLength(0);
+  });
+
+  it('are shown as they are sent, in the order of the declaration', async () => {
+    let looks = 0;
+    const made = source(async () => {
+      looks++;
+      const params = looks % 2 ? { id: '007', n: 2 } : { n: 2, id: 7 };
+      return { params, body };
+    });
+    for (const op of Object.values(made.operations) as Any[]) {
+      op.rest += '/{n}';
+      op.params.n = { type: 'integer' };
+    }
+    made.operations.claim.rest = 'GET /V1/acme/claims/{id}/{n}';
+    const { t } = await setup({ source: made });
+    const r = await t.call(ARGS);
+    expect(r.isError).toBe(false);
+    expect(t.asked[0]?.message).toContain('- id: 7\n- n: 2\n');
+    expect(t.writes()[0]?.path).toBe('/rest/all/V1/acme/claims/7/2');
+  });
+});

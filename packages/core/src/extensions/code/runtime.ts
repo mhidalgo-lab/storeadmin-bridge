@@ -4,6 +4,7 @@
 
 import { z } from 'zod';
 import { at, type Row } from '../../commerce/answer.ts';
+import { paramValue } from '../../commerce/request.ts';
 import { type WriteOperation, writeRequest } from '../../commerce/write-operation.ts';
 import { freezeContext, type ToolContext } from '../../context.ts';
 import { ErrorCode, SabError } from '../../errors.ts';
@@ -40,6 +41,7 @@ import { type CheckedResult, checkResult, WrongShape } from './result.ts';
 import type { Value } from './sdk.ts';
 import { isPlainObject, plainCopy } from './snapshot.ts';
 import { createFacade, type Facade } from './store.ts';
+import { describeThrown, thrownWithMessage } from './thrown.ts';
 
 /** A call of a function ends after this, whether or not it goes on. */
 export const CODE_TIMEOUT_MS = 60_000;
@@ -59,12 +61,15 @@ export function codeExtensionInfo({ declaration: d, digest }: CodeExtension): Ex
 export interface CodePackOptions {
   /** Default: `CODE_TIMEOUT_MS`. */
   readonly timeoutMs?: number;
+  /** Logs the messages of thrown errors too, which can hold personal data. Only for test cases. */
+  readonly logMessages?: boolean;
 }
 
 /** The tools of a code extension as a pack, for `ToolRegistry.registerPack`. */
 export function codeExtensionPack(extension: CodeExtension, options: CodePackOptions = {}): Pack {
   const { declaration } = extension;
   const timeoutMs = options.timeoutMs ?? CODE_TIMEOUT_MS;
+  const thrown = options.logMessages ? thrownWithMessage : describeThrown;
   return {
     id: declaration.id,
     title: `Extension ${declaration.id}`,
@@ -73,7 +78,7 @@ export function codeExtensionPack(extension: CodeExtension, options: CodePackOpt
     tools: Object.entries(declaration.tools).map(([name, tool]) => {
       const fn = extension.functions.get(name);
       if (fn === undefined) throw new Error(`${declaration.id}: no function ${name}`);
-      const made = { extension, name, tool, fn, timeoutMs };
+      const made = { extension, name, tool, fn, timeoutMs, thrown };
       return tool.write === undefined ? toolOf(made) : writeToolOf(made, tool.write);
     }),
   };
@@ -85,6 +90,7 @@ interface Made {
   readonly tool: CodeTool;
   readonly fn: ToolFunction;
   readonly timeoutMs: number;
+  readonly thrown: (error: unknown) => string;
 }
 
 function valueSchema(a: CodeArgument): z.ZodType {
@@ -141,16 +147,6 @@ const argumentsFor = (tool: CodeTool, args: Row): Row =>
     ),
   );
 
-/** Anything can be thrown, also what throws when it is looked at. */
-function thrownText(thrown: unknown): string {
-  try {
-    const stack = thrown instanceof Error ? thrown.stack : undefined;
-    return String(stack ?? thrown).slice(0, 2_000);
-  } catch {
-    return '(a value that cannot be shown)';
-  }
-}
-
 const failed = (ctx: ToolContext, id: string, what = 'failed'): SabError =>
   new SabError(ErrorCode.Internal, `The extension "${id}" ${what}. Reference: ${ctx.requestId}.`, {
     hint: 'The log of this server says more. Tell the person who manages it.',
@@ -158,7 +154,7 @@ const failed = (ctx: ToolContext, id: string, what = 'failed'): SabError =>
 
 /** Runs a function on a fresh `store`, and turns every way it can end into a value or one of our errors. */
 async function runFunction(
-  { extension, name, tool, fn, timeoutMs }: Made,
+  { extension, name, tool, fn, timeoutMs, thrown: describe }: Made,
   call: StoreCall,
   args: Row,
   scope: string | undefined,
@@ -220,7 +216,7 @@ async function runFunction(
       ctx.logger.error('extension failed', {
         extension: declaration.id,
         tool: name,
-        thrown: thrownText(thrown.error),
+        thrown: describe(thrown.error),
       });
       throw failed(ctx, declaration.id);
     }
@@ -258,7 +254,8 @@ async function within<T>(ctx: ToolContext, use: (ctx: ToolContext) => Promise<T>
 }
 
 /** Runs the shape check of a result or plan. Its message holds no text of the extension or the store. */
-function checked<T>(call: StoreCall, id: string, what: string, check: () => T): T {
+function checked<T>({ extension, thrown: describe }: Made, call: StoreCall, what: string, check: () => T): T {
+  const { id } = extension.declaration;
   try {
     return check();
   } catch (error) {
@@ -271,7 +268,7 @@ function checked<T>(call: StoreCall, id: string, what: string, check: () => T): 
       // Even asking what it is may throw.
     }
     if (sab !== undefined) throw sab;
-    call.ctx.logger.error('extension result refused', { extension: id, why: why ?? thrownText(error) });
+    call.ctx.logger.error('extension result refused', { extension: id, why: why ?? describe(error) });
     throw failed(call.ctx, id, `returned ${what} of the wrong shape${why === undefined ? '' : ` (${why})`}`);
   }
 }
@@ -283,9 +280,15 @@ function answer(call: StoreCall, served: string, result: CheckedResult, notes: s
   if (said.length > 0) blocks.push({ source: `${served} says`, text: said.join('\n') });
   if (result.record !== undefined)
     blocks.push({ source: served, rows: facts(result.record), columns: ['field', 'value'] });
-  for (const t of result.tables)
-    blocks.push({ source: `${served} ${t.name}`, rows: t.rows, columns: t.columns });
-  const counts = result.tables.map((t) => `${t.rows.length} in ${t.name}`).join(', ');
+  // A name can be text of the store, so our own lines count the tables and their names stay inside an envelope.
+  const tables = result.tables.map((t, i) => ({ ...t, source: `${served} table ${i + 1}` }));
+  if (tables.length > 0)
+    blocks.push({
+      source: `${served} tables`,
+      text: tables.map((t, i) => `table ${i + 1}: ${t.name}`).join('\n'),
+    });
+  for (const t of tables) blocks.push({ source: t.source, rows: t.rows, columns: t.columns });
+  const counts = tables.map((t, i) => `${t.rows.length} in table ${i + 1}`).join(', ');
   return shapeResult(call.ctx, {
     summary: `Answer of ${served}, ${call.where}${counts === '' ? '' : `: rows ${counts}`}.`,
     notes: [...notes, ...(result.cut ? ['The extension returned more than is shown: it was cut.'] : [])],
@@ -294,7 +297,7 @@ function answer(call: StoreCall, served: string, result: CheckedResult, notes: s
       ...(result.summary === undefined ? {} : { summary: result.summary }),
       ...(result.notes.length === 0 ? {} : { messages: result.notes }),
       ...(result.record === undefined ? {} : { record: result.record }),
-      ...Object.fromEntries(result.tables.map((t) => [t.name, t.rows])),
+      ...(tables.length === 0 ? {} : { tables: tables.map(({ name, rows }) => ({ name, rows })) }),
     },
   });
 }
@@ -331,7 +334,7 @@ function toolOf(made: Made): ToolDefinition {
           { hint: 'Use another argument, such as an id, a status or a date.' },
         );
       const { value, facade } = await runFunction({ ...made, timeoutMs }, call, args, undefined);
-      const result = checked(call, declaration.id, 'a result', () => checkResult(value));
+      const result = checked(made, call, 'a result', () => checkResult(value));
       return answer(call, served, result, facade.notes());
     },
   });
@@ -363,6 +366,28 @@ interface Proposed {
   readonly shows: Record<string, Value>;
 }
 
+/**
+ * The parameters in the order of the declaration and as they are sent, so that a person sees that and the same request is
+ * the same plan. A list would pass every check that only looks at texts.
+ */
+function paramsOf(given: unknown, op: RestOperation): Record<string, string | number> {
+  const declared = Object.entries(op.params ?? {});
+  if (!isPlainObject(given) || Object.keys(given).length !== declared.length)
+    return badPlan('params must have exactly the parameters in the path of the operation');
+  return Object.fromEntries(
+    declared.map(([name, p]) => {
+      if (!Object.hasOwn(given, name))
+        return badPlan('params must have exactly the parameters in the path of the operation');
+      const v = given[name];
+      const whole = 'type' in p && p.type === 'integer';
+      if (typeof v !== 'string' && !(whole && typeof v === 'number' && Number.isFinite(v)))
+        return badPlan('a parameter is not of the declared type');
+      const sent = paramValue(name, p, { params: { [name]: v } }, { page: 1, limit: 1 });
+      return [name, sent as string | number];
+    }),
+  );
+}
+
 /** What `plan` returned, copied, with nothing that the operation and the tool do not declare. */
 function proposed(value: unknown, op: RestOperation, write: CodeWrite): Proposed {
   const plan = plainCopy(value, 'the plan');
@@ -370,10 +395,7 @@ function proposed(value: unknown, op: RestOperation, write: CodeWrite): Proposed
   const { params: p, body: b, before: was, shows: also, ...rest } = plan;
   if (Object.keys(rest).length > 0) badPlan('the plan may only have params, body, before and shows');
 
-  const declaredParams = Object.keys(op.params ?? {});
-  const params = (p ?? {}) as Record<string, string | number>;
-  if (!isPlainObject(params) || Object.keys(params).sort().join() !== [...declaredParams].sort().join())
-    badPlan('params must have exactly the parameters in the path of the operation');
+  const params = paramsOf(p ?? {}, op);
 
   const declared = op.body ?? {};
   if (!bodySchema(declared).safeParse(b).success)
@@ -409,7 +431,7 @@ function writeToolOf(made: Made, write: CodeWrite): ToolDefinition {
     const scope = writeScope(write.scope, call);
     const args = given as Row;
     const { value } = await runFunction(made, call, args, scope);
-    const { params, body, sent, before, shows } = checked(call, declaration.id, 'a plan', () =>
+    const { params, body, sent, before, shows } = checked(made, call, 'a plan', () =>
       proposed(value, source, write),
     );
     if (sent.length === 0)

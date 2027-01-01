@@ -154,7 +154,10 @@ const subjectOf = (extension: Extension | CodeExtension): Subject => {
     id: m.id,
     operations: m.operations,
     platforms: platformsOf(m),
-    pack: 'manifest' in extension ? extensionPack(extension) : codeExtensionPack(extension),
+    pack:
+      'manifest' in extension
+        ? extensionPack(extension)
+        : codeExtensionPack(extension, { logMessages: true }),
   };
 };
 
@@ -214,10 +217,8 @@ function rowsOf(out: ToolOutput | undefined, code: boolean): Row[] {
   const structured = (out?.structured ?? {}) as Row;
   const { items, record } = structured as { items?: Row[]; record?: Row };
   if (!code) return items ?? (record === undefined ? [] : [record]);
-  const lists = Object.entries(structured).flatMap(([key, v]) =>
-    key !== 'notes' && key !== 'messages' && Array.isArray(v) ? [v as Row[]] : [],
-  );
-  return lists.length > 0 ? lists.flat() : record === undefined ? [] : [record];
+  const { tables } = structured as { tables?: ReadonlyArray<{ rows: Row[] }> };
+  return tables?.flatMap((t) => t.rows) ?? (record === undefined ? [] : [record]);
 }
 
 async function runCase(

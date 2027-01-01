@@ -89,6 +89,15 @@ function capRows(
   const truncated: Record<string, { shown: number; total: number }> = {};
   const out: Record<string, unknown> = { ...structured };
   for (const [key, value] of Object.entries(structured)) {
+    if (Array.isArray(value) && value.some((x) => cut.has((x as { rows?: unknown } | null)?.rows))) {
+      // A list of tables, each with rows of its own (code extensions).
+      out[key] = value.map((x: { rows: unknown[] }) => {
+        const kept = cut.get(x.rows);
+        if (kept === undefined) return x;
+        return { ...x, rows: x.rows.slice(0, kept), truncated: { shown: kept, total: x.rows.length } };
+      });
+      continue;
+    }
     const shown = cut.get(value);
     if (shown === undefined || !Array.isArray(value)) continue;
     out[key] = value.slice(0, shown);
