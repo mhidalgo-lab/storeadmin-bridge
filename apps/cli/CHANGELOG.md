@@ -1,5 +1,30 @@
 # storeadmin-bridge
 
+## 0.11.0
+
+### Minor Changes
+
+- dd4ee95: Disabling a person revokes their tokens and connected apps for good. Before, they worked again once the person was enabled. This also ends those of people who are disabled now, when they are enabled.
+- dd4ee95: Security: an open project folder could run its own program with the secrets of your store, because npx runs what the folder it starts
+  in brings along. The plugin now leaves that folder first, and `config` prints entries that start the installed program (only Claude Desktop with a team server still uses npx, for `mcp-remote`). **Change the entries
+  you have:** run `npm install -g storeadmin-bridge`, then use `storeadmin-bridge` as the command, without npx, or print the entry again
+  with `storeadmin-bridge config <client>`. `doctor --clients` finds those that need it.
+
+### Patch Changes
+
+- a434298: The home page of the package on npm is the new documentation site, https://mhidalgo-lab.github.io/storeadmin-bridge/.
+- dd4ee95: Findings of the security review before 1.0:
+  
+  - Requests to the OAuth sign-in and token addresses without an account can no longer use up the daily database writes of Cloudflare
+    Free.
+  - Remote admin commands do not send the admin token to a proxy in clear text, or with certificate checks off.
+  - A person with a limit to some stores no longer learns from a search which of their products are in a category of another website.
+  - `generate_coupons` says that the outcome is unknown when the store stops half way, not that nothing changed.
+  - With stdio, the record of changes is written to the log at every `SAB_LOG_LEVEL`.
+  - The review of an extension shows more: where the message of a failed change comes from, what a change shows first, and when an update
+    changes the modules or platforms it is for.
+  - `serve` warns when requests seem to come through a proxy that is not in `SAB_TRUSTED_PROXIES`.
+
 ## 0.10.0
 
 ### Minor Changes
