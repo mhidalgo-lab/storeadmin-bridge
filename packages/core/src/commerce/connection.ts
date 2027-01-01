@@ -68,6 +68,8 @@ export interface Connection {
   readonly credential?: Credential;
   /** The credential is of the person who calls and of nobody else (ADR-0019). */
   readonly personal?: boolean;
+  /** Where the Admin of the store is, for links that people open (ADR-0026). Absent: no links. */
+  readonly storeAdminUrl?: string;
   /** Code of the store view used when a call names none. Absent: the store's own default. */
   readonly storeView?: string;
   /** Packs switched on. Absent: the default ones. */

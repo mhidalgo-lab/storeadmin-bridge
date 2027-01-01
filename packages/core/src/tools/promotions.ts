@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Cart price rules and their coupons (ADR-0021). A rule names its websites, but the store cannot search by them: for a
 // person with a limit the rows are left out here.
+
 import { z } from 'zod';
+import { adminLinks } from '../commerce/admin-links.ts';
 import type { Row } from '../commerce/answer.ts';
 import { noSuchRecord } from '../commerce/run.ts';
 import { outsideLimit } from '../commerce/store-limit.ts';
@@ -409,6 +411,7 @@ const getPriceRule = defineStoreTool({
         { source: 'labels', rows: labels, columns: ['store_view_id', 'label'] },
       ],
       structured: { rule, cart_conditions: cart.lines, product_conditions: items.lines, labels },
+      links: adminLinks(call.connection, [['price_rule', r['rule_id']]]),
     });
   },
 });

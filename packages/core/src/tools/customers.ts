@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Customers and their groups (ADR-0021). Without permission for customer data only ids, groups and dates are asked for.
+
 import { z } from 'zod';
+import { adminLinks } from '../commerce/admin-links.ts';
 import type { Row } from '../commerce/answer.ts';
 import type { Filter } from '../commerce/request.ts';
 import { noSuchRecord } from '../commerce/run.ts';
@@ -300,6 +302,7 @@ const getCustomer = defineStoreTool({
             ]),
       ],
       structured: { customer, ...(addresses === undefined ? {} : { addresses }) },
+      links: adminLinks(call.connection, [['customer', c['id']]]),
     });
   },
 });

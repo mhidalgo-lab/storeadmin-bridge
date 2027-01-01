@@ -5,6 +5,7 @@
 //   3. data blocks, each inside its own untrusted-data envelope,
 // plus `structuredContent` (always alongside the text) and `_meta["storeadmin-bridge/result"]`.
 // Tools never format output themselves; they call `shapeResult`.
+import { type AdminLink, MAX_ADMIN_LINKS } from '../commerce/admin-links.ts';
 import type { ToolContext } from '../context.ts';
 import type { ToolOutput } from '../tool.ts';
 import { envelope, neutralise, newEnvelopeId } from './envelope.ts';
@@ -50,6 +51,8 @@ export interface ResultSpec {
     readonly rows: readonly Row[];
     readonly at: (shown: number) => Readonly<Record<string, unknown>>;
   };
+  /** Links to the records in the Admin (ADR-0026). Apart from the blocks, so no cap takes them away. */
+  readonly links?: readonly AdminLink[];
   /** Extra fields for `_meta["storeadmin-bridge/result"]`. */
   readonly meta?: Readonly<Record<string, unknown>>;
 }
@@ -159,11 +162,20 @@ export function shapeResult(ctx: ToolContext, spec: ResultSpec): ToolOutput<Reco
   // Clients that show the model only the text need it there too. It is ours, not text of the store.
   const cursor = capped?.['nextCursor'];
   if (typeof cursor === 'string') said.push(`There are more. For the next page pass cursor: ${cursor}`);
-  const text = [say(spec.summary), ...said.map((n) => `Note: ${n}`), ...parts].join('\n');
+  const links = (spec.links ?? []).slice(0, MAX_ADMIN_LINKS);
+  if ((spec.links?.length ?? 0) > links.length)
+    said.push(`Links to the Admin are given for the first ${links.length} records.`);
+  // Built by the server from its own setting and a number: our words, outside the envelope.
+  const linked = links.map((l) => `In the Admin: ${l.record.replace('_', ' ')} ${l.id} ${l.url}`);
+  const text = [say(spec.summary), ...said.map((n) => `Note: ${n}`), ...linked, ...parts].join('\n');
   const structured =
     spec.structured === undefined
       ? undefined
-      : { ...cleanStructured(capped), ...(said.length ? { notes: said } : {}) };
+      : {
+          ...cleanStructured(capped),
+          ...(links.length ? { adminLinks: links } : {}),
+          ...(said.length ? { notes: said } : {}),
+        };
   return {
     text,
     ...(structured === undefined ? {} : { structured }),

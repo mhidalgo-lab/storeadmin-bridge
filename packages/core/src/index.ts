@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 export { TtlCache } from './cache.ts';
+export {
+  ADMIN_PAGES,
+  type AdminLink,
+  type AdminRecord,
+  adminLinks,
+  MAX_ADMIN_LINKS,
+  normaliseAdminUrl,
+} from './commerce/admin-links.ts';
 export * from './commerce/admin-login.ts';
 export { at, pickFields, type Row } from './commerce/answer.ts';
 export * from './commerce/connection.ts';

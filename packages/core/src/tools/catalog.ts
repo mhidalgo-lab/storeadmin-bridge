@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+
 import { z } from 'zod';
+import { adminLinks } from '../commerce/admin-links.ts';
 import type { Row } from '../commerce/answer.ts';
 import type { Filter } from '../commerce/request.ts';
 import { noSuchRecord } from '../commerce/run.ts';
@@ -313,6 +315,7 @@ const getProduct = defineStoreTool({
         { source: 'attributes', rows: attributes, columns: ['attribute', 'value'] },
       ],
       structured: { product: record, attributes },
+      links: adminLinks(call.connection, [['product', p['id']]]),
     });
   },
 });
@@ -466,6 +469,7 @@ const getAttribute = defineStoreTool({
         { source: 'options', rows: options, columns: ['id', 'label'] },
       ],
       structured: { attribute: record, options },
+      links: adminLinks(call.connection, [['attribute', a['attribute_id']]]),
     });
   },
 });

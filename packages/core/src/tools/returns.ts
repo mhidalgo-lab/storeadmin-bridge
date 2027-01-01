@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Returns of Adobe Commerce (ADR-0021). The returns module of Mage-OS has other endpoints and an extension of its own.
+
 import { z } from 'zod';
+import { adminLinks } from '../commerce/admin-links.ts';
 import type { Row } from '../commerce/answer.ts';
 import type { Filter } from '../commerce/request.ts';
 import { outsideLimit } from '../commerce/store-limit.ts';
@@ -333,6 +335,12 @@ const getReturn = defineStoreTool({
           : []),
       ],
       structured: { return: record, lines, tracking, ...(personal ? { comments } : {}) },
+      links: adminLinks(call.connection, [
+        ['return', r['entity_id']],
+        // Only when the order itself was read and found inside the limit.
+        ['order', theOrder?.['entity_id']],
+        ['customer', r['customer_id']],
+      ]),
     });
   },
 });
