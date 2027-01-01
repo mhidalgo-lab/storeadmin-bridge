@@ -6,6 +6,8 @@ import { BUILT_IN_PACKS, MAX_CATALOGUE_CHARS } from '@storeadmin-bridge/core';
 import type {
   CredentialRecord,
   GrantRecord,
+  QuotaPatch,
+  QuotaSettings,
   StoreLimitRecord,
   WorkspaceRecord,
 } from '@storeadmin-bridge/storage';
@@ -84,6 +86,26 @@ const onlyQuotas = (body: { readonly quotas?: object | undefined }): boolean =>
   Object.keys(defined(body)).length === 1 &&
   body.quotas !== undefined &&
   Object.keys(defined(body.quotas)).length > 0;
+
+/**
+ * Raising or removing a quota of a workspace is for owners (ADR-0028): an admin would lift their own. What an admin
+ * sends unchanged is not written, or it would undo an owner who just lowered it.
+ */
+function tightened(
+  q: Req,
+  current: QuotaSettings | undefined,
+  patch: QuotaPatch<QuotaSettings>,
+): QuotaPatch<QuotaSettings> {
+  if (q.isOwner) return patch;
+  const changed = Object.entries(patch).filter(([field, value]) => {
+    const had = current?.[field as keyof QuotaSettings];
+    if (value === (had ?? null)) return false;
+    if (had !== undefined && (value === null || value > had))
+      q.requireOwner('raise or remove a quota of a workspace');
+    return true;
+  });
+  return Object.fromEntries(changed);
+}
 
 /** Which store a new workspace is of, and who signs in to it. */
 async function signInFor(
@@ -192,7 +214,7 @@ export function workspaceRoutes(route: Route): void {
           writesExperimental: kept(q, writesExperimental),
           // The same for the loose policy: from an admin it can only mean "as it is".
           writeApproval: writeApproval === 'client' && !q.isOwner ? undefined : writeApproval,
-          quotas: quotas === undefined ? undefined : defined(quotas),
+          quotas: quotas === undefined ? undefined : tightened(q, current.quotas, defined(quotas)),
         }),
         { audit: q.audit(onlyQuotas(sent) ? { action: 'workspace.quotas' } : {}) },
       ),
@@ -228,6 +250,9 @@ export function workspaceRoutes(route: Route): void {
       throw invalid('userId', 'no user has that id');
     // A first grant of one's own is allowed: it is a new one, not a wider one.
     await managedUser(q, body.userId, true);
+    // A quota of one's own grant would lift that of the workspace.
+    if (body.userId === q.actor.user.id && Object.keys(defined(body.quotas ?? {})).length > 0)
+      q.requireOwner('set the quotas of their own access');
     await grantable(q, workspace, body.packs, body.extensions);
     const grant = await q.deps.storage.grants.create(
       {

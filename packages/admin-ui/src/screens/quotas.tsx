@@ -38,8 +38,16 @@ export function QuotaForm(props: {
   readonly csrf: string;
   readonly values: QuotaValues | undefined;
   readonly grant?: { readonly defaults: QuotaValues | undefined } | undefined;
+  /** For an admin on a workspace: a quota that is set can be lowered, not raised or removed. */
+  readonly lowerOnly?: boolean | undefined;
 }) {
+  const ceiling = (field: keyof QuotaValues): number | undefined => {
+    const set = props.values?.[field];
+    return props.lowerOnly === true && typeof set === 'number' ? set : undefined;
+  };
   const hint = (field: keyof QuotaValues): string => {
+    const most = ceiling(field);
+    if (most !== undefined) return `At most ${most}: only an owner can raise or remove it.`;
     if (props.grant === undefined) return 'Leave empty for no quota.';
     const own = props.grant.defaults?.[field];
     return `Leave empty to use the workspace's (${own ?? 'no quota'}), or write unlimited.`;
@@ -53,16 +61,25 @@ export function QuotaForm(props: {
           : 'What this person may use of this workspace.'}{' '}
         Days and months are UTC. Counting starts when a quota is first set.
       </p>
+      {props.lowerOnly === true ? (
+        <p class="hint">
+          Only an owner can raise or remove a quota. You can set one where there is none, or lower one.
+        </p>
+      ) : null}
       <Form action={props.action} csrf={props.csrf} label="Quotas">
-        {(Object.keys(QUOTA_LABELS) as (keyof QuotaValues)[]).map((field) => (
-          <TextField
-            name={field}
-            label={QUOTA_LABELS[field]}
-            maxlength={10}
-            value={props.values?.[field]}
-            hint={hint(field)}
-          />
-        ))}
+        {(Object.keys(QUOTA_LABELS) as (keyof QuotaValues)[]).map((field) => {
+          const most = ceiling(field);
+          return (
+            <TextField
+              name={field}
+              label={QUOTA_LABELS[field]}
+              maxlength={10}
+              value={props.values?.[field]}
+              hint={hint(field)}
+              {...(most === undefined ? {} : { type: 'number' as const, min: 1, max: most, required: true })}
+            />
+          );
+        })}
         <Button>Save quotas</Button>
       </Form>
     </section>

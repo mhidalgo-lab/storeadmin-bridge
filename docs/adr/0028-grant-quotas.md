@@ -35,8 +35,9 @@ its tool runs gets the reservation back; the call stays counted.
 **Bounds.**
 
 - Tool calls are never over the quota.
-- Requests are over it only when a call makes more than it declares: retries and signing in spend the call budget but are not in
-  the cost. The excess of one call is at most `SAB_CALL_BUDGET - cost`.
+- Requests are over it only when a call makes more than it declares: retries and signing in are not in the cost. The excess of
+  one call is at most `SAB_CALL_BUDGET + 1 - cost` where signing in adds one request, and it is a bound for each call: calls that
+  run at the same time add up.
 - A reservation is careful: a call is refused when fewer requests are left than its tool may make.
 - If the settlement is lost (storage fails, or the platform ends the invocation), the reservation stays.
 - A call counts in the day it was admitted.
@@ -45,8 +46,9 @@ its tool runs gets the reservation back; the call stays counted.
 several, the one that resets last. Nothing is sent to the store. At most one audit row for a grant and minute. A set quota that
 cannot be checked refuses the request (`SAB_SERVER_BUSY`, 503).
 
-**Who sets them.** Owners and admins, on workspaces and grants. A quota bounds use and widens no access. An admin cannot change
-their own grant or that of an owner. Changes are audited as `workspace.quotas` and `grant.quotas`.
+**Who sets them.** Owners and admins, on workspaces and grants. Loosening a quota of a workspace (raising or removing it) is for
+owners only: an admin may set one where there is none, and lower one. An admin cannot change their own grant or that of an owner,
+and cannot set quotas while making their own grant. Changes are audited as `workspace.quotas` and `grant.quotas`.
 
 **Surfaces (public contract).**
 

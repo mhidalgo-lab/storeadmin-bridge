@@ -596,7 +596,12 @@ export function workspacePage(props: WorkspaceDetailProps): string {
         </p>
       ) : null}
 
-      <QuotaForm action={`${base}/quotas`} csrf={csrf} values={w.quotas} />
+      <QuotaForm
+        action={`${base}/quotas`}
+        csrf={csrf}
+        values={w.quotas}
+        lowerOnly={props.user.role !== 'owner'}
+      />
       <p>
         <a href={`${base}/usage`}>What each person used</a>
       </p>
