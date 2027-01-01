@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Where a secret may come from: standard input (no echo on a terminal) or named environment variables. Never the
 // command line. The value is handed to the caller and kept nowhere else.
+import { KEYCHAIN_PREFIX } from '@storeadmin-bridge/core';
 import type { Env } from '../config.ts';
 import { UsageError } from './args.ts';
 
@@ -22,6 +23,19 @@ export interface SecretField {
   /** Added to the prefix, when the secret has several values. */
   readonly suffix: string;
 }
+
+/** The secrets of each kind of credential, in the order in which they are asked for. */
+export const SECRET_FIELDS: Readonly<Record<'oauth' | 'bearer' | 'admin' | 'ims', readonly SecretField[]>> = {
+  oauth: [
+    { name: 'consumerKey', label: 'Consumer key', suffix: '_CONSUMER_KEY' },
+    { name: 'consumerSecret', label: 'Consumer secret', suffix: '_CONSUMER_SECRET' },
+    { name: 'accessToken', label: 'Access token', suffix: '_ACCESS_TOKEN' },
+    { name: 'accessTokenSecret', label: 'Access token secret', suffix: '_ACCESS_TOKEN_SECRET' },
+  ],
+  bearer: [{ name: 'token', label: 'Bearer token', suffix: '' }],
+  admin: [{ name: 'password', label: 'Password', suffix: '' }],
+  ims: [{ name: 'clientSecret', label: 'Client secret', suffix: '' }],
+};
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
@@ -120,6 +134,9 @@ export async function readSecrets(
     );
     if (values.some((v) => v === '')) throw new UsageError('A line of standard input was empty.');
   }
+  // A team server has no keychain: a reference stored as the secret would only fail later, at the store.
+  if (values.some((v) => v.startsWith(KEYCHAIN_PREFIX)))
+    throw new UsageError('A value is a keychain reference: give the secret itself.');
   return Object.fromEntries(fields.map((f, i) => [f.name, values[i] as string]));
 }
 

@@ -23,6 +23,9 @@ import { type Config, ConfigError } from '../config.ts';
 /** Come with this package, and are off until a connection names them. */
 export const BUNDLED = ['cronjob-manager', 'magefan-blog', 'mage-os-rma'] as const;
 
+/** Whether a name without a path is one of those. */
+export const isBundled = (id: string): boolean => (BUNDLED as readonly string[]).includes(id);
+
 export interface LoadedExtensions {
   readonly loaded: readonly Extension[];
   /** With the built-in tools. */
@@ -82,7 +85,7 @@ export async function loadExtensions(config: Config): Promise<LoadedExtensions> 
   const registry = builtInRegistry();
   for (const ref of config.extensions) {
     const where = `The extension "${ref.name}"`;
-    if (ref.file === undefined && !(BUNDLED as readonly string[]).includes(ref.name))
+    if (ref.file === undefined && !isBundled(ref.name))
       throw new ConfigError(
         `${where} does not come with this package. These do: ${BUNDLED.join(', ')}. For another one, write the path of its file.`,
       );

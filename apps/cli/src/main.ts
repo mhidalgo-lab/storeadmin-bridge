@@ -7,7 +7,14 @@ import { doctor } from './doctor.ts';
 import { extension } from './extension/index.ts';
 import { login } from './login.ts';
 import { serveCommand } from './serve/index.ts';
-import { CLIENTS, type Client, snippet } from './snippets.ts';
+import {
+  CLIENTS,
+  type Client,
+  REMOTE_PLACEHOLDER_URL,
+  remoteSnippet,
+  snippet,
+  workspaceEndpoint,
+} from './snippets.ts';
 import { startStdio } from './stdio.ts';
 
 export interface Io {
@@ -28,7 +35,13 @@ Usage:
                               Sign in as an admin user whose store asks for a two-factor code
   storeadmin-bridge doctor [connection]
                               Check the connections and permissions, and say what to fix
-  storeadmin-bridge config <client>
+  storeadmin-bridge keychain <store|check|delete> <name>
+                              Keep the secrets of a store in the keychain of this system ("keychain help")
+  storeadmin-bridge doctor --clients
+                              Check the configuration files of the MCP clients on this computer
+  storeadmin-bridge doctor --server <url> [--secret-env NAME | --secret-stdin]
+                              Check a team server
+  storeadmin-bridge config <client> [--remote [<workspace url>]]
                               What to add to an MCP client: ${CLIENTS.join(', ')}
   storeadmin-bridge extension <command>
                               Write, check and test tools for the modules of your store
@@ -37,6 +50,37 @@ Usage:
 
 Settings are environment variables (SAB_*) or a file: docs/reference/configuration.md
 First steps: docs/guide/getting-started.md`;
+
+/** Takes no secret and no token: snippets hold placeholders. */
+function configCommand(args: readonly string[], io: Io): number {
+  const [client, flag, url, ...extra] = args;
+  if (
+    !(CLIENTS as readonly string[]).includes(client ?? '') ||
+    (flag !== undefined && flag !== '--remote') ||
+    extra.length > 0
+  ) {
+    io.err(
+      `Name one of these clients: ${CLIENTS.join(', ')}. For a team server add --remote [<workspace url>].`,
+    );
+    return 2;
+  }
+  if (flag === undefined) {
+    io.out(snippet(client as Client));
+    return 0;
+  }
+  const endpoint = workspaceEndpoint(url ?? REMOTE_PLACEHOLDER_URL);
+  if (endpoint === undefined) {
+    // The value is not repeated: it may hold a token pasted by mistake.
+    io.err(
+      'The workspace address is https://<server>/w/<workspace>/mcp (http only for this machine), without credentials or a query.',
+    );
+    return 2;
+  }
+  const remote = remoteSnippet(client as Client, endpoint);
+  io.out(remote.code);
+  io.err(remote.where);
+  return 0;
+}
 
 /** Exit code, or 'serving' while the stdio server runs. */
 export async function main(
@@ -62,20 +106,24 @@ export async function main(
     case 'login':
       if (argv.length > 2) break;
       return login(argv[1], { env, io });
+    case 'keychain': {
+      const { runKeychain } = await import('./keychain/command.ts');
+      const { Keychain } = await import('./keychain/keychain.ts');
+      const { out, err } = io;
+      return runKeychain(argv.slice(1), { env, out, err, stdin: io.stdin ?? process.stdin }, new Keychain());
+    }
     case 'doctor':
+      if (argv.slice(1).some((a) => a.startsWith('--'))) {
+        const { runDoctorChecks } = await import('./checks/command.ts');
+        const { out, err } = io;
+        return runDoctorChecks(argv.slice(1), { env, out, err, stdin: io.stdin ?? process.stdin });
+      }
       if (argv.length > 2) break;
       return doctor(argv[1], { env, io });
     case 'extension':
       return extension(argv.slice(1), { env, io });
-    case 'config': {
-      const client = argv[1] as Client;
-      if (argv.length > 2 || !CLIENTS.includes(client)) {
-        io.err(`Name one of these clients: ${CLIENTS.join(', ')}.`);
-        return 2;
-      }
-      io.out(snippet(client));
-      return 0;
-    }
+    case 'config':
+      return configCommand(argv.slice(1), io);
     case 'version':
     case '--version':
     case '-v':

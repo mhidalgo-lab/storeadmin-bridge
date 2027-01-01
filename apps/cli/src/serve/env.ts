@@ -10,7 +10,12 @@ import {
   parseIdentityConfig,
   parseOAuthConfig,
 } from '@storeadmin-bridge/auth';
-import { DEFAULT_CONCURRENCY, DEFAULT_LIMITS, MAX_CONCURRENCY } from '@storeadmin-bridge/core';
+import {
+  DEFAULT_CONCURRENCY,
+  DEFAULT_LIMITS,
+  KEYCHAIN_PREFIX,
+  MAX_CONCURRENCY,
+} from '@storeadmin-bridge/core';
 import {
   type AppConfig,
   DEFAULT_MAX_REQUEST_BYTES,
@@ -127,6 +132,11 @@ export function parseServeEnv(env: Env): ServeConfig {
   if (unknown.length > 0)
     throw new ConfigError(
       `Unknown setting: ${unknown.join(', ')}. Valid for serve: ${SERVE_ENV_KEYS.join(', ')}.`,
+    );
+  const referring = SERVE_ENV_KEYS.filter((k) => env[k]?.trim().startsWith(KEYCHAIN_PREFIX));
+  if (referring.length > 0)
+    throw new ConfigError(
+      `${referring.join(', ')}: a team server does not read the keychain of a system. Give the value itself, from the secret store of your host.`,
     );
   const database = env['SAB_DATABASE'];
   if (!present(database))

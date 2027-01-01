@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// `storeadmin-bridge doctor [connection]`: tries each store the way the tools would and says what to fix. It only reads,
-// and shows no data of the store.
+// `storeadmin-bridge doctor [connection]`: tries each store the way the tools would and says what to fix, and why a tool
+// is not offered. It only reads, and shows no data of the store.
 import {
   ACCESS,
   type Access,
@@ -18,7 +18,7 @@ import {
   WRITE_ACCESS,
   writesTo,
 } from '@storeadmin-bridge/core';
-import { type Config, ConfigError, type Env, loadConfig } from './config.ts';
+import { type Config, ConfigError, DEPRECATED_SETTINGS, type Env, loadConfig } from './config.ts';
 import { type LoadedExtensions, loadExtensions } from './extension/load.ts';
 import { probeExtension } from './extension/probe.ts';
 import type { Io } from './main.ts';
@@ -46,9 +46,46 @@ export interface DoctorDeps {
   readonly env: Env;
   readonly io: Io;
   readonly fetch?: FetchLike;
+  /** The version of Node that runs this. */
+  readonly node?: string;
 }
 
-export async function doctor(name: string | undefined, { env, io, fetch }: DoctorDeps): Promise<number> {
+/** The oldest Node that the package supports (`engines` in its package.json). */
+export const MIN_NODE = 24;
+
+/** What is about the whole configuration, not about one store. */
+function general(config: Config, extensions: LoadedExtensions, env: Env, node: string, say: Say): void {
+  if (Number(node.split('.')[0]) < MIN_NODE)
+    say('note', `This is Node ${node}, and the package needs ${MIN_NODE} or newer.`);
+  for (const d of DEPRECATED_SETTINGS)
+    if (env[d.name] !== undefined) say('note', `${d.name} is deprecated: use ${d.instead}.`);
+  const empty = Object.keys(env).filter((k) => k.startsWith('SAB_') && env[k]?.trim() === '');
+  if (empty.length > 0) say('note', `Set but empty, so they count as not set: ${empty.join(', ')}.`);
+  if (!config.connections.some((c) => c.writes !== undefined)) {
+    const idle = ['SAB_WRITE_LIMIT', 'SAB_WRITE_PRICE_CHANGE_PCT'].filter((k) => env[k]?.trim());
+    if (idle.length > 0) say('note', `Without effect while changes are off: ${idle.join(', ')}.`);
+  }
+  for (const { where, name } of config.fromKeychain)
+    say('ok', `${where} comes from the keychain item "${name}".`);
+  const unused = extensions.loaded
+    .map((e) => e.manifest.id)
+    .filter((id) => !extensions.switched.connections.some((c) => c.extensions?.includes(id)));
+  if (unused.length > 0)
+    say(
+      'note',
+      `Extensions that no connection turns on, so their tools are not offered: ${unused.join(', ')}.`,
+    );
+}
+
+const line =
+  (out: (text: string) => void): Say =>
+  (mark, text) =>
+    out(`  ${mark.padEnd(8)}${text}`);
+
+export async function doctor(
+  name: string | undefined,
+  { env, io, fetch, node = process.versions.node }: DoctorDeps,
+): Promise<number> {
   let config: Config;
   try {
     config = loadConfig(env);
@@ -80,15 +117,25 @@ export async function doctor(name: string | undefined, { env, io, fetch }: Docto
     ...(fetch ? { fetch } : {}),
   });
   let problems = 0;
+  general(config, extensions, env, node, line(io.out));
   // With the extensions that the environment turns on for all of them.
   const switched = extensions.switched.connections.filter((c) => wanted.some((w) => w.name === c.name));
   for (const connection of switched) {
     io.out(`${connection.name}: ${connection.url}, ${signInOf(connection)}`);
     const say: Say = (mark, text) => {
       if (mark === 'problem') problems++;
-      io.out(`  ${mark.padEnd(8)}${text}`);
+      line(io.out)(mark, text);
     };
     if (!(await examine(host, connection, say))) continue;
+    const costly = extensions.registry
+      .select()
+      .filter((t) => t.cost > config.limits.callBudget && host.toolset.packOn(t.pack, connection))
+      .map((t) => t.name);
+    if (costly.length > 0)
+      say(
+        'note',
+        `Tools not offered because one call of them may need more than SAB_CALL_BUDGET (${config.limits.callBudget}) requests: ${costly.join(', ')}.`,
+      );
     for (const e of extensions.loaded)
       if (connection.extensions?.includes(e.manifest.id)) await probeExtension(host, connection, e, say);
   }
@@ -151,6 +198,20 @@ async function examine(host: Host, connection: Connection, say: Say): Promise<bo
     }
   }
   if (writesTo(connection)) aboutWrites(host, connection, profile, say);
+  else
+    say(
+      'note',
+      'Changes are off, so no tool that changes something is offered. To allow them, set SAB_WRITES (or writes of the connection) and name the packs.',
+    );
+  for (const e of host.toolset.extensions(connection)) {
+    if (e.unavailable.length > 0)
+      say('note', `${e.id}: not offered for this store: ${e.unavailable.join(', ')}. ${e.reason ?? ''}`);
+    if (e.writes === 'off' && writesTo(connection))
+      say(
+        'note',
+        `${e.id}: its tools that change something are off. Name it in SAB_WRITE_EXTENSIONS or in write_extensions of the connection.`,
+      );
+  }
   const ofExtensions = new Set(host.toolset.extensions(connection).flatMap((e) => e.unavailable));
   const off = host.toolset.unavailable(connection).filter((t) => !ofExtensions.has(t));
   if (off.length > 0) say('note', `Tools not offered for this store: ${off.join(', ')}.`);
