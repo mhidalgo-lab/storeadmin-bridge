@@ -54,7 +54,15 @@ import type { Live } from '../panel/frame.ts';
 import { html, redirect, safeReturn } from '../panel/http.ts';
 import type { OAuthApp, OAuthContext, OAuthKit } from './context.ts';
 import { isFormType, withQuery } from './http.ts';
-import { type Client, clientOf, OAUTH_LIMITS, overLimit, recordRefusal, WINDOWS } from './limits.ts';
+import {
+  type Client,
+  clientOf,
+  OAUTH_LIMITS,
+  overLimit,
+  overOpenLimit,
+  recordRefusal,
+  WINDOWS,
+} from './limits.ts';
 import { OAuthAudit, selfRegistrationOn } from './settings.ts';
 
 const MAX_FORM_BYTES = 8192;
@@ -182,12 +190,19 @@ export function mountAuthorize(app: OAuthApp, kit: OAuthKit): void {
     requestId: string,
     now: number,
   ): Promise<Response | undefined> {
-    const subjects: [string, string][] = [];
-    if (client.bucket !== undefined || live === undefined)
-      subjects.push(['oa-az-addr', client.bucket ?? 'none']);
-    if (live !== undefined) subjects.push(['oa-az-ses', live.session.id]);
-    for (const [ns, value] of subjects) {
-      const wait = await overLimit(deps, ns, value, OAUTH_LIMITS.authorizePerMinute, WINDOWS.minute, now);
+    const limit = OAUTH_LIMITS.authorizePerMinute;
+    const waits = [
+      async () =>
+        client.bucket !== undefined || live === undefined
+          ? overOpenLimit(kit, 'oa-az-addr', client.bucket ?? 'none', limit, WINDOWS.minute)
+          : undefined,
+      async () =>
+        live === undefined
+          ? undefined
+          : overLimit(deps, 'oa-az-ses', live.session.id, limit, WINDOWS.minute, now),
+    ];
+    for (const over of waits) {
+      const wait = await over();
       if (wait === undefined) continue;
       await recordRefusal(kit, 'rate_limited_authorize', client, requestId);
       return slowDown(wait, live);

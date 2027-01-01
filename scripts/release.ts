@@ -24,12 +24,12 @@ function expectedFiles(): Map<string, string> {
   for (const p of server.packages) p.version = version;
   const plugin = 'plugins/storeadmin-bridge/';
   const manifest = `${plugin}.claude-plugin/plugin.json`;
-  const mcp = `${plugin}.mcp.json`;
+  const launcher = `${plugin}launch.mjs`;
   const versionFile = 'packages/core/src/version.ts';
   return new Map([
     ['server.json', `${JSON.stringify(server, null, 2)}\n`],
     [manifest, read(manifest).replace(/"version": "[^"]*"/, `"version": "${version}"`)],
-    [mcp, read(mcp).replace(/storeadmin-bridge@[^"]*/, `storeadmin-bridge@${version}`)],
+    [launcher, read(launcher).replace(/storeadmin-bridge@[^']*/, `storeadmin-bridge@${version}`)],
     [versionFile, read(versionFile).replace(/VERSION = '[^']*'/, `VERSION = '${version}'`)],
   ]);
 }

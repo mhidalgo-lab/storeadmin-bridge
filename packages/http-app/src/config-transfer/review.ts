@@ -52,6 +52,13 @@ const toolLines = (tools: readonly ToolView[]): string[] =>
           t.personalData.length === 0 ? '' : `; customer data: ${list(t.personalData)}`
         }; store scope ${t.storeScope}`
       : `tool ${t.name}: CHANGES the store: ${describeWrite(t.write)}`,
+    ...(t.write === undefined || t.fields.length === 0
+      ? []
+      : [
+          `  reads and may show: ${list(t.fields)}${
+            t.personalData.length === 0 ? '' : `; customer data: ${list(t.personalData)}`
+          }`,
+        ]),
     `  title: ${t.title}`,
     `  the model reads: ${t.description}`,
     ...t.arguments.map(argumentLine),
@@ -134,6 +141,7 @@ export function changeLines(from: Reviewed, to: Reviewed): string[] {
   const line = (title: string, items: readonly string[]) =>
     items.length === 0 ? [] : [`${title}: ${list(items)}`];
   return [
+    ...line('changed of the extension itself', d.extension ?? []),
     ...line('tools added', d.tools.added),
     ...line('tools removed', d.tools.removed),
     ...d.tools.changed.map((t) => `tool ${t.name} changed: ${list(t.what)}`),
@@ -159,7 +167,11 @@ export function risks(
   // A warning that was there counts again when the tool now asks something else: the same field names from another
   // path are other data.
   const asks = (what: string) => d.tools.changed.filter((c) => c.what.includes(what)).map((c) => c.name);
-  const moved = new Set([...asks('request'), ...asks('what it changes')]);
+  const moved = new Set([
+    ...asks('request'),
+    ...asks('what it changes'),
+    ...asks('what it reads before the change'),
+  ]);
   const labels = asks('labels').length > 0;
   const again = (w: string): boolean => {
     const tool = /^tools\.([^:]+):/.exec(w)?.[1];

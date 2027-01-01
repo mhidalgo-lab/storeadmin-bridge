@@ -160,7 +160,7 @@ name one.
 |---|---|---|
 | `SAB_CALL_BUDGET` | Most requests to a store in one tool call, 1 to 100 | 20 |
 | `SAB_CONCURRENCY` | Most requests to a store at the same time, 1 to 25. | 3 |
-| `SAB_LOG_LEVEL` | `debug`, `info`, `warn` or `error` | `info` |
+| `SAB_LOG_LEVEL` | `debug`, `info`, `warn` or `error`. With stdio the record of changes is always written | `info` |
 | `SAB_CACHE` | `true` keeps answers that [change rarely](#query-cache) for a few minutes | `false` |
 | `SAB_TASKS` | `true` offers [MCP Tasks](#mcp-tasks-experimental) (experimental) | `false` |
 | `SAB_STATE_DIR` | Folder for logins made by hand, and for what is known about each store | `~/.local/state/storeadmin-bridge`, or `%LOCALAPPDATA%` on Windows |

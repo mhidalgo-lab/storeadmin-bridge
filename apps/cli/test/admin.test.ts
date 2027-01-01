@@ -583,3 +583,26 @@ it('says that an answer is too large, not that the server is away', async () => 
     message: expect.stringContaining('larger than this command reads (8 MiB)'),
   });
 });
+
+it.each([
+  [
+    'a proxy that would read it',
+    {
+      SAB_ADMIN_URL: 'http://localhost:8787',
+      NODE_USE_ENV_PROXY: '1',
+      HTTP_PROXY: 'http://proxy.example.com',
+    },
+    /NO_PROXY/,
+  ],
+  [
+    'certificate checks that are off',
+    { SAB_ADMIN_URL: 'https://bridge.example.com', NODE_TLS_REJECT_UNAUTHORIZED: '0' },
+    /certificate checks off/,
+  ],
+])('does not send the admin token with %s', (_what, env, message) => {
+  const SAB_ADMIN_TOKEN = `saba_${'a'.repeat(43)}`;
+  expect(() => openRemote({ ...env, SAB_ADMIN_TOKEN })).toThrow(message);
+  expect(() =>
+    openRemote({ ...env, SAB_ADMIN_TOKEN, NO_PROXY: 'localhost', NODE_TLS_REJECT_UNAUTHORIZED: '1' }),
+  ).not.toThrow();
+});

@@ -98,6 +98,18 @@ describe('generate_coupons', () => {
     expect(s.logs.join()).not.toContain('CANARY');
   });
 
+  it('does not say that nothing changed when the store stops half way', async () => {
+    const shop = couponShop();
+    const s = await writeSetup({
+      tools,
+      store: (r) => (r.path.endsWith('/coupons/generate') ? [400, { message: 'Stopped.' }] : shop.store(r)),
+    });
+    const r = await s.call({ rule_id: 6, quantity: 3 }, 'generate_coupons');
+    expect(r.text).toMatch(/^SAB_WRITE_OUTCOME_UNKNOWN/);
+    expect(r.text).not.toContain('Nothing changed');
+    expect(s.writes()).toHaveLength(1);
+  });
+
   it.each([
     [{ rule_id: 4, quantity: 1 }, /create_coupon/],
     [{ rule_id: 1, quantity: 1 }, /takes no coupon/],

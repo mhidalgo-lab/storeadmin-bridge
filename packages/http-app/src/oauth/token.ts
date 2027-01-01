@@ -28,7 +28,7 @@ import {
   type Client,
   clientOf,
   OAUTH_LIMITS,
-  overLimit,
+  overOpenLimit,
   recordFailure,
   recordRefusal,
   WINDOWS,
@@ -118,13 +118,12 @@ export function mountToken(app: OAuthApp, kit: OAuthKit): void {
         const blocked = await services.failures.blocked(v.address);
         if (blocked !== undefined) return tooMany(Number(blocked.headers.get('retry-after') ?? 60));
         if (v.bucket !== undefined) {
-          const wait = await overLimit(
-            deps,
+          const wait = await overOpenLimit(
+            kit,
             byPage ? 'oa-tok-addr-web' : 'oa-tok-addr',
             v.bucket,
             OAUTH_LIMITS.tokenPerAddressPerMinute,
             WINDOWS.minute,
-            v.now,
           );
           if (wait !== undefined) {
             await recordRefusal(kit, 'rate_limited_address', v, requestId);
@@ -187,14 +186,13 @@ export function mountToken(app: OAuthApp, kit: OAuthKit): void {
       return (ours ? declined : guessed)(v, 'invalid_client', basic);
     }
     const { client } = check;
-    const wait = await overLimit(
-      deps,
+    const wait = await overOpenLimit(
+      kit,
       v.byPage ? 'oa-tok-cli-web' : 'oa-tok-cli',
       // Without an address, by what was presented: a client id is public, and one count would lock out all its users.
       `${client.id}|${v.bucket ?? (presented === undefined ? '' : await hashToken(presented))}`,
       OAUTH_LIMITS.tokenPerClientPerMinute,
       WINDOWS.minute,
-      v.now,
     );
     if (wait === undefined) return client;
     await recordRefusal(kit, 'rate_limited_client', v, v.requestId);

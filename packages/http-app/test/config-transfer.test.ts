@@ -657,7 +657,8 @@ tools:
     title: mark41
     description: mark42 changes one record of the shop, after a person approves it.
     operation: mark20
-    fields: [mark22]
+    fields: [mark22, mark46]
+    personalData: [mark46]
     storeScope: hidden
     write:
       scope: all
@@ -684,7 +685,7 @@ lookups:
 
   it('of a manifest is in the plan that installs it, and in the one that only switches it on', async () => {
     const { file } = await fileWith(SHAPED);
-    expect(marksOf(SHAPED)).toHaveLength(45);
+    expect(marksOf(SHAPED)).toHaveLength(46);
     const t = await server();
     const shown = await dry(t, file);
     expect(shown.status, shown.text).toBe(200);
@@ -697,7 +698,7 @@ lookups:
 
   it('of the version a workspace moves to is in the plan', async () => {
     const later = SHAPED.replace('version: 1.0.0', 'version: 1.1.0')
-      .replace('description: mark24', 'description: mark46')
+      .replace('description: mark24', 'description: mark48')
       .replace('[mark23, closed]', '[mark23, closed, mark47]');
     const { file } = await fileWith(later);
     const t = await server();

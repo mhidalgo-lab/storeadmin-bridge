@@ -172,6 +172,45 @@ describe('an extension of a workspace', () => {
     expect((await t.storage.workspaceExtensions.list(s.p.workspace.id))[0]?.digest).toBe(one);
   });
 
+  it('says what changes around a tool: what it needs, and what is read before a change', async () => {
+    const s = await setup();
+    const manifest = (version: string, head = '', answer = '') => `apiVersion: storeadmin-bridge/v1
+id: demo
+version: ${version}
+title: Demo, unofficial
+${head}operations:
+  read:
+    rest: GET /V1/demo/{id}
+    params: { id: { type: integer } }
+${answer}  close:
+    rest: PUT /V1/demo/{id}/close
+    params: { id: { type: integer } }
+    body: { note.text: { type: string } }
+tools:
+  close:
+    title: Close demo
+    description: Close one demo record of the store, named by its id.
+    operation: close
+    fields: [status]
+    storeScope: hidden
+    write: { scope: all, before: read }
+`;
+    const one = await s.install(manifest('1.0.0'));
+    const two = await s.install(
+      manifest(
+        '2.0.0',
+        'requires: { modules: [Vendor_Other] }\nplatforms: [self-managed]\n',
+        '    answer: { error: failed_reason }\n',
+      ),
+    );
+    expect((await s.set(one, null, 'demo')).status).toBe(200);
+    const diff = (
+      await t.api(t.admin, 'GET', `${s.on.replace('acme-warranty', 'demo')}/preview?digest=${two}`)
+    ).body;
+    expect(diff.extension).toEqual(['requires', 'platforms']);
+    expect(diff.tools.changed).toEqual([{ name: 'demo_close', what: ['what it reads before the change'] }]);
+  });
+
   it('shows the changes of another version apart, and marks them', async () => {
     const s = await setup();
     const one = await s.install(CLAIMS);

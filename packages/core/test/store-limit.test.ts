@@ -99,6 +99,20 @@ describe('every built-in tool, for a person limited to one website', () => {
     expect(everything(await t.call('get_product', { sku: 'MUG-1' }))).toMatch(OUTSIDE);
   });
 
+  it('does not learn from a search that a product is also in a category of another website', async () => {
+    // MUG-1 is visible, and is in 2091, which is not.
+    const open = await connectShop({ shop: twoSites() });
+    expect((await open.call('search_products', { category_id: 2091 })).text).toContain('MUG-1');
+    const t = await limited();
+    const same = (r: ShopResult) => r.text.replace(/id="[0-9a-f]+"/g, '');
+    for (const tool of ['search_products', 'report_catalog_quality']) {
+      const hidden = await t.call(tool, { category_id: 2091 });
+      expect(hidden.text, tool).not.toContain('MUG-1');
+      expect(same(hidden), tool).toBe(same(await t.call(tool, { category_id: 777_777 })));
+    }
+    expect((await t.call('search_products', { category_id: 3 })).text).toContain('MUG-1');
+  });
+
   describe.each([
     ['a store that keeps to its filters', undefined],
     ['a store that ignores every filter', ignoring],
