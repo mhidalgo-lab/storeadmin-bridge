@@ -13,6 +13,7 @@
       "@storeadmin-bridge/storage": ["../../packages/storage/src/index.ts"],
       "@storeadmin-bridge/storage-sqlite": ["../../packages/storage-sqlite/src/index.ts"],
       "@storeadmin-bridge/admin-ui": ["../../packages/admin-ui/src/index.ts"],
+      "@storeadmin-bridge/admin-ui/snippets": ["../../packages/admin-ui/src/snippets.ts"],
       "@storeadmin-bridge/auth": ["../../packages/auth/src/index.ts"],
       "@storeadmin-bridge/http-app": ["../../packages/http-app/src/index.ts"]
     }
