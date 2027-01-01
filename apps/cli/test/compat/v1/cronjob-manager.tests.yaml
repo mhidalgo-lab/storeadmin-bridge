@@ -1,0 +1,72 @@
+# Cases for `storeadmin-bridge extension test cronjob-manager`. All data is invented.
+cases:
+  - name: finds runs that failed, with the text of the error where customer data is allowed
+    tool: search_schedules
+    customer_data: true
+    args: { status: [error], job_code_contains: demo }
+    answers:
+      schedules:
+        items:
+          - schedule_id: 7
+            job_code: demo_catalog_export
+            status: error
+            messages: The export folder is full.
+            created_at: '2026-01-10 03:00:00'
+            scheduled_at: '2026-01-10 03:05:00'
+            executed_at: '2026-01-10 03:05:02'
+            finished_at: '2026-01-10 03:05:09'
+        total_count: 1
+    expect: { rows: 1, shows: [demo_catalog_export, The export folder is full.] }
+
+  - name: hides the text of an error elsewhere
+    tool: search_schedules
+    answers:
+      schedules:
+        items: [{ schedule_id: 7, job_code: demo_mail, status: error, messages: No mailbox ada@example.com }]
+        total_count: 1
+    expect: { rows: 1, shows: [demo_mail, Customer data is hidden], hides: [ada@example.com] }
+
+  - name: a planned run has no times yet
+    tool: search_schedules
+    answers:
+      schedules:
+        items:
+          - { schedule_id: 8, job_code: demo_cleanup, status: pending, scheduled_at: '2026-01-11 03:00:00' }
+        total_count: 1
+    expect: { rows: 1, shows: [pending] }
+
+  - name: says when the credential may not read the runs
+    tool: search_schedules
+    answers:
+      schedules:
+        http_status: 401
+        body: { message: "The consumer isn't authorized to access %resources." }
+    expect: { error: SAB_UPSTREAM_FORBIDDEN }
+
+  - name: lists the jobs of every cron group
+    tool: list_jobs
+    # A list with one object for each cron group, keyed by job code.
+    answers:
+      jobs:
+        - demo_cleanup:
+            name: demo_cleanup
+            instance: Acme\Demo\Cron\Cleanup
+            method: execute
+            schedule: 0 3 * * *
+          demo_catalog_export:
+            name: demo_catalog_export
+            instance: Acme\Demo\Cron\Export
+            method: run
+            config_path: demo/export/schedule
+        - demo_indexer:
+            name: demo_indexer
+            instance: Acme\Demo\Cron\Reindex
+            method: execute
+            schedule: '*/5 * * * *'
+    expect: { rows: 3, shows: [demo_cleanup, demo_indexer, demo/export/schedule] }
+
+  - name: says when the store has no such endpoint
+    tool: list_jobs
+    answers:
+      jobs: { http_status: 404, body: { message: Request does not match any route. } }
+    expect: { error: SAB_NOT_SUPPORTED }

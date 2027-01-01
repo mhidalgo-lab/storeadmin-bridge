@@ -13,6 +13,9 @@ import { ConfigError, type Env, present } from '../config.ts';
 import { proxied } from '../proxy.ts';
 import type { Runtime } from '../serve/boot.ts';
 
+/** What says where a remote server is. */
+export const ADMIN_ENV_KEYS = ['SAB_ADMIN_URL', 'SAB_ADMIN_TOKEN'] as const;
+
 export interface ApiReply {
   readonly status: number;
   readonly json: unknown;

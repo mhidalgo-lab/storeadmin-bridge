@@ -1,0 +1,75 @@
+# Invented answers for `extension test examples/out-of-stock/extension.ts --run-code`. No store is needed.
+cases:
+  - name: only the products without stock are listed
+    tool: list_products
+    args: { category_id: 3 }
+    answers:
+      products:
+        items:
+          - { sku: MUG-1, name: Mug }
+          - { sku: TEE-1, name: Shirt }
+          - { sku: CAP-1, name: Cap }
+        total_count: 3
+      source_items:
+        items:
+          - { sku: MUG-1, quantity: 4, status: 1 }
+          - { sku: TEE-1, quantity: 0, status: 1 }
+          - { sku: CAP-1, quantity: 9, status: 0 }
+        total_count: 3
+    expect:
+      rows: 2
+      shows: ['2 of 3 enabled products on page 1 have no quantity', TEE-1, CAP-1]
+      hides: [MUG-1]
+
+  - name: a category without products
+    tool: list_products
+    args: { category_id: 9 }
+    answers:
+      products: { items: null, total_count: 0 }
+    expect:
+      rows: 0
+
+  - name: a product without stock is disabled
+    tool: disable_product
+    args: { sku: TEE-1 }
+    answers:
+      products: { items: [{ sku: TEE-1, name: Shirt, status: 1, type_id: simple }], total_count: 1 }
+      source_items: { items: [{ sku: TEE-1, quantity: 0, status: 1 }], total_count: 1 }
+      save_product: { sku: TEE-1 }
+    expect:
+      shows:
+        - 'product.status: 1 -> 2'
+        - 'Quantity in sources marked in stock (from the extension): 0'
+        - 'Quantity in sources marked out of stock (from the extension): 0'
+      request:
+        method: PUT
+        path: /V1/products/TEE-1
+        scope: all
+        body: { product: { sku: TEE-1, status: 2 } }
+
+  - name: a product with stock is left alone
+    tool: disable_product
+    args: { sku: MUG-1 }
+    answers:
+      products: { items: [{ sku: MUG-1, name: Mug, status: 1, type_id: simple }], total_count: 1 }
+      source_items: { items: [{ sku: MUG-1, quantity: 4, status: 1 }], total_count: 1 }
+    expect:
+      error: SAB_INPUT_INVALID
+      shows: ['This product has 4 in sources marked in stock']
+
+  - name: units in a source marked out of stock are said
+    tool: disable_product
+    args: { sku: CAP-1 }
+    answers:
+      products: { items: [{ sku: CAP-1, name: Cap, status: 1, type_id: simple }], total_count: 1 }
+      source_items: { items: [{ sku: CAP-1, quantity: 9, status: 0 }], total_count: 1 }
+      save_product: { sku: CAP-1 }
+    expect:
+      shows:
+        - 'Quantity in sources marked in stock (from the extension): 0'
+        - 'Quantity in sources marked out of stock (from the extension): 9'
+      request:
+        method: PUT
+        path: /V1/products/CAP-1
+        scope: all
+        body: { product: { sku: CAP-1, status: 2 } }

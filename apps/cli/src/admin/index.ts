@@ -13,7 +13,14 @@ import { ConfigError, type Env, present } from '../config.ts';
 import type { Io } from '../main.ts';
 import { openRuntime, type Runtime } from '../serve/boot.ts';
 import { parseServeEnv, SERVE_ENV_KEYS } from '../serve/env.ts';
-import { type Parsed, parseFlags, rejectSecretFlags, SECRET_HELP, UsageError } from './args.ts';
+import {
+  type FlagSpec,
+  type Parsed,
+  parseFlags,
+  rejectSecretFlags,
+  SECRET_HELP,
+  UsageError,
+} from './args.ts';
 import { COMMANDS, type Command } from './commands.ts';
 import { oneLine } from './output.ts';
 import type { TtyLike } from './secret.ts';
@@ -23,6 +30,13 @@ export interface AdminDeps {
   readonly env: Env;
   readonly io: Io;
 }
+
+/** The options of the commands that run on this machine only: part of the public contract (ADR-0033). */
+export const LOCAL_COMMAND_FLAGS = {
+  init: { name: 'string', email: 'string', 'token-only': 'boolean' },
+  'key generate': { version: 'number' },
+  'key rotate': {},
+} as const satisfies Readonly<Record<string, FlagSpec>>;
 
 const LOCAL_COMMANDS = [
   'init --name <name> --email <email> [--token-only]   Make the first owner and print their admin token',
@@ -77,7 +91,7 @@ function target(args: Parsed, env: Env): 'local' | 'remote' {
 }
 
 async function init(argv: readonly string[], { env, io }: AdminDeps): Promise<number> {
-  const args = parseFlags(argv, { name: 'string', email: 'string', 'token-only': 'boolean' });
+  const args = parseFlags(argv, LOCAL_COMMAND_FLAGS.init);
   const { name, email } = args.flags as { name?: string; email?: string };
   if (name === undefined || email === undefined || args.positionals.length > 0 || args.flags['remote'])
     throw new UsageError('Usage: storeadmin-bridge admin init --name <name> --email <email> [--token-only]');
@@ -100,7 +114,7 @@ async function init(argv: readonly string[], { env, io }: AdminDeps): Promise<nu
 }
 
 async function key(argv: readonly string[], { env, io }: AdminDeps): Promise<number> {
-  const args = parseFlags(argv, { version: 'number' });
+  const args = parseFlags(argv, LOCAL_COMMAND_FLAGS['key generate']);
   const [what, ...rest] = args.positionals;
   const version = args.flags['version'] as number | undefined;
   if (rest.length === 0 && what === 'generate') {

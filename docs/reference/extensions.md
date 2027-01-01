@@ -7,6 +7,11 @@ The reference for `storeadmin-bridge/v1` (ADR-0014). To turn one on: [configurat
 [returns](../../extensions/mage-os-rma/extension.yaml). For completion in an editor, use
 [the JSON Schema](extension.schema.json); `parseManifest` also checks how the parts fit together.
 
+What you can rely on from 1.0.0: a `v1` manifest that is accepted stays accepted for the whole major, with the same digest, tool
+names, arguments and meaning, except where a security fix must refuse it. A newer key is refused by an older server. A new
+built-in pack with the same name as your id, or a tool list past 60,000 characters, can still stop it from being used.
+[The promise in full](../adr/0033-public-contract-and-support.md#extension-formats).
+
 ## Top level
 
 | Key | Meaning |

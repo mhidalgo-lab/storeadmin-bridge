@@ -16,10 +16,14 @@ const USAGE = `Usage:
 
 check and test take a code extension (a .ts or .js file, or a package) only with --run-code, because loading it runs it.`;
 
+/** The subcommands, and the option that two of them take: part of the public contract (ADR-0033). */
+export const EXTENSION_COMMANDS = ['check', 'init', 'test'] as const;
+export const RUN_CODE_FLAG = 'run-code';
+
 export async function extension(argv: readonly string[], deps: ExtensionDeps): Promise<number> {
   const [command, ...given] = argv;
-  const runCode = given.includes('--run-code');
-  const args = given.filter((a) => a !== '--run-code');
+  const runCode = given.includes(`--${RUN_CODE_FLAG}`);
+  const args = given.filter((a) => a !== `--${RUN_CODE_FLAG}`);
   if (command === 'check' && (args.length === 1 || args.length === 2)) return check(args, deps, runCode);
   if (command === 'test') return test(args, deps, runCode);
   if (command === 'init') return init(args, deps);

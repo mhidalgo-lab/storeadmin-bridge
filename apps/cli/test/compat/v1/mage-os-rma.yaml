@@ -1,0 +1,115 @@
+# Returns for the Mage-OS RMA module (unofficial). Written from the module's public source.
+apiVersion: storeadmin-bridge/v1
+id: mage-os-rma
+version: 0.2.0
+title: Returns for Mage-OS RMA (unofficial)
+
+requires:
+  modules: [MageOS_RMA]
+
+operations:
+  search_returns:
+    rest: GET /V1/rma/search
+    search:
+      increment_id: [eq]
+      order_id: [eq]
+      customer_id: [eq]
+      customer_email: [eq]
+      status_id: [eq, in]
+      reason_id: [eq, in]
+      resolution_type_id: [eq, in]
+      store_id: [eq, in]
+      created_at: [gteq, lteq]
+      updated_at: [gteq, lteq]
+    sort: [created_at, updated_at]
+  get_return:
+    rest: GET /V1/rma/increment-id/{incrementId}
+    params: { incrementId: { type: string, argument: return_number } }
+  list_items:
+    rest: GET /V1/rma/{rmaId}/items
+    params: { rmaId: { type: integer, argument: return_id } }
+    search: {}
+  list_comments:
+    rest: GET /V1/rma/{rmaId}/comments
+    params: { rmaId: { type: integer, argument: return_id } }
+    search: { is_visible_to_customer: [eq] }
+    sort: [created_at]
+  # The one change, and what shows which return it is for. Off until the writes of this extension are allowed.
+  return_by_id:
+    rest: GET /V1/rma/{entityId}
+    params: { entityId: { type: integer, argument: return_id } }
+  add_comment:
+    rest: POST /V1/rma/{rmaId}/comments
+    params: { rmaId: { type: integer, argument: return_id } }
+    body:
+      comment.comment: { type: string, argument: comment, maxLength: 2000, description: The text of the comment }
+      comment.is_visible_to_customer:
+        type: boolean
+        argument: visible_to_customer
+        description: Whether the customer can read it. false for an internal note
+      comment.author_type: { value: admin }
+      comment.author_name: { value: Store team }
+  # Only used by the lookups below.
+  statuses: { rest: GET /V1/rma/status/search, search: {} }
+  reasons: { rest: GET /V1/rma/reason/search, search: {} }
+  resolutions: { rest: GET /V1/rma/resolution-type/search, search: {} }
+  conditions: { rest: GET /V1/rma/item-condition/search, search: {} }
+
+# A return holds only ids. A lookup adds the label, from a small list that is read once and cached.
+lookups:
+  status_id: { operation: statuses, key: entity_id, label: label }
+  reason_id: { operation: reasons, key: entity_id, label: label }
+  resolution_type_id: { operation: resolutions, key: entity_id, label: label }
+  condition_id: { operation: conditions, key: entity_id, label: label }
+
+tools:
+  search_returns:
+    title: Search returns
+    description: >-
+      Finds return requests (RMAs) by status, reason, order, customer or date, newest first. Use get_return when the
+      return number is known. Paged.
+    operation: search_returns
+    fields: [entity_id, increment_id, order_id, customer_id, customer_email, customer_name, store_id, status_id,
+      reason_id, resolution_type_id, created_at, updated_at]
+    personalData: [customer_email, customer_name]
+    storeScope: { filter: store_id }
+  get_return:
+    title: Get a return
+    description: >-
+      Shows one return request by its return number. The products are in list_return_items and the conversation is in
+      list_return_comments; both take the entity_id shown here as return_id. Not paged.
+    operation: get_return
+    fields: [entity_id, increment_id, order_id, customer_id, customer_email, customer_name, store_id, status_id,
+      reason_id, resolution_type_id, created_at, updated_at]
+    personalData: [customer_email, customer_name]
+    storeScope: { check: store_id }
+  list_return_items:
+    title: List items of a return
+    description: >-
+      Lists the order lines in one return, with the quantities requested, approved and returned and the item condition.
+      Takes the return's entity_id, not its number. Paged.
+    operation: list_items
+    fields: [entity_id, order_item_id, qty_requested, qty_approved, qty_returned, condition_id]
+    storeScope: hidden        # an item does not say which store it belongs to
+  list_return_comments:
+    title: List comments of a return
+    description: >-
+      Lists the messages between the customer and the store on one return, and internal notes. Takes the return's
+      entity_id, not its number. Paged.
+    operation: list_comments
+    fields: [entity_id, author_type, author_name, comment, is_visible_to_customer, created_at]
+    personalData: [author_name, comment]   # free text can hold anything
+    storeScope: hidden
+  add_return_comment:
+    title: Add a return comment
+    description: >-
+      Adds a comment to one return: an internal note, or a message that the customer can read. Takes the return's
+      entity_id, not its number. To read the comments use list_return_comments.
+    operation: add_comment
+    fields: [increment_id, order_id, status_id]
+    storeScope: hidden
+    write:
+      scope: all
+      before: return_by_id
+      confirm:
+        - { title: The customer can read this comment in their account, when: visible_to_customer }
