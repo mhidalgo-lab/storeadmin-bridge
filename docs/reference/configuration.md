@@ -195,8 +195,12 @@ tool of a code extension gets a task at once, and polls `tasks/get` or calls `ta
 are answered as before, and no change to the store ever runs as a task.
 
 A task and its result are kept in the memory of the process, for 15 minutes at most: they are gone after a restart, and
-with several `serve` processes only the one that runs a task knows it. At most 3 tasks of a person and 8 of a process run
-at once, each for up to 5 minutes. The other limits and who can see a task: [ADR-0030](../adr/0030-mcp-tasks.md). The Worker
+with several `serve` processes only the one that runs a task knows it. When there are too many, the oldest finished one
+is dropped earlier. At most 3 tasks of a person, 6 of a workspace and 8 of a process run at once, each for up to 5
+minutes. Past that, a call is answered in the request as without tasks.
+
+Work that was stopped is recorded as `SAB_CALL_CANCELLED` (cancelled, or the client went away, plain calls on `serve`
+included), `SAB_CALL_STOPPED` (the server stopped it) or `SAB_ACCESS_ENDED`. The other limits and who can see a task: [ADR-0030](../adr/0030-mcp-tasks.md). The Worker
 does not offer tasks and refuses the setting. The API of the SDK behind this is experimental and may change.
 
 ## Links to the Admin

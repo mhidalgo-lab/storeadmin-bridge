@@ -15,7 +15,9 @@ status notifications: there is a `statusMessage` that the client reads by pollin
 ## Decision
 
 **Setting.** `SAB_TASKS` (default false), on stdio and on `serve`. Experimental: the SDK API it uses may change in a
-minor release. With it off, or for a client that does not declare the extension, everything is as before.
+minor release. With it off, or for a client that does not declare the extension, everything is as before. The extension
+is announced to clients of 2026-07-28 only: a 2025 client could not use it. The SDK's own way to say that
+(`markModernOnlyExtension`) is not exported, so each host builds the server of a 2025 request without it.
 
 **The Worker does not offer Tasks** and refuses `SAB_TASKS`. After a response a Worker may run for a short time only,
 then the work is cancelled with no chance to record it, and the next request can reach another isolate.
@@ -43,18 +45,37 @@ UUIDs. Over stdio there is one person and one process.
 **Access during a run.** Every 2 seconds the access behind a running task is read again, by the record of its token, so
 that the hourly end of an app's access token does not stop it. A revoked token, a disabled person or app, a removed
 grant or any change of the digest stops the work, and no result is kept. If access cannot be read for 15 seconds, the
-work stops. It is read once more before a result is kept.
+work stops. It is read once more before a result is kept, up to 4 times half a second apart when the read fails. If all
+fail, the result is not kept, and the task says that the access could not be checked, not that it ended.
 
-**Limits** (constants): 3 running tasks for a person and 8 for a process; 20 unexpired tasks for a person and 100 for a
-process; 5 minutes of work; 15 minutes from the start until the task and its result are gone; 1 MiB for a result, 8 MiB
-for the results of a person and 32 MiB for all. A result over a size limit is replaced by an error. Polling hint 5
-seconds. A cancelled task counts as running until its work has stopped. Over a limit on the number the call answers
-`SAB_RATE_LIMITED` and nothing runs. Call budget, output caps, time limit of code extensions, query cache and the shared
-limits of a credential apply as in a plain call.
+**Access after a run.** Every 15 seconds the access behind finished tasks is read, once for each owner, and the tasks of
+one that lost it are dropped. So a person who is disabled and enabled again, or whose grant changes and changes back,
+does not find the old results. A change that is undone within those 15 seconds, with no request in between, is not seen.
+A read that fails drops nothing: giving a result always takes a request whose access was just checked.
+
+**Limits** (constants): 3 running tasks for a person, 6 for a workspace and 8 for a process; 20 unexpired tasks for a
+person and 100 for a process; 5 minutes of work; 15 minutes from the start until the task and its result are gone; 1 MiB
+for a result, 8 MiB for the results of a person and 32 MiB for all. Polling hint 5 seconds. A result over 1 MiB is
+replaced by an error. A cancelled task counts as running until its work has stopped. Call budget, output caps, time limit
+of code extensions, query cache and the shared limits of a credential apply as in a plain call.
+
+**Finished tasks make room, running ones never.** When a number or size limit of kept tasks is full, the oldest finished
+task is dropped: of the same person for the limits of a person, across their tokens, and of whoever holds the most for
+the limits of the process. So nobody is refused because of finished tasks. A dropped task answers like an expired one.
+
+**No free slot, no task.** When a running limit is reached, the call is answered in the request, as it is without tasks:
+the server decides whether a call becomes a task, and a client that declares the extension takes either answer. Such a
+call has the limits of a plain call, the time of one request on `serve` included. Only a server that is closing refuses.
 
 **Cancel, time limit and shutdown** abort the signal of the call, which stops requests to the store and waits. Work that
 does not end 2 seconds later is recorded without it. Shutdown aborts all tasks at once, because their results would be
 lost with the process, and waits for their records inside the time `serve` already gives itself.
+
+**What is recorded for stopped work.** The abort carries its reason, and the audit log, telemetry and log record it. Three
+error codes are added: `SAB_CALL_CANCELLED` (the client cancelled the task, or went away), `SAB_CALL_STOPPED` (this server
+stopped the call: shutdown, or access it could not check) and `SAB_ACCESS_ENDED`. A time limit stays
+`SAB_UPSTREAM_TIMEOUT`. A plain call whose client goes away on `serve` is recorded as `SAB_CALL_CANCELLED` too, which also
+covers a connection that `serve` closes as it stops. Nobody receives that answer, so no caller sees another text.
 
 **A tool error** is a `completed` task whose result has `isError`. `failed` means the work did not finish.
 
@@ -68,7 +89,9 @@ person and a device, so 3 tasks polled every 5 seconds use 36 of a device's 120.
 - Records are not in the database. That design sealed results there so that any process could answer. Here a result,
   which can hold customer data, never leaves memory, and there is no lease and no `tasks.lost` row. A process that dies
   leaves the `tasks.create` row and no row for the end.
-- The limits on all tasks and on bytes of results are new, because memory holds them.
+- The limits on all tasks, on a workspace and on bytes of results are new, because memory holds them. Finished tasks
+  make room, and a full running limit gives a plain call, not a refusal.
+- Finished results are checked again on a timer.
 - Any change of what the caller can reach drops a finished result, and stops running work too (there, only a removed
   grant or a revoked token stopped it).
 
