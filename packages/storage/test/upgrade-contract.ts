@@ -2,7 +2,7 @@
 // A database in use is brought from the released schema to the next one, on every adapter. Data is invented.
 
 import { describe, expect, it } from 'vitest';
-import { createSqlStorage, MIGRATIONS, SCHEMA_VERSION, type SqlDriver } from '../src/index.ts';
+import { createSqlStorage, MIGRATIONS, SCHEMA_VERSION, type SqlDriver, StorageError } from '../src/index.ts';
 import { mapDbError } from '../src/sql.ts';
 
 /** A database as the release of `version` left it. */
@@ -77,6 +77,19 @@ function before5(s: Awaited<ReturnType<typeof snapshot>>) {
 
 export function describeUpgradeContract(name: string, empty: () => Promise<SqlDriver>): void {
   describe(`upgrade: ${name}`, () => {
+    it('refuses a database from a newer server, and leaves it as it was', async () => {
+      const d = await empty();
+      await released(d, SCHEMA_VERSION);
+      await d.run({
+        sql: 'INSERT INTO schema_migrations (version, applied_at) VALUES (?, 0)',
+        params: [SCHEMA_VERSION + 1],
+      });
+      const s = createSqlStorage(d);
+      await expect(s.migrate()).rejects.toBeInstanceOf(StorageError);
+      expect(await s.schemaVersion()).toBe(SCHEMA_VERSION + 1);
+      await s.close();
+    });
+
     it('step 2 and later lose nothing of a database filled at version 1', async () => {
       const d = await empty();
       const run = (sql: string) => d.run({ sql });
