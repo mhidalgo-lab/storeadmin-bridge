@@ -19,6 +19,11 @@ The server holds an **honest** extension to its rules, so that a mistake cannot 
 
 Code that goes around `store` is outside all of this. Nothing in the server can stop it. Use a manifest when one is enough.
 
+One rule is yours to keep, because the server cannot: **keep nothing between calls**. A module stays loaded, so a variable
+outside the functions is shared by every call. A cache of rows can show one person the customer data or the store that
+another one asked for. Never cache what `plan` reads: it runs again to see whether the store changed, and a remembered
+answer defeats that.
+
 ## 1. Write it
 
 ```sh
@@ -56,6 +61,9 @@ export default defineExtension({
 });
 ```
 
+`npm init` writes `"type": "commonjs"` into `package.json`, and Node then does not load `import` from a `.ts` file. Name the
+file `extension.mts`, or set `"type": "module"`.
+
 Everything except the functions is the **declaration**: the same ideas as a manifest, and checked by the same rules. The types
 give `input` from the declared arguments, and refuse the name of an operation that you did not declare. Every key, and what a
 function gets and returns, is in the [reference](../reference/code-extensions.md).
@@ -78,19 +86,25 @@ come of them. No store is needed. A write is tested the same way.
 
 ## 3. Turn it on
 
-```sh
-SAB_CODE_EXTENSIONS=./extension.ts        # files and package names, separated by commas
-```
-
-or, with `SAB_CONFIG`:
+With `SAB_CONFIG`:
 
 ```yaml
-code_extensions: [./extension.ts]         # paths start at this file
+code_extensions: [./extension.ts]         # files, from the folder of this file, and package names
 connections:
   staging:
     # ...
     extensions: [acme-warranty]           # ids, as for manifests
 ```
+
+Without it, for a single store:
+
+```sh
+SAB_CODE_EXTENSIONS=/full/path/extension.ts     # full paths of files only, separated by commas
+```
+
+The variable takes neither a relative path nor a package name, and `SAB_CONFIG` must be a full path when its file has
+`code_extensions`. Many clients start the server in the folder of the project that is open, and a project you cloned could
+then say which code runs.
 
 The module is loaded once, when the server starts. One that cannot be loaded or used stops the start. Restart after a change.
 `whoami` and `doctor` show that an extension is code. Writes stay off until you allow them, as for a

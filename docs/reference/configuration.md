@@ -15,7 +15,7 @@ start, so a typing mistake is never ignored.
 | `SAB_STORE_VIEW` | Code of the store view to use when a question names none |
 | `SAB_PACKS` | Packs to turn on, separated by commas. Default: the [first table below](#packs). A list replaces it, so name those too |
 | `SAB_EXTENSIONS` | Extensions to turn on, separated by commas: ids of those that come with the package, or full paths of files. A path with a comma needs `SAB_CONFIG`. See [Extensions](#extensions) |
-| `SAB_CODE_EXTENSIONS` | [Code extensions](../guide/code-extensions.md) to load, separated by commas: files, from the working folder, and package names. **Their code runs with all the rights of the server.** Then turned on as the others are; a single store has all of them |
+| `SAB_CODE_EXTENSIONS` | [Code extensions](../guide/code-extensions.md) to load: **full paths** of files, separated by commas. Relative paths and package names go in `code_extensions` of `SAB_CONFIG`, which must then be a full path. **Their code runs with all the rights of the server.** Then turned on as the others are; a single store has all of them |
 | `SAB_CUSTOMER_DATA` | `true` shows personal data of customers. Default `false` |
 | `SAB_PLATFORM` | Not needed: the address says it. `self-managed` or `saas`; a value that does not fit the address stops the start |
 | `SAB_WRITES` | `true` offers the tools that [change something](#changes), from the packs you name. A person approves each change. Default `false` |

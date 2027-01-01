@@ -18,7 +18,7 @@ The digest covers all of this without `version` and without the functions. It ca
 | `title`, `description` | As in a manifest |
 | `input` | The [arguments](#arguments). `{}` for none |
 | `reads` | For each operation the function may read: `fields`, and which are `personalData` |
-| `maxRequests` | The most requests of one call, 0 to 15. At least 1 for a tool that reads |
+| `maxRequests` | The most requests of one call, 0 to 15. At least 1 for a tool that reads, and 2 for one that reads an operation with the id of a store view |
 | `storeScope` | `hidden` (not offered to a person limited to some stores) or `global`. A write is `hidden` |
 | `run(input, store)` | For a tool that reads. Returns a [result](#result) |
 | `write`, `plan(input, store)` | For a tool that [writes](#writes) |
@@ -55,7 +55,8 @@ At most 15. `connection`, `store_view` and `approval_id` belong to the server, a
 - A refused or failed read throws an error with `code`, such as `SAB_NOT_FOUND`. One that the function does not catch reaches
   the person as the server words it.
 
-A call ends after 60 seconds. Any other error of the function is logged, and the person is told that the extension failed.
+A call ends after 60 seconds. Any other error of the function is logged by its kind and place, without its message, which could hold personal data, and
+the person is told that the extension failed. `extension test` shows the message.
 
 ## Result
 
@@ -66,7 +67,11 @@ All keys are optional. All of it is shown as data of the store.
 | `summary` | A text of 2000 characters |
 | `notes` | 20 texts |
 | `record` | Names and values, 100 |
-| `tables` | 5 tables of `{ name, rows, columns? }`: 500 rows, 50 columns. `name` is lowercase and not `record`, `summary`, `messages`, `notes` or `truncated` |
+| `tables` | 5 tables of `{ name, rows, columns? }`: 500 rows, 50 columns. `name` is lowercase |
+
+Make table names and the keys of `record` and rows constants of your code. They are shown inside the envelope, and the keys
+are also in the structured output, so a name taken from the store is text of the store where a model reads it as structure.
+The server's own lines say `table 1`, and the structured output has `tables` as a list of `{ name, rows }`.
 
 A value has 10000 characters at most, and the whole result 200000. The server cuts what is longer than one answer may be. A
 result of another shape fails the call.
@@ -80,7 +85,7 @@ body) and `irreversible`, as in a [manifest](extensions.md#writes), and `shows`:
 
 | Key | Meaning |
 |---|---|
-| `params` | Exactly the parameters in the path |
+| `params` | Exactly the parameters in the path: a text, or for an `integer` a whole number or its digits. Shown as sent |
 | `body` | Only declared keys. Every key that is not `optional` must be there, and a constant with its value |
 | `before` | Present values, by keys of the body that are sent |
 | `shows` | Values for the labels of `write.shows` |
@@ -88,6 +93,12 @@ body) and `irreversible`, as in a [manifest](extensions.md#writes), and `shows`:
 The person sees each parameter and each key by its path with the value that is sent, and the boxes that follow from the body.
 `before` and `shows` are marked as what the code says. The rest is [writes](../guide/writes.md), except that nothing is read
 back after the change.
+
+## Loading
+
+`code_extensions` in the file of `SAB_CONFIG` takes files, from the folder of that file, and package names; that file must
+be named by a full path. `SAB_CODE_EXTENSIONS` takes full paths of files only. A file starts with `./`, `../` or `/`, or
+ends in `.ts`, `.mts`, `.cts`, `.mjs` or `.cjs`. Anything else is a package name, one that ends in `.js` too.
 
 ## Tests file
 
