@@ -46,9 +46,28 @@ its tool runs gets the reservation back; the call stays counted.
 several, the one that resets last. Nothing is sent to the store. At most one audit row for a grant and minute. A set quota that
 cannot be checked refuses the request (`SAB_SERVER_BUSY`, 503).
 
-**Who sets them.** Owners and admins, on workspaces and grants. Loosening a quota of a workspace (raising or removing it) is for
-owners only: an admin may set one where there is none, and lower one. An admin cannot change their own grant or that of an owner,
-and cannot set quotas while making their own grant. Changes are audited as `workspace.quotas` and `grant.quotas`.
+**Who sets them.** Owners and admins. **Loosening any quota is for owners only** (decided 2027-01-01). What counts is what applies
+to a grant, its own value or else that of the workspace, before and after: an admin may set and lower, and is refused what would
+make it higher, unlimited or removed. `unlimited` is refused also where nothing applies yet, as it would outlast a quota set
+later. This holds for a new grant too: a value above the workspace's is refused, and where the workspace has none any number is a
+tightening. For a workspace's own quotas: an admin may set one where there is none and lower one. An admin also cannot change
+their own grant or that of an owner, and cannot set quotas while making their own grant. The check and the write are one step
+(the write holds only while the quotas that were read are still there; otherwise 409), so an owner who lowers meanwhile is not
+undone. Changes are audited as `workspace.quotas` and `grant.quotas`.
+
+**Removing access.** Anyone who may remove a grant still may. A removed grant leaves its own quotas and its id behind (a row of
+`settings`, gone with the person or the workspace), and a grant made again for the same person and workspace **continues where it
+was**: same own quotas, same counts. For an admin, quotas sent with it are a change of those.
+
+**What stays possible**, because the alternative would take ordinary work from admins:
+
+- A new account for the same person (an admin can add people, or erase one and add them again) has its own grant, with the
+  workspace's quota and nothing counted. A quota is for each grant, not for a human being.
+- A value an admin sets that is as high as the workspace's is the grant's own, and stays when an owner later lowers the
+  workspace's.
+- An admin can delete a workspace with its quotas; only an owner can make another, on any credential.
+
+Roles change nothing here: no quota depends on one, and a grant cannot move to another person or workspace.
 
 **Surfaces (public contract).**
 
@@ -73,6 +92,5 @@ the audit row). The derivation counts it for every plan, since any deployment ma
 ## Consequences
 
 - Only calls made while a quota applies are counted.
-- Removing a grant and making it again starts at zero.
 - A person with grants on two workspaces has two quotas, even on one credential.
 - A change approved while quota remained is not sent if the quota is full when the client calls again.

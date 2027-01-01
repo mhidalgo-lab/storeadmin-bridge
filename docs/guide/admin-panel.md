@@ -55,8 +55,8 @@ A new version changes nothing until you move a workspace to it, and the version 
 ### Quotas
 
 On a workspace page, set how many tool calls and requests to the store each person may use in a day and a month; on the page of one
-access, override or lift them. Only an owner can raise or remove a
-quota of a workspace. **Usage** shows what each has used. How they count: [self-hosting](self-hosting.md#quotas).
+access, override or lift them. Only an owner can loosen a
+quota, of a workspace or of a person. **Usage** shows what each has used. How they count: [self-hosting](self-hosting.md#quotas).
 
 ### Changes to the store
 

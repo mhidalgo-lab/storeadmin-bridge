@@ -5,6 +5,7 @@
 import { BUILT_IN_PACKS, MAX_CATALOGUE_CHARS, normaliseAdminUrl } from '@storeadmin-bridge/core';
 import type {
   CredentialRecord,
+  GrantQuotaSettings,
   GrantRecord,
   QuotaPatch,
   QuotaSettings,
@@ -87,24 +88,33 @@ const onlyQuotas = (body: { readonly quotas?: object | undefined }): boolean =>
   body.quotas !== undefined &&
   Object.keys(defined(body.quotas)).length > 0;
 
+/** A quota that is not there, or lifted, is the loosest there is. */
+const level = (quota: number | 'unlimited' | undefined): number =>
+  typeof quota === 'number' ? quota : Number.POSITIVE_INFINITY;
+
 /**
- * Raising or removing a quota of a workspace is for owners (ADR-0028): an admin would lift their own. What an admin
- * sends unchanged is not written, or it would undo an owner who just lowered it.
+ * Loosening a quota is for owners (ADR-0028). What applies is the grant's own value or else the workspace's
+ * (`inherited`); for a workspace's own settings there is nothing to inherit. What an admin sends unchanged is not
+ * written, or it would undo an owner.
  */
-function tightened(
+function tightened<S extends GrantQuotaSettings>(
   q: Req,
-  current: QuotaSettings | undefined,
-  patch: QuotaPatch<QuotaSettings>,
-): QuotaPatch<QuotaSettings> {
+  inherited: QuotaSettings | undefined,
+  own: S | undefined,
+  patch: QuotaPatch<S>,
+): QuotaPatch<S> {
   if (q.isOwner) return patch;
-  const changed = Object.entries(patch).filter(([field, value]) => {
-    const had = current?.[field as keyof QuotaSettings];
+  const changed = Object.entries(patch).filter(([name, value]) => {
+    const field = name as keyof QuotaSettings;
+    const had = own?.[field];
     if (value === (had ?? null)) return false;
-    if (had !== undefined && (value === null || value > had))
-      q.requireOwner('raise or remove a quota of a workspace');
+    const before = level(had ?? inherited?.[field]);
+    const after = level((value as number | 'unlimited' | null) ?? inherited?.[field]);
+    // "unlimited" also where nothing applies yet: it would outlast a quota an owner sets later.
+    if (value === 'unlimited' || after > before) q.requireOwner('raise or remove a quota');
     return true;
   });
-  return Object.fromEntries(changed);
+  return Object.fromEntries(changed) as QuotaPatch<S>;
 }
 
 /** Which store a new workspace is of, and who signs in to it. */
@@ -235,9 +245,13 @@ export function workspaceRoutes(route: Route): void {
           writesExperimental: kept(q, writesExperimental),
           // The same for the loose policy: from an admin it can only mean "as it is".
           writeApproval: writeApproval === 'client' && !q.isOwner ? undefined : writeApproval,
-          quotas: quotas === undefined ? undefined : tightened(q, current.quotas, defined(quotas)),
+          quotas: quotas === undefined ? undefined : tightened(q, undefined, current.quotas, defined(quotas)),
         }),
-        { audit: q.audit(onlyQuotas(sent) ? { action: 'workspace.quotas' } : {}) },
+        {
+          audit: q.audit(onlyQuotas(sent) ? { action: 'workspace.quotas' } : {}),
+          // One step with the check above: an owner who lowers meanwhile is not undone.
+          ...(quotas === undefined || q.isOwner ? {} : { ifQuotas: { workspace: current.quotas } }),
+        },
       ),
     };
   });
@@ -275,6 +289,10 @@ export function workspaceRoutes(route: Route): void {
     if (body.userId === q.actor.user.id && Object.keys(defined(body.quotas ?? {})).length > 0)
       q.requireOwner('set the quotas of their own access');
     await grantable(q, workspace, body.packs, body.extensions);
+    // A grant made again continues with the own quotas it had, so for an admin these fields are a change of it.
+    const removed = await q.deps.storage.grants.removedQuotas(workspace.id, body.userId);
+    const quotas =
+      body.quotas === undefined ? undefined : tightened(q, workspace.quotas, removed, defined(body.quotas));
     const grant = await q.deps.storage.grants.create(
       {
         workspaceId: workspace.id,
@@ -284,10 +302,10 @@ export function workspaceRoutes(route: Route): void {
         customerData: body.customerData,
         writes: body.writes,
         ...(body.storeLimit === undefined ? {} : { storeLimit: sorted(body.storeLimit) }),
-        ...(body.quotas === undefined ? {} : { quotas: defined(body.quotas) }),
+        ...(quotas === undefined ? {} : { quotas: quotas as GrantQuotaSettings }),
       },
       q.now,
-      { audit: q.audit() },
+      { audit: q.audit(), ...(q.isOwner ? {} : { ifQuotas: { workspace: workspace.quotas, removed } }) },
     );
     return { status: 201, body: grant };
   });
@@ -314,9 +332,16 @@ export function workspaceRoutes(route: Route): void {
       {
         ...defined({ ...rest, customerData: kept(q, customerData), writes: kept(q, writes) }),
         ...(storeLimit === undefined ? {} : { storeLimit: storeLimit === null ? null : sorted(storeLimit) }),
-        ...(quotas === undefined ? {} : { quotas: defined(quotas) }),
+        ...(quotas === undefined
+          ? {}
+          : { quotas: tightened(q, workspace.quotas, current.quotas, defined(quotas)) }),
       },
-      { audit: q.audit(onlyQuotas(body) ? { action: 'grant.quotas' } : {}) },
+      {
+        audit: q.audit(onlyQuotas(body) ? { action: 'grant.quotas' } : {}),
+        ...(quotas === undefined || q.isOwner
+          ? {}
+          : { ifQuotas: { workspace: workspace.quotas, grant: current.quotas } }),
+      },
     );
     return { body: grant };
   });

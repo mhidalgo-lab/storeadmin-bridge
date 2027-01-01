@@ -114,6 +114,111 @@ export function describeQuotaContract(name: string, make: () => Promise<StorageH
       expect((await s.audit.list()).items).toHaveLength(3);
     });
 
+    it('writes a change made on quotas that were read only while they are still there', async () => {
+      const { workspace, grant } = await world();
+      await s.workspaces.update(workspace.id, { quotas: { callsPerDay: 100 } });
+      const read = { workspace: { callsPerDay: 100 }, grant: undefined };
+      // An owner lowers between the read and the write.
+      await s.workspaces.update(workspace.id, { quotas: { callsPerDay: 10 } });
+      const audit = { at: T0, kind: 'admin', action: 'grant.quotas', outcome: 'ok' } as const;
+      await expect(
+        s.grants.update(
+          grant.id,
+          { quotas: { callsPerDay: 90 }, packs: ['catalog'], extensions: [] },
+          { ifQuotas: read, audit },
+        ),
+      ).rejects.toMatchObject({ code: 'conflict' });
+      await expect(
+        s.workspaces.update(
+          workspace.id,
+          { quotas: { callsPerDay: 90 } },
+          { ifQuotas: { workspace: read.workspace }, audit },
+        ),
+      ).rejects.toMatchObject({ code: 'conflict' });
+      expect((await s.workspaces.get(workspace.id))?.quotas).toEqual({ callsPerDay: 10 });
+      expect(await s.grants.get(grant.id)).toMatchObject({ packs: [] });
+      expect((await s.grants.get(grant.id))?.quotas).toBeUndefined();
+      expect((await s.audit.list()).items).toHaveLength(0);
+
+      // The grant's own value moving counts as well.
+      await s.grants.update(grant.id, { quotas: { callsPerDay: 'unlimited' } });
+      await expect(
+        s.grants.update(
+          grant.id,
+          { quotas: { callsPerDay: 5 } },
+          { ifQuotas: { workspace: { callsPerDay: 10 }, grant: undefined } },
+        ),
+      ).rejects.toMatchObject({ code: 'conflict' });
+      await s.grants.update(
+        grant.id,
+        { quotas: { callsPerDay: 5 } },
+        { ifQuotas: { workspace: { callsPerDay: 10 }, grant: { callsPerDay: 'unlimited' } }, audit },
+      );
+      expect((await s.grants.get(grant.id))?.quotas).toEqual({ callsPerDay: 5 });
+      expect((await s.audit.list()).items).toHaveLength(1);
+    });
+
+    it('gives a grant that is made again the quotas and the counts it had', async () => {
+      const { workspace, grant } = await world();
+      await s.grants.update(grant.id, { quotas: { callsPerDay: 2, upstreamPerDay: 50 } });
+      await s.quotas.charge(grant.id, { callsPerDay: 2 }, 3, T0);
+      const again = {
+        workspaceId: workspace.id,
+        userId: grant.userId,
+        packs: [],
+        extensions: [],
+        customerData: false,
+      };
+      await s.grants.delete(grant.id, T0);
+      expect(await s.grants.removedQuotas(workspace.id, grant.userId)).toEqual({
+        callsPerDay: 2,
+        upstreamPerDay: 50,
+      });
+      // Read as something else than it is: nothing is made.
+      await expect(
+        s.grants.create(again, T0, { ifQuotas: { workspace: undefined, removed: undefined } }),
+      ).rejects.toMatchObject({ code: 'conflict' });
+      const made = await s.grants.create({ ...again, quotas: { callsPerDay: 1 } }, T0);
+      expect(made.quotas).toEqual({ callsPerDay: 1, upstreamPerDay: 50 });
+      expect((await s.quotas.usage([made.id], T0)).get(made.id)).toMatchObject({
+        callsDay: 1,
+        upstreamDay: 3,
+      });
+      expect(await s.grants.removedQuotas(workspace.id, grant.userId)).toBeUndefined();
+
+      // The workspace moving between the read and the insert.
+      await s.grants.delete(made.id, T0);
+      await s.workspaces.update(workspace.id, { quotas: { callsPerDay: 7 } });
+      await expect(
+        s.grants.create(again, T0, { ifQuotas: { workspace: undefined, removed: made.quotas } }),
+      ).rejects.toMatchObject({ code: 'conflict' });
+      expect((await s.grants.list()).items).toHaveLength(0);
+    });
+
+    it('forgets what a removed grant left when the person or the workspace goes', async () => {
+      const { workspace, grant } = await world();
+      await s.grants.update(grant.id, { quotas: { callsPerDay: 2 } });
+      await s.grants.delete(grant.id, T0);
+      await s.users.erase(grant.userId, T0);
+      expect(await s.grants.removedQuotas(workspace.id, grant.userId)).toBeUndefined();
+
+      const other = await s.users.create({ name: 'Bo', email: 'bo@example.com', role: 'member' }, T0);
+      const second = await s.grants.create(
+        {
+          workspaceId: workspace.id,
+          userId: other.id,
+          packs: [],
+          extensions: [],
+          customerData: false,
+          quotas: { callsPerDay: 4 },
+        },
+        T0,
+      );
+      await s.grants.delete(second.id, T0);
+      await s.workspaces.delete(workspace.id, T0);
+      expect(await s.grants.removedQuotas(workspace.id, other.id)).toBeUndefined();
+    });
+
     it('keeps the quotas of a creation, and refuses hostile values', async () => {
       const { workspace } = await world();
       const user = await s.users.create({ name: 'Bo', email: 'bo@example.com', role: 'member' }, T0);

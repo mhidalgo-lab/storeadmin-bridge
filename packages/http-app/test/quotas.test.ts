@@ -345,7 +345,7 @@ describe('quotas in the admin API', () => {
     });
     expect(w.status, w.text).toBe(200);
     expect(w.body.quotas).toEqual({ callsPerDay: 5 });
-    const g = await a.api(a.admin, 'PATCH', `/grants/${me.grant.id}`, {
+    const g = await a.api(a.owner, 'PATCH', `/grants/${me.grant.id}`, {
       quotas: { upstreamPerDay: 'unlimited', callsPerMonth: 9 },
     });
     expect(g.body.quotas).toEqual({ upstreamPerDay: 'unlimited', callsPerMonth: 9 });
@@ -368,7 +368,7 @@ describe('quotas in the admin API', () => {
         usage: expect.objectContaining({ callsDay: 1 }),
       }),
     ]);
-    const cleared = await a.api(a.admin, 'PATCH', `/grants/${me.grant.id}`, {
+    const cleared = await a.api(a.owner, 'PATCH', `/grants/${me.grant.id}`, {
       quotas: { upstreamPerDay: null, callsPerMonth: null },
     });
     expect(cleared.body.quotas).toBeUndefined();
@@ -396,6 +396,67 @@ describe('quotas in the admin API', () => {
     expect(await now()).toEqual({ callsPerDay: 4, callsPerMonth: 50 });
     expect((await patch(a.owner, { callsPerDay: 9, callsPerMonth: null })).status).toBe(200);
     expect(await now()).toEqual({ callsPerDay: 9 });
+  });
+
+  it('lets only an owner loosen what applies to a grant, also by making it again', async () => {
+    const a = await adminApp();
+    const me = await a.person();
+    const path = `/grants/${me.grant.id}`;
+    const patch = (who: typeof a.admin, quotas: object) => a.api(who, 'PATCH', path, { quotas });
+    await a.storage.workspaces.update(me.workspace.id, { quotas: { callsPerDay: 10 } });
+
+    for (const quotas of [
+      { callsPerDay: 11 },
+      { callsPerDay: 'unlimited' },
+      { upstreamPerDay: 'unlimited' },
+    ]) {
+      const refused = await patch(a.admin, quotas);
+      expect(refused.status, JSON.stringify(quotas)).toBe(403);
+      expect(refused.text).toContain('Only an owner can raise or remove a quota');
+    }
+    expect((await patch(a.admin, { callsPerDay: 3, upstreamPerDay: 50 })).status).toBe(200);
+    for (const quotas of [{ callsPerDay: 4 }, { callsPerDay: null }, { upstreamPerDay: null }])
+      expect((await patch(a.admin, quotas)).status, JSON.stringify(quotas)).toBe(403);
+    // What an owner gave above the workspace, an admin may take back to it.
+    expect((await patch(a.owner, { callsPerDay: 'unlimited' })).status).toBe(200);
+    expect((await patch(a.admin, { callsPerDay: null })).status).toBe(200);
+    expect((await patch(a.admin, { callsPerDay: 2 })).status).toBe(200);
+
+    expect((await a.api(a.admin, 'DELETE', path)).status).toBeLessThan(300);
+    const again = { workspaceId: me.workspace.id, userId: me.userId, extensions: [] };
+    const make = (quotas?: object) =>
+      a.api(a.admin, 'POST', '/grants', { ...again, ...(quotas === undefined ? {} : { quotas }) });
+    for (const quotas of [{ callsPerDay: 3 }, { upstreamPerDay: 'unlimited' }])
+      expect((await make(quotas)).status, JSON.stringify(quotas)).toBe(403);
+    const made = await make();
+    expect(made.status, made.text).toBe(201);
+    expect(made.body.quotas).toEqual({ callsPerDay: 2, upstreamPerDay: 50 });
+  });
+
+  it('holds a new grant of an admin to the quota of the workspace', async () => {
+    const a = await adminApp();
+    const me = await a.person();
+    await a.storage.grants.delete(me.grant.id, 0);
+    await a.storage.workspaces.update(me.workspace.id, { quotas: { callsPerDay: 10 } });
+    const again = { workspaceId: me.workspace.id, userId: me.userId, extensions: [] };
+    const make = (quotas: object) => a.api(a.admin, 'POST', '/grants', { ...again, quotas });
+    for (const quotas of [{ callsPerDay: 11 }, { callsPerDay: 'unlimited' }])
+      expect((await make(quotas)).status, JSON.stringify(quotas)).toBe(403);
+    expect((await make({ callsPerDay: 10, callsPerMonth: 5000 })).status).toBe(201);
+  });
+
+  it('does not undo an owner who lowers while the change of an admin is on its way', async () => {
+    const a = await adminApp();
+    const me = await a.person();
+    await a.storage.workspaces.update(me.workspace.id, { quotas: { callsPerDay: 100 } });
+    const { update } = a.storage.grants;
+    a.storage.grants.update = async (...args) => {
+      await a.storage.workspaces.update(me.workspace.id, { quotas: { callsPerDay: 5 } });
+      return update(...args);
+    };
+    const r = await a.api(a.admin, 'PATCH', `/grants/${me.grant.id}`, { quotas: { callsPerDay: 90 } });
+    expect(r.status, r.text).toBe(409);
+    expect((await a.storage.grants.get(me.grant.id))?.quotas).toBeUndefined();
   });
 
   it('refuses quotas on a grant an admin makes for themselves', async () => {
@@ -457,6 +518,29 @@ describe('quotas in the panel', () => {
     const usagePage = await owner.get(`${page}/usage`);
     expect(usagePage.status).toBe(200);
     expect(usagePage.text).toContain('1 of 3');
+  });
+
+  it('offers an admin no more than what applies to a person', async () => {
+    const p = await panelApp();
+    const me = await p.person();
+    await p.storage.workspaces.update(me.workspace.id, { quotas: { callsPerDay: 5, callsPerMonth: 50 } });
+    await p.storage.grants.update(me.grant.id, { quotas: { callsPerMonth: 20 } });
+    const page = `/admin/workspaces/${me.workspace.id}/grants/${me.userId}`;
+    const admin = await p.signIn('admin');
+    const html = (await admin.get(page)).text;
+    const input = (name: string) => new RegExp(`<input[^>]*name="${name}"[^>]*>`).exec(html)?.[0] ?? '';
+    expect(input('callsPerDay')).toContain('max="5"');
+    expect(input('callsPerDay')).not.toContain('required');
+    expect(input('callsPerMonth')).toMatch(/max="20"/);
+    expect(input('callsPerMonth')).toContain('required');
+    expect(html).not.toContain('write unlimited');
+    const path = `/admin/grants/${me.grant.id}/quotas`;
+    expect((await admin.submit(path, { callsPerDay: '6', callsPerMonth: '20' })).status).toBe(403);
+    expect((await admin.submit(path, { callsPerDay: '', callsPerMonth: '' })).status).toBe(403);
+    const lower = await admin.submit(path, { callsPerDay: '', callsPerMonth: '10' });
+    expect(lower.status, lower.text).toBe(303);
+    const owner = await p.signIn('owner');
+    expect((await owner.get(page)).text).toContain('write unlimited');
   });
 
   it('tells an admin what only an owner can do, and offers no more', async () => {
