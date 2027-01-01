@@ -66,6 +66,36 @@ export async function readJsonPrefix(res: Response, maxBytes = 8_192): Promise<u
   }
 }
 
+/** Why work was stopped, other than a time limit. */
+export type StopReason = 'cancelled' | 'shutdown' | 'unchecked' | 'access_ended';
+
+/** The reason of an abort of `ToolContext.signal`, so that what is recorded says what happened (ADR-0030). */
+export class Stop {
+  readonly why: StopReason;
+  constructor(why: StopReason) {
+    this.why = why;
+  }
+}
+
+const STOPPED: Readonly<Record<StopReason, readonly [ErrorCode, string]>> = {
+  cancelled: [ErrorCode.CallCancelled, 'The call was cancelled: the client cancelled it or went away.'],
+  shutdown: [ErrorCode.CallStopped, 'This server stopped the call because it is shutting down.'],
+  unchecked: [ErrorCode.CallStopped, 'This server stopped the call because it could not check the access.'],
+  access_ended: [ErrorCode.AccessEnded, 'This server stopped the call because its access ended.'],
+};
+
+/** The error of a signal that was aborted for a named reason; undefined for a time limit and no abort. */
+export function stopError(signal: AbortSignal | undefined): SabError | undefined {
+  const reason: unknown = signal?.reason;
+  if (!(reason instanceof Stop)) return undefined;
+  const [code, message] = STOPPED[reason.why];
+  return new SabError(code, message);
+}
+
+/** The error of a call its host stopped: a named reason, or else the time limit. */
+export const stoppedError = (signal: AbortSignal | undefined): SabError =>
+  stopError(signal) ?? timeLimitError();
+
 /** The error of a call stopped by the host's time limit (`ToolContext.signal`). Same code as an upstream timeout. */
 export function timeLimitError(): SabError {
   return new SabError(
@@ -77,7 +107,7 @@ export function timeLimitError(): SabError {
 
 /** Throws the time-limit error when the host's signal has fired. */
 export function throwIfStopped(signal: AbortSignal | undefined): void {
-  if (signal?.aborted) throw timeLimitError();
+  if (signal?.aborted) throw stoppedError(signal);
 }
 
 /** A wait that ends early, with the time-limit error, when the host's signal fires. */
@@ -89,7 +119,7 @@ export function waitUnlessStopped(
   if (signal === undefined) return sleep(ms);
   throwIfStopped(signal);
   return new Promise<void>((resolve, reject) => {
-    const stop = () => reject(timeLimitError());
+    const stop = () => reject(stoppedError(signal));
     signal.addEventListener('abort', stop, { once: true });
     sleep(ms).then(
       () => {

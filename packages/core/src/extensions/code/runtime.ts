@@ -8,7 +8,7 @@ import { paramValue } from '../../commerce/request.ts';
 import { type WriteOperation, writeRequest } from '../../commerce/write-operation.ts';
 import { freezeContext, type ToolContext } from '../../context.ts';
 import { ErrorCode, SabError } from '../../errors.ts';
-import { throwIfStopped, timeLimitError } from '../../http/read.ts';
+import { stoppedError, throwIfStopped } from '../../http/read.ts';
 import { type Block, shapeResult } from '../../output/result.ts';
 import type { ExtensionInfo, Pack } from '../../registry.ts';
 import { defineStoreTool, defineStoreWriteTool, type StoreCall } from '../../store-tool.ts';
@@ -167,11 +167,11 @@ async function runFunction(
   const stopped = new Promise<never>((_resolve, reject) => {
     stop = reject;
   });
-  const end = (error: SabError) => {
-    controller.abort(new Error('the call is over'));
+  const end = (error: SabError, reason: unknown = new Error('the call is over')) => {
+    controller.abort(reason);
     stop(error);
   };
-  const hostStops = () => end(timeLimitError());
+  const hostStops = () => end(stoppedError(ctx.signal), ctx.signal?.reason);
   const timer = setTimeout(
     () =>
       end(
