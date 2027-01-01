@@ -51,6 +51,7 @@ describe('migrations', () => {
         'oauth_codes',
         'oauth_tokens',
         'pending_writes',
+        'quota_usage',
       ].sort(),
     );
     const idx = await names(d, 'index');

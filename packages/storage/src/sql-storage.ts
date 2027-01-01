@@ -12,6 +12,7 @@ import { MIGRATIONS, MIGRATIONS_TABLE, migrationBatch } from './migrations.ts';
 import { createOAuthStore } from './oauth.ts';
 import { createPendingWriteStore, endedWith } from './pending-writes.ts';
 import { createPersonalStorage } from './personal-storage.ts';
+import { checkQuotas, createQuotaStore } from './quotas.ts';
 import {
   AUDIT_COLS,
   accessSql,
@@ -92,6 +93,9 @@ function checkStoreLimit(limit: StoreLimitRecord): void {
   checkCodes(limit.storeViews, 'grants.storeLimit');
   need(limit.websites.length + limit.storeViews.length > 0, 'grants.storeLimit');
 }
+
+const quotaColumn = (quotas: object | undefined): string | null =>
+  quotas === undefined || Object.keys(quotas).length === 0 ? null : JSON.stringify(quotas);
 
 export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions = {}): Storage {
   const random = options.random ?? secureRandom;
@@ -376,6 +380,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
       checkCodes(input.packs, 'workspaces.packs');
       need(input.storeView === undefined || isText(input.storeView, 64), 'workspaces.storeView');
       need(input.mode === 'shared' || input.mode === 'personal', 'workspaces.mode');
+      if (input.quotas !== undefined) checkQuotas(input.quotas, 'workspaces.quotas', {});
       if ((await stores.get(input.storeId)) === undefined) notFound('store');
       if ((input.mode === 'shared') !== (input.credentialId !== undefined))
         conflict('a shared workspace has a credential and a personal one has none');
@@ -395,6 +400,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
         bit(input.writes === true),
         bit(input.writesExperimental === true),
         input.writeApproval ?? 'panel',
+        quotaColumn(input.quotas),
       ];
       await write(
         [
@@ -434,6 +440,10 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
       if (patch.writesExperimental !== undefined)
         sets.push(['writes_experimental', bit(patch.writesExperimental)]);
       if (patch.writeApproval !== undefined) sets.push(['write_approval', patch.writeApproval]);
+      if (patch.quotas !== undefined) {
+        checkQuotas(patch.quotas, 'workspaces.quotas', { removal: true });
+        sets.push(['quotas', JSON.stringify(patch.quotas)]);
+      }
       if (patch.storeView !== undefined) {
         need(patch.storeView === null || isText(patch.storeView, 64), 'workspaces.storeView');
         sets.push(['store_view', patch.storeView]);
@@ -711,6 +721,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
     async create(input, now, opts) {
       checkCodes(input.packs, 'grants.packs');
       if (input.storeLimit !== undefined) checkStoreLimit(input.storeLimit);
+      if (input.quotas !== undefined) checkQuotas(input.quotas, 'grants.quotas', { unlimited: true });
       const ids = unique(input.extensions);
       if ((await workspaces.get(input.workspaceId)) === undefined) notFound('workspace');
       if ((await users.get(input.userId)) === undefined) notFound('user');
@@ -725,6 +736,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
         input.storeLimit ? JSON.stringify(input.storeLimit.storeViews) : null,
         now,
         bit(input.writes === true),
+        quotaColumn(input.quotas),
       ];
       await writeGrant(input.workspaceId, ids, () =>
         write(
@@ -767,6 +779,10 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
         if (limit !== null) checkStoreLimit(limit);
         sets.push(['websites', limit && JSON.stringify(limit.websites)]);
         sets.push(['store_views', limit && JSON.stringify(limit.storeViews)]);
+      }
+      if (patch.quotas !== undefined) {
+        checkQuotas(patch.quotas, 'grants.quotas', { unlimited: true, removal: true });
+        sets.push(['quotas', JSON.stringify(patch.quotas)]);
       }
       const statements: SqlStatement[] = [patchSql('grants', gid, sets)];
       let ids: string[] = [];
@@ -1045,6 +1061,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
       return one(accessSql('tokens t', 't.hash = ?'), [workspaceSlug, tokenHash, now], mapAccess);
     },
     limits: createLimitStore(driver, id),
+    quotas: createQuotaStore(driver, (a) => auditStatement(a, undefined)),
     oauth: createOAuthStore(driver, sql, id),
     settings: {
       async get(key) {

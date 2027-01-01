@@ -4,6 +4,8 @@
 // written once in this package (SQLite dialect, which D1 speaks too). Records hold our own configuration and counters,
 // never data of a store. Secrets are stored sealed and only `@storeadmin-bridge/auth` opens them.
 
+import type { GrantQuotaSettings, QuotaPatch, QuotaSettings, QuotaStore } from './quotas.ts';
+
 // ---------------------------------------------------------------------------------------------------------------
 // Driver
 
@@ -182,6 +184,8 @@ export interface CredentialRecord {
 
 /** A workspace is one project's connection, offered at `/w/<slug>/mcp`: one store, and who signs in to it. */
 export interface WorkspaceRecord {
+  /** The default each of its grants gets (ADR-0028). Absent: no quota. */
+  readonly quotas?: QuotaSettings;
   readonly id: string;
   /** URL segment and connection name, `^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$`; unique. */
   readonly slug: string;
@@ -242,6 +246,8 @@ export interface StoreLimitRecord {
 
 /** Who may use a workspace, and how much of it. One grant per user and workspace. */
 export interface GrantRecord {
+  /** Over the quotas of the workspace, field by field (ADR-0028). */
+  readonly quotas?: GrantQuotaSettings;
   readonly id: string;
   readonly workspaceId: string;
   readonly userId: string;
@@ -895,7 +901,7 @@ export interface Storage {
   readonly workspaces: {
     /** Refused (conflict) when the credential belongs to another store, or does not fit the mode. */
     create(
-      input: Omit<WorkspaceRecord, 'id' | 'createdAt'>,
+      input: Omit<WorkspaceRecord, 'id' | 'createdAt'> & { quotas?: QuotaPatch<QuotaSettings> },
       now: number,
       opts?: MutationOptions,
     ): Promise<WorkspaceRecord>;
@@ -988,6 +994,7 @@ export interface Storage {
       id: string,
       patch: Partial<Pick<GrantRecord, 'packs' | 'extensions' | 'customerData' | 'writes'>> & {
         storeLimit?: StoreLimitRecord | null;
+        quotas?: QuotaPatch<GrantQuotaSettings>;
       },
       opts?: MutationOptions,
     ): Promise<GrantRecord>;
@@ -1035,6 +1042,7 @@ export interface Storage {
   /** OAuth for MCP clients (ADR-0020). */
   readonly oauth: OAuthStore;
   readonly pendingWrites: PendingWriteStore;
+  readonly quotas: QuotaStore;
   /** Key-value settings of the server (audit retention days, owner bootstrapped). */
   readonly settings: {
     get(key: string): Promise<string | undefined>;

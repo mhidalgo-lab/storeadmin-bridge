@@ -530,6 +530,23 @@ export const MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX pending_writes_ended ON pending_writes (ended_at)`,
     ],
   },
+  {
+    // ADR-0028: quotas of workspaces and grants, and what each grant used in a day. No key to the grant: rows of a
+    // removed one hold an id and counts, and go when their month is over.
+    version: 6,
+    statements: [
+      `ALTER TABLE workspaces ADD COLUMN quotas TEXT`,
+      `ALTER TABLE grants ADD COLUMN quotas TEXT`,
+      `CREATE TABLE quota_usage (
+        grant_id TEXT NOT NULL,
+        day INTEGER NOT NULL,
+        calls INTEGER NOT NULL CHECK (calls >= 0),
+        upstream INTEGER NOT NULL CHECK (upstream >= 0),
+        PRIMARY KEY (grant_id, day)
+      )`,
+      `CREATE INDEX quota_usage_day ON quota_usage (day)`,
+    ],
+  },
 ];
 
 export const SCHEMA_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

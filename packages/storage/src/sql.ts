@@ -137,6 +137,9 @@ export interface Sql {
   ): Promise<boolean>;
 }
 
+/** A quota patch merged into the stored settings (RFC 7396: `null` removes a field); nothing left is NULL. */
+const QUOTA_MERGE = `NULLIF(json_patch(COALESCE(quotas, '{}'), ?), '{}')`;
+
 export function createSql(driver: SqlDriver): Sql {
   /** One atomic batch; the audit row (when asked for) goes first and counts nothing in the result. */
   async function write(
@@ -250,7 +253,10 @@ export function createSql(driver: SqlDriver): Sql {
   ): SqlStatement {
     const extra = guard ? ` AND ${guard.sql}` : '';
     const more = guard ? guard.params : [];
-    const assign = sets.length === 0 ? 'id = id' : sets.map(([c]) => `${c} = ?`).join(', ');
+    const assign =
+      sets.length === 0
+        ? 'id = id'
+        : sets.map(([c]) => `${c} = ${c === 'quotas' ? QUOTA_MERGE : '?'}`).join(', ');
     return {
       sql: `UPDATE ${table} SET ${assign} WHERE id = ?${extra}`,
       params: [...sets.map(([, v]) => v), rowId, ...more],
