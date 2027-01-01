@@ -52,9 +52,9 @@ Phase 8 blocks nothing: without a SaaS tenant it ships as experimental, or waits
 
 ## Task index
 
-Phases 0 to 7 are released. One item of them is open: trying real clients against a server on the internet (P6-03).
+Phases 0 to 9 are released. One item of them is open: trying real clients against a server on the internet (P6-03).
 
-Phases 0 to 9 have task files. Later phases get theirs when they start, so they can use what was learned.
+Phases 0 to 10 have task files. Later phases get theirs when they start, so they can use what was learned.
 
 ### Phase 0: Foundations and spikes
 
@@ -178,12 +178,12 @@ Phases 0 to 9 have task files. Later phases get theirs when they start, so they 
 
 | ID | Task | Priority | Depends on |
 |---|---|---|---|
-| P10-01 | Extension SDK: a TypeScript package exporting tools | high | P9-06 |
-| P10-02 | Loading: listed at start-up on Node, compiled in on Workers | high | P10-01 |
-| P10-03 | Query cache, Admin deep links | medium | P7-09 |
-| P10-04 | Full doctor, keychain, config import/export with extensions | medium | P3-10 |
-| P10-05 | Telemetry, quotas, long-running tasks | low | P3-10 |
-| P10-06 | Review, release | high | all of the phase |
+| P10-01 | [Extension SDK: a TypeScript package exporting tools](tasks/phase-10/P10-01-extension-sdk.md) | high | P9-06 |
+| P10-02 | [Loading: listed at start-up on Node, compiled in on Workers](tasks/phase-10/P10-02-loading-code-extensions.md) | high | P10-01 |
+| P10-03 | [Query cache, Admin deep links](tasks/phase-10/P10-03-cache-and-admin-links.md) | medium | P7-09 |
+| P10-04 | [Full doctor, keychain, config import/export with extensions](tasks/phase-10/P10-04-doctor-keychain-configuration.md) | medium | P3-10 |
+| P10-05 | [Telemetry, quotas, long-running tasks](tasks/phase-10/P10-05-telemetry-quotas-tasks.md) | low | P3-10 |
+| P10-06 | [Review, release](tasks/phase-10/P10-06-tenth-release.md) | high | all of the phase |
 
 ### Phase 11: Hardening and launch
 

@@ -1,0 +1,110 @@
+# ADR-0024: Code extensions
+
+- Status: accepted (2027-01-01)
+- Date: 2027-01-01
+
+## Context
+
+A manifest (ADR-0014) covers "call this endpoint, show these fields". Logic across several calls does not fit: comparing two lists,
+following an id from one answer into the next request, adding things up. ADR-0003 promised a TypeScript package for that, added by
+the operator at deployment, with the server's full rights and no sandbox. The owner decided on 2027-01-01 that it may also propose
+changes, and what a new version does to the workspaces that use it (`docs/pending-decisions/phase-10.md`).
+
+Code that runs inside the server cannot be contained by it: it can read the environment and open connections. What can be had is
+that an **honest** extension cannot break the rules by mistake, and that a person who reads its declaration knows what it does when
+it is honest.
+
+## Decision
+
+### A declaration, and functions
+
+An extension is the default export of a module: an object whose data part follows the rules of a manifest, and one function for each
+tool. The data part is the **declaration**. It is checked with the code that checks manifests, and has a digest.
+
+- `operations` are those of ADR-0014: fixed paths and queries, the same refused paths, every key of a body by name.
+- A tool has `title`, `description`, `input` (arguments typed `string`, `integer`, `number`, `boolean`, `string[]` or `enum`, each with
+  bounds), `reads` (the operations it uses, with the fields of each and which are `personalData`), `maxRequests` and `storeScope`.
+- A reading tool has `run(input, store)`. A tool that changes something has `write` and `plan(input, store)`.
+
+The functions get `store`, and nothing else of the server: no credential, address, session, context or `fetch`.
+
+| `store` | |
+|---|---|
+| `read(operation, { params, filters, sort, page, limit })` | Runs a declared operation that the tool names in `reads` |
+| `customerData`, `storeView`, `signal` | What the call may see, where it reads, when to stop |
+| `fail(message, hint)` | Ends the call with a message for the person |
+
+The server does the rest, whatever the function asks for:
+
+- It counts requests, and refuses the one after `maxRequests`. That number is the declared cost (ADR-0010).
+- An answer has the declared fields only. What is `personalData` is left out where customer data is off, and may then not be searched
+  by. An object where a plain value was declared is left out, as in ADR-0015.
+- **All text a function returns goes into the envelope**, the summary too: the server cannot know which words came from the store.
+- An error that is not from `fail` or from the server is logged, and the person is told only that the extension failed.
+- A call ends after 60 s, or sooner when the host says so, also when the function goes on.
+- Arguments cannot look like secrets, tool names carry the id, descriptions have the limits and checks of a manifest.
+
+### Writes
+
+`write` names one operation that is a `POST` or `PUT`, its `scope`, its boxes (`confirm`, with `when` on a boolean key of the body) and
+`irreversible`, as in a manifest, and `shows`: fixed labels for what the function wants the person to see. `plan` returns
+`{ params, body, before?, shows? }` and cannot send. The pipeline is the one of ADR-0023, with its switches, and the separate switch for
+each extension.
+
+**The server makes the preview, from the request.** Every parameter and every key of the body is shown by its path with the exact
+value that is sent, and which boxes appear follows from the body. What the function adds (`before`, `shows`) is shown
+as a quoted value under a declared label, with the note that the code of the extension says so and the server did not check it. The function
+runs again before sending, and another result sends nothing. So a wrong or hostile text beside the request cannot change what is
+shown of the request.
+
+### People limited to some stores
+
+`storeScope` is `hidden` (not offered to them) or `global` (the author says that it shows nothing of one store). A tool with `write`
+is always `hidden`. Filtering by store view stays with manifests, where the server can check it.
+
+### The SDK
+
+`storeadmin-bridge/sdk`, in the package that is published already: types, and `defineExtension`, which returns what it gets. An extension
+that is built with one version therefore runs in a server of another, as far as `apiVersion` (`storeadmin-bridge/code-v1`) is the
+same. Unknown keys are refused.
+
+### Loading
+
+- **Node** (stdio and `serve`): `SAB_CODE_EXTENSIONS`, a list of files and package names, or `code_extensions` in the file of `SAB_CONFIG`.
+  Names are looked up from the folder of that file, else from the working folder. Loaded once, at the start. This is another setting
+  than `SAB_EXTENSIONS` on purpose: a name in a list of data can never make the server run code.
+- **Workers**: `pnpm cf:setup --code-extensions ...` writes the imports to a file that is not in git, and the build compiles them in.
+- One that cannot be loaded or is refused stops the start, as in ADR-0015. Nothing is ever installed or fetched.
+- While they are loaded, and afterwards, `console` writes to stderr: stdout is the protocol.
+- With stdio a connection then names the ids in `extensions`, like any other.
+- `extension check` and `extension test` take a code extension only with `--run-code`, because loading it runs it.
+
+### On the team server
+
+The switches are those of every extension: workspace, grant, and writes apart. Installing is the deployment: nobody can upload code, in
+the panel or through the API.
+
+- The digest covers the declaration **without its version**. At the start the server records what it has (`extension_versions`, `kind`
+  `code`), and a workspace is pinned to a digest as usual.
+- A deployment with the same declaration goes on working everywhere. With another one, the extension is **paused** in each workspace
+  that has the old digest: its tools are gone, and the panel and the API say why. An admin accepts the new one after seeing the
+  difference. Whether it may write is then off, until an owner allows it.
+- The same version number with another declaration stops the start, as does an id that an installed manifest has. A manifest with the
+  id of a deployed code extension cannot be installed.
+- A change of code alone does not show in the digest. Who deploys decides what runs; the digest says what was declared.
+
+## Consequences
+
+- **A code extension has the server's full rights, on every workspace's data, secrets included.** The guide says it first. Install only code that
+  you would put into the server yourself. Manifests stay the default.
+- Hard rules 2, 3, 7, 8, 9 and 10 hold for what goes through `store`. Code that goes around it is outside them.
+- `storeadmin-bridge/sdk` and `code-v1` are public contracts.
+
+## Alternatives
+
+- **A sandbox** (`node:vm`, worker threads, WebAssembly). `vm` is no security boundary, the others need another protocol for each host, and
+  Workers cannot load code at run time. It would promise more than it keeps.
+- **Giving functions the internals of core.** Less to build, but every rule would depend on each author, and each release would break them.
+- **The preview of a write made by the extension.** Simpler, and the person would approve a text instead of a request.
+- **A digest of the code.** It would have to cover every dependency, and changes with each build. It proves nothing to who reads the panel.
+- **A package of its own for the SDK.** A second release to keep in step, for a few types.

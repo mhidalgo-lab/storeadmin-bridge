@@ -1,6 +1,6 @@
 # ADR-0003: Packs and extensions, switched per project
 
-- Status: accepted (2026-12-29)
+- Status: accepted (2026-12-29); code extensions: ADR-0024
 - Date: 2026-12-29
 
 ## Context
