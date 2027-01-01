@@ -101,10 +101,24 @@ export function catalogueSize(tools: readonly ToolDefinition[]): number {
         name: t.name,
         title: t.title,
         description: t.description,
-        inputSchema: inputJsonSchema(t),
+        inputSchema: knownSchema(t),
       }).length,
     0,
   );
+}
+
+const schemas = new WeakMap<object, Readonly<Record<string, unknown>>>();
+/**
+ * The same, made once for each input: a registry is built for every mix of extensions, and making the schemas of the
+ * built-in tools takes most of that time. Only for reading.
+ */
+function knownSchema(def: Pick<ToolDefinition, 'inputSchema'>): Readonly<Record<string, unknown>> {
+  let schema = schemas.get(def.inputSchema);
+  if (schema === undefined) {
+    schema = inputJsonSchema(def);
+    schemas.set(def.inputSchema, schema);
+  }
+  return schema;
 }
 
 /** The JSON Schema (2020-12) clients see for a tool's input. */
@@ -181,7 +195,7 @@ export class ToolRegistry {
       fail('needs a cost: a non-negative integer of upstream requests');
     if (def.limitedCost !== undefined && !Number.isInteger(def.limitedCost))
       fail('needs a limitedCost that is a whole number');
-    const secretLike = [...collectPropertyNames(inputJsonSchema(def))].filter((n) => SECRET_FIELD_RE.test(n));
+    const secretLike = [...collectPropertyNames(knownSchema(def))].filter((n) => SECRET_FIELD_RE.test(n));
     if (secretLike.length > 0)
       fail(`has secret-like field(s) ${secretLike.join(', ')}: secrets are never tool arguments`);
     this.#tools.set(def.name, def);

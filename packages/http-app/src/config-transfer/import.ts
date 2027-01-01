@@ -487,8 +487,15 @@ export async function planImport(input: PlanInput): Promise<Planned> {
     return pins;
   }
 
+  const packs = new Map<string, Promise<Pack | undefined>>();
+  /** Made once for each version, however many workspaces have it on. */
+  const packOf = (digest: string): Promise<Pack | undefined> => {
+    const made = packs.get(digest) ?? makePack(digest);
+    packs.set(digest, made);
+    return made;
+  };
   /** The tools a version has or would have: of code also when it is paused, since its names stay taken. */
-  async function packOf(digest: string): Promise<Pack | undefined> {
+  async function makePack(digest: string): Promise<Pack | undefined> {
     const version = state.versions.find((v) => v.digest === digest);
     if (version?.kind !== 'code') {
       const extension = (await reviewed(digest))?.extension;
