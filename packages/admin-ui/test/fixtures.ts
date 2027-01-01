@@ -264,6 +264,22 @@ export const PROPS = {
     others: [{ userId: H, name: H, email: H }],
   } satisfies ui.WorkspaceDetailProps,
   libraryPage: { ...frame, versions: [version], next: H } satisfies ui.LibraryProps,
+  quotaUsagePage: {
+    ...frame,
+    workspace: { id: H, name: H },
+    rows: [
+      {
+        userId: H,
+        person: H,
+        quotas: { callsPerDay: 10, upstreamPerMonth: 'unlimited' },
+        usage: { callsDay: 1, callsMonth: 2, upstreamDay: 3, upstreamMonth: 4 },
+      },
+      { userId: `${H}2`, person: H, quotas: {} },
+    ],
+    next: H,
+    dayResetsAt: 0,
+    monthResetsAt: 0,
+  } satisfies ui.QuotaUsageProps,
   extensionReviewPage: {
     ...frame,
     manifest: `</textarea>${H}`,

@@ -9,7 +9,10 @@ import {
   MAX_CONCURRENCY,
   normaliseStoreUrl,
   PLATFORMS,
+  parseTelemetrySettings,
   platformOf,
+  TELEMETRY_ENV_KEYS,
+  TelemetryConfigError,
 } from '@storeadmin-bridge/core';
 import {
   CONNECTION_KEYS,
@@ -212,6 +215,19 @@ function checkSecrets(s: Shape, add: Add): void {
         `${name} is written in the file. Store it with "storeadmin-bridge keychain store" and put keychain:<name> here.`,
       );
   }
+  // A secret too, and one the keychain does not hold (ADR-0029).
+  const headers = s.env.get('SAB_OTEL_HEADERS')?.trim();
+  if (headers === undefined) return;
+  if (headers.startsWith(KEYCHAIN_PREFIX))
+    add(
+      'problem',
+      'SAB_OTEL_HEADERS does not take a keychain reference: the server refuses to start with it.',
+    );
+  else if (!isReference(headers))
+    add(
+      'warning',
+      'SAB_OTEL_HEADERS is written in the file, where it can hold an API key. Pass it from the environment of the client if that can.',
+    );
 }
 
 /** The settings of one connection, as they are given to a server without a file. */
@@ -285,6 +301,27 @@ function checkValues(s: Shape, add: Add): void {
   }
 }
 
+/** The SAB_OTEL* settings, by the parser of the server. What is not written in the file is stood in for. */
+function checkTelemetry(
+  s: Shape,
+  literal: (name: string) => string | undefined,
+  rule: (check: () => void) => void,
+): void {
+  const env: Record<string, string | undefined> = {};
+  for (const name of TELEMETRY_ENV_KEYS) env[name] = literal(name);
+  const given = s.env.get('SAB_OTEL_ENDPOINT')?.trim();
+  if (s.inherited.has('SAB_OTEL_ENDPOINT') || (given && isReference(given)))
+    env['SAB_OTEL_ENDPOINT'] = 'https://collector.invalid';
+  rule(() => {
+    try {
+      parseTelemetrySettings(env);
+    } catch (error) {
+      if (error instanceof TelemetryConfigError) throw new ConfigError(error.message);
+      throw error;
+    }
+  });
+}
+
 /** Values that the server checks for their form: by its own rules. */
 function checkForms(s: Shape, add: Add): void {
   const literal = (name: string): string | undefined => {
@@ -318,6 +355,7 @@ function checkForms(s: Shape, add: Add): void {
           `SAB_EXTENSIONS names an extension that does not come with this package. These do: ${BUNDLED.join(', ')}.`,
         );
     });
+  checkTelemetry(s, literal, rule);
   const client = literal('SAB_IMS_CLIENT_ID')?.trim();
   const org = literal('SAB_IMS_ORG_ID')?.trim();
   // A stand-in for the one that is absent, which is not what is wrong here.

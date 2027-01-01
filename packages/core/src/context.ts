@@ -6,6 +6,7 @@ import type { StoreStructure } from './commerce/store-limit.ts';
 import type { Stores } from './commerce/stores.ts';
 import { ErrorCode, SabError } from './errors.ts';
 import type { Logger } from './logger.ts';
+import type { UpstreamRecorder } from './telemetry/types.ts';
 import type { Toolset } from './toolset.ts';
 import type { WriteApprovals } from './writes/types.ts';
 
@@ -111,6 +112,16 @@ export function createBudget(limit: number): Budget {
   };
 }
 
+/** What is left of one of the caller's quotas after this call was counted (ADR-0028). Numbers only. */
+export interface QuotaStatus {
+  readonly metric: 'calls' | 'upstream';
+  readonly period: 'day' | 'month';
+  readonly limit: number;
+  readonly remaining: number;
+  /** Epoch milliseconds. */
+  readonly resetsAt: number;
+}
+
 export interface ToolContext {
   readonly requestId: string;
   readonly clock: Clock;
@@ -132,6 +143,10 @@ export interface ToolContext {
   readonly callerKey?: string;
   /** Where a person approves a change (ADR-0023). Absent: nothing can be written. */
   readonly writes?: WriteApprovals;
+  /** Hears of each request of this call, when the host observes it (ADR-0029). */
+  readonly telemetry?: UpstreamRecorder;
+  /** The host's quotas for this caller, for `whoami` (ADR-0028). Absent: none is set. */
+  readonly quota?: readonly QuotaStatus[];
   /** Names of the tools this caller holds. */
   readonly grantedTools: readonly string[];
   /** Aborted when the host's time limit for this call is over: upstream requests, retries and waits stop. */

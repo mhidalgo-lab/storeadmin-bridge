@@ -40,13 +40,17 @@ async function snapshot(d: SqlDriver) {
   return { tables, indexes: named('index'), triggers: Object.keys(named('trigger')) };
 }
 
-/** What step 5 added: the pending writes and the switches. Left out to compare the rest with what was there. */
-const ADDED = ['writes', 'writes_experimental', 'write_approval'];
+/** What steps 5 and 6 added: switches, pending writes, quotas. Left out to compare the rest with what was there. */
+const ADDED = ['writes', 'writes_experimental', 'write_approval', 'quotas'];
 const added = (name: string): boolean => ADDED.includes(name);
 const oldRows = (rows: ReadonlyArray<Record<string, unknown>>) =>
   rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !added(k))));
 function before5(s: Awaited<ReturnType<typeof snapshot>>) {
-  const { pending_writes: _, ...tables } = s.tables as Record<
+  const {
+    pending_writes: _,
+    quota_usage: _q,
+    ...tables
+  } = s.tables as Record<
     string,
     { rows: Record<string, unknown>[]; columns: Record<string, unknown>[]; keys: string[] }
   >;
@@ -58,7 +62,9 @@ function before5(s: Awaited<ReturnType<typeof snapshot>>) {
         { ...t, rows: oldRows(t.rows), columns: t.columns.filter((c) => !added(String(c['name']))) },
       ]),
     ),
-    indexes: Object.fromEntries(Object.entries(s.indexes).filter(([n]) => !n.startsWith('pending_writes_'))),
+    indexes: Object.fromEntries(
+      Object.entries(s.indexes).filter(([n]) => !n.startsWith('pending_writes_') && n !== 'quota_usage_day'),
+    ),
   };
 }
 

@@ -17,6 +17,10 @@ import {
   DEFAULT_WRITE_LIMIT,
   KEYCHAIN_PREFIX,
   MAX_CONCURRENCY,
+  parseTelemetrySettings,
+  TELEMETRY_ENV_KEYS,
+  TelemetryConfigError,
+  type TelemetrySettings,
 } from '@storeadmin-bridge/core';
 import {
   type AppConfig,
@@ -61,6 +65,8 @@ export const WORKER_ENV_KEYS = [
   ...IDENTITY_ENV_KEYS,
   // OAuth for MCP clients (ADR-0020).
   ...OAUTH_ENV_KEYS,
+  // Self-monitoring (ADR-0029); the headers are a secret of the Worker. There is no interval: each request sends.
+  ...TELEMETRY_ENV_KEYS.filter((k) => k !== 'SAB_OTEL_INTERVAL_MS'),
 ] as const;
 
 const NOT_ON_WORKERS: Readonly<Record<string, string>> = {
@@ -68,6 +74,7 @@ const NOT_ON_WORKERS: Readonly<Record<string, string>> = {
   SAB_LISTEN: 'the platform serves the Worker',
   SAB_TRUSTED_PROXIES: 'the client address comes from the CF-Connecting-IP header Cloudflare sets',
   SAB_ALLOW_PRIVATE_ADDRESSES: 'a Worker does not reach private networks',
+  SAB_OTEL_INTERVAL_MS: 'a Worker sends what it recorded at the end of each request',
 };
 
 export interface WorkerConfig {
@@ -75,6 +82,8 @@ export interface WorkerConfig {
   readonly plan: PlanPreset;
   readonly masterKey: string | undefined;
   readonly masterKeyPrevious: string | undefined;
+  /** Absent: telemetry is off. */
+  readonly telemetry: TelemetrySettings | undefined;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
 }
 
@@ -134,6 +143,17 @@ function signInFrom(env: WorkerEnv, testMode: boolean): { identity: IdentityConf
     return { identity, oauth: parseOAuthConfig(values, { signIn: identity.providers.length > 0 }) };
   } catch (error) {
     if (error instanceof IdentityConfigError) throw new WorkerConfigError(error.message);
+    throw error;
+  }
+}
+
+function telemetryFrom(env: WorkerEnv): TelemetrySettings | undefined {
+  const values: Record<string, string | undefined> = {};
+  for (const name of TELEMETRY_ENV_KEYS) values[name] = text(env, name);
+  try {
+    return parseTelemetrySettings(values);
+  } catch (error) {
+    if (error instanceof TelemetryConfigError) throw new WorkerConfigError(error.message);
     throw error;
   }
 }
@@ -203,6 +223,7 @@ export function parseWorkerEnv(env: WorkerEnv): WorkerConfig {
   return {
     app,
     plan,
+    telemetry: telemetryFrom(env),
     masterKey: text(env, 'SAB_MASTER_KEY'),
     masterKeyPrevious: text(env, 'SAB_MASTER_KEY_PREVIOUS'),
     logLevel: oneOf(env, 'SAB_LOG_LEVEL', ['debug', 'info', 'warn', 'error'], 'info'),

@@ -8,6 +8,7 @@ import {
   flashLocation,
   type PageFrame,
 } from '@storeadmin-bridge/admin-ui';
+import { QUOTA_FIELDS } from '@storeadmin-bridge/storage';
 import { ApiError, invalid } from '../../admin/errors.ts';
 import { HttpCode } from '../../codes.ts';
 import type { Form, Problem, View } from '../frame.ts';
@@ -102,4 +103,15 @@ export function tokenStatus(
 ): 'live' | 'expired' | 'revoked' {
   if (token.revokedAt !== undefined) return 'revoked';
   return token.expiresAt !== undefined && token.expiresAt <= now ? 'expired' : 'live';
+}
+
+/** The quota fields of a form (ADR-0028): an empty field removes the setting. */
+export function quotasOf(form: Form): Record<string, number | string | null> {
+  return Object.fromEntries(
+    QUOTA_FIELDS.map((name) => {
+      const v = (form.text(name) ?? '').trim();
+      // Anything that is not a number stays as typed, and the schema refuses it.
+      return [name, v === '' ? null : /^\d+$/.test(v) ? Number(v) : v];
+    }),
+  );
 }

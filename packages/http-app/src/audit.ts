@@ -149,6 +149,15 @@ export async function appendAudit(storage: Storage, logger: Logger, row: NewAudi
   }
 }
 
+/** As `appendAudit`, for a row that a failed batch may or may not have written: never a second one. */
+export async function appendAuditOnce(storage: Storage, logger: Logger, row: NewAuditRecord): Promise<void> {
+  try {
+    await storage.audit.appendOnce(row);
+  } catch (error) {
+    logger.error('audit write failed', { action: row.action, kind: row.kind, error });
+  }
+}
+
 const DAY_MS = 86_400_000;
 /** The most `SAB_SESSION_IDLE_MINUTES` can be: a session that rested longer is over whatever the setting. */
 export const LONGEST_IDLE_MS = DAY_MS;

@@ -8,12 +8,33 @@ import {
   writesTo,
 } from '../commerce/connection.ts';
 import type { StoreProfile } from '../commerce/profile.ts';
-import type { ToolContext } from '../context.ts';
+import type { QuotaStatus, ToolContext } from '../context.ts';
 import { shapeResult } from '../output/result.ts';
 import { defineTool, type ToolDefinition } from '../tool.ts';
 import { VERSION } from '../version.ts';
 
 const time = (ms: number): string => `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+
+const QUOTA_WORDS = { calls: 'tool calls', upstream: 'requests to the store' } as const;
+
+/** The caller's quotas in our words, this call counted (with its declared cost until it ends). */
+function describeQuota(quota: readonly QuotaStatus[]) {
+  const at = (ms: number): string => new Date(ms).toISOString().replace('.000Z', 'Z');
+  const parts = quota.map(
+    (q) =>
+      `${q.remaining} of ${q.limit} ${QUOTA_WORDS[q.metric]} left this ${q.period} (resets ${at(q.resetsAt)})`,
+  );
+  return {
+    note: `Your quota on this server: ${parts.join('; ')}. This call is counted, with up to its declared requests.`,
+    structured: quota.map((q) => ({
+      metric: q.metric,
+      period: q.period,
+      limit: q.limit,
+      remaining: q.remaining,
+      resetsAt: at(q.resetsAt),
+    })),
+  };
+}
 
 function profileLine(p: StoreProfile | undefined): string {
   if (p === undefined) return 'Not looked at yet: that happens on first use, or with refresh.';
@@ -149,6 +170,7 @@ export const whoami: ToolDefinition = defineTool({
     const writing = ctx.writes !== undefined && listed.some((d) => d.writes);
     const left = writing ? await ctx.writes?.remaining() : undefined;
     const n = stores.connections.length;
+    const quota = ctx.quota === undefined || ctx.quota.length === 0 ? undefined : describeQuota(ctx.quota);
     return shapeResult(ctx, {
       summary:
         n === 0
@@ -199,6 +221,7 @@ export const whoami: ToolDefinition = defineTool({
         ...(left?.own === undefined
           ? []
           : [`Changes left today: ${Math.min(left.own, left.server ?? left.own)}.`]),
+        ...(quota === undefined ? [] : [quota.note]),
         `Unofficial project, not affiliated with or endorsed by Adobe.${writing ? '' : ' Read-only.'}`,
       ],
       structured: {
@@ -207,6 +230,7 @@ export const whoami: ToolDefinition = defineTool({
         defaultConnection: stores.defaultName ?? null,
         writes: writing ? { approval: ctx.writes?.policy, leftToday: left ?? {} } : null,
         tools: toolset?.granted(ctx.grantedTools) ?? ctx.grantedTools,
+        ...(quota === undefined ? {} : { quota: quota.structured }),
       },
     });
   },

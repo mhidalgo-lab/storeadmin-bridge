@@ -8,7 +8,14 @@ import { builtInRegistry, createUpstreamGate, type ToolContext } from '@storeadm
 import { describe, expect, it } from 'vitest';
 import { CLAIMS } from '../../../packages/core/test/harness/extension.ts';
 import { storageWriteApprovals } from '../../../packages/http-app/src/writes.ts';
-import { D1_COST, derivedCallBudget, heaviestCall, PLANS, SUBREQUESTS } from '../src/plans.ts';
+import {
+  D1_COST,
+  derivedCallBudget,
+  heaviestCall,
+  optionalShares,
+  PLANS,
+  SUBREQUESTS,
+} from '../src/plans.ts';
 import { type World, world } from './world.ts';
 
 /** A call in an isolate that has nothing in memory, on a store that was looked at before. */
@@ -63,6 +70,25 @@ describe('what one invocation costs in calls to D1', () => {
       perStoreRequest: D1_COST.perStoreRequest,
     });
     expect(some.d1).toBeLessThanOrEqual(none.d1 + some.store * D1_COST.perStoreRequest);
+  });
+
+  it('matches the constant for a call on a grant with a quota', async () => {
+    const { w, token } = await measured();
+    const plain = [await cold(w, token, 'whoami'), await cold(w, token, 'acme_warranty_list_tags')];
+    const [workspace] = (await w.runtime.deps.storage.workspaces.list()).items;
+    await w.runtime.deps.storage.workspaces.update(workspace?.id ?? '', {
+      quotas: { callsPerDay: 1000, upstreamPerDay: 1000 },
+    });
+    const counted = [await cold(w, token, 'whoami'), await cold(w, token, 'acme_warranty_list_tags')];
+    // Nothing to settle, and as much as one request less than declared: the audit row's batch either way.
+    expect(counted.map((c, i) => c.d1 - (plain[i]?.d1 ?? 0))).toEqual([D1_COST.perQuota, D1_COST.perQuota]);
+    // The same when the call fails before it made what it declared.
+    const fresh = await w.restart();
+    fresh.count.reset();
+    await fresh.call(token, 'get_product', { sku: 'NOPE' });
+    expect(fresh.count.d1 - fresh.count.store * D1_COST.perStoreRequest).toBeLessThanOrEqual(
+      D1_COST.perCall + D1_COST.perQuota,
+    );
   });
 
   it('matches the constant for a slot that was not free', async () => {
@@ -217,6 +243,23 @@ describe('what one invocation costs in calls to D1', () => {
       .list()
       .map((t) => t.cost);
     expect(Math.max(...costs)).toBeLessThanOrEqual(PLANS.free.callBudget);
+  });
+
+  it('keeps what every call and write may reach on Free, quotas included', () => {
+    expect(PLANS.free.callBudget).toBe(8);
+    expect(PLANS.free.writeToolCost).toBe(6);
+  });
+
+  it('leaves spare subrequests for what may be left out, telemetry first', () => {
+    expect(PLANS.free.spareSubrequests).toBe(2);
+    expect(optionalShares(PLANS.free, ['logs', 'metrics', 'traces'])).toEqual({
+      telemetrySignals: ['traces', 'metrics'],
+      left: 0,
+    });
+    expect(optionalShares(PLANS.free, ['logs'])).toEqual({ telemetrySignals: ['logs'], left: 1 });
+    expect(optionalShares(PLANS.free)).toEqual({ telemetrySignals: [], left: 2 });
+    expect(optionalShares(PLANS.paid, ['logs', 'metrics', 'traces']).telemetrySignals).toHaveLength(3);
+    expect(PLANS.paid.spareSubrequests).toBeGreaterThan(100);
   });
 
   it('keeps the heaviest invocation of each plan within its limit', () => {

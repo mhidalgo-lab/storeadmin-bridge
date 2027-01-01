@@ -9,6 +9,8 @@ import { ROOT, repoFiles } from '../files.ts';
 /** Files that call the global `fetch`, and why each is safe. */
 const ALLOWED: Readonly<Record<string, string>> = {
   'packages/core/src/outbound.ts': 'the redirect policy itself',
+  'packages/core/src/telemetry/record.ts': '`fetch` there is the wrapped fetch it was given',
+  'packages/core/src/telemetry/exporter.ts': '`fetch` there is noRedirects(deps.fetch)',
 };
 
 /** A call of `fetch(...)` or `globalThis.fetch(...)`; not a method of another object, and not a method definition. */

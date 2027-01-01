@@ -223,6 +223,25 @@ test('the member signs in, makes a device token, and a real MCP call with it wor
   member.expectClean();
 });
 
+test('the owner sets a quota with its form, and the usage page counts the call of the member', async () => {
+  await admin.goto('/admin/workspaces');
+  await admin.getByRole('link', { name: 'Harbor shared' }).click();
+  const form = admin.getByRole('form', { name: 'Quotas' });
+  await form.getByLabel('Tool calls per day').fill('500');
+  await form.getByRole('button', { name: 'Save quotas' }).click();
+  await flash(admin, 'Saved.');
+  await expect(form.getByLabel('Tool calls per day')).toHaveValue('500');
+  await checkPage(admin);
+
+  const counted = await call('harbor', 'search_orders');
+  expect(counted.isError, counted.text).toBe(false);
+  await admin.getByRole('link', { name: 'What each person used' }).click();
+  await heading(admin, 'Quota usage of Harbor shared');
+  await expect(admin.getByRole('row').filter({ hasText: GRACE.email })).toContainText('1 of 500');
+  await checkPage(admin);
+  owner.expectClean();
+});
+
 test('the member signs in to the store with a one-time code, and calls use that login', async () => {
   await createToken(grace, 'mine');
   const before = await call('mine', 'search_orders');

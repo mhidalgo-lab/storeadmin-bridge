@@ -4,7 +4,7 @@
 
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
-import type { Stores, ToolContext } from '../../src/index.ts';
+import type { Stores, TelemetryObserver, ToolContext } from '../../src/index.ts';
 import {
   BUILT_IN_PACKS,
   buildMcpServer,
@@ -452,6 +452,7 @@ export async function connectShop(
     connection?: Partial<Connection>;
     now?: string;
     context?: Partial<ToolContext>;
+    telemetry?: TelemetryObserver;
     /** On Adobe Commerce as a Cloud Service. */
     saas?: boolean;
   } = {},
@@ -478,6 +479,7 @@ export async function connectShop(
   const server = buildMcpServer({
     tools: toolset.possible(),
     contextFor: () => testContext({ clock, stores, toolset, ...options.context }),
+    ...(options.telemetry === undefined ? {} : { telemetry: options.telemetry }),
   });
   const client = new Client({ name: 'test', version: '0.0.0' });
   const [a, b] = InMemoryTransport.createLinkedPair();

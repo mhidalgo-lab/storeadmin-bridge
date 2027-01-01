@@ -7,6 +7,7 @@ import { describeIdentityContract } from '../../storage/test/identity-contract.t
 import { describeOAuthContract } from '../../storage/test/oauth-contract.ts';
 import { describePendingWritesContract } from '../../storage/test/pending-writes-contract.ts';
 import { describePersonalContract } from '../../storage/test/personal-contract.ts';
+import { describeQuotaContract } from '../../storage/test/quotas-contract.ts';
 import { openSqliteStorage } from '../src/index.ts';
 
 const memory = async (): Promise<StorageHandle> => ({ storage: openSqliteStorage(':memory:') });
@@ -27,4 +28,5 @@ for (const [name, make] of [
   describePersonalContract(name, make);
   describeOAuthContract(name, make);
   describePendingWritesContract(name, make);
+  describeQuotaContract(name, make);
 }

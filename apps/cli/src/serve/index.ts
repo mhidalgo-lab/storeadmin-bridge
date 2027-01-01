@@ -8,6 +8,7 @@ import { createLogger, type Logger } from '@storeadmin-bridge/core';
 import { createApp, isLoopbackHost, purgeAudit } from '@storeadmin-bridge/http-app';
 import { ConfigError, type Env } from '../config.ts';
 import type { Io } from '../main.ts';
+import { startProcessTelemetry } from '../telemetry.ts';
 import { type OpenOptions, openRuntime } from './boot.ts';
 import { parseServeEnv } from './env.ts';
 import { createNodeServer } from './node-http.ts';
@@ -29,7 +30,15 @@ export async function startServe(env: Env, options: Partial<OpenOptions> = {}): 
   const logger: Logger = options.logger ?? createLogger({ level: config.logLevel });
   const runtime = await openRuntime(config, { ...options, logger });
   const stopping = new AbortController();
-  const deps = { ...runtime.deps, stopping: stopping.signal };
+  const telemetry =
+    config.telemetry === undefined
+      ? undefined
+      : startProcessTelemetry(config.telemetry, { host: 'serve', logger });
+  const deps = {
+    ...runtime.deps,
+    stopping: stopping.signal,
+    ...(telemetry === undefined ? {} : { telemetry }),
+  };
   let server: Server | undefined;
   try {
     const app = createApp(deps);
@@ -111,6 +120,8 @@ export async function startServe(env: Env, options: Partial<OpenOptions> = {}): 
           }),
         ]);
         clearTimeout(late);
+        // Last: what the calls above made is then in it.
+        await telemetry?.shutdown();
         await runtime.close();
       })();
       return closing;
@@ -119,6 +130,7 @@ export async function startServe(env: Env, options: Partial<OpenOptions> = {}): 
   } catch (error) {
     server?.closeAllConnections();
     server?.close();
+    await telemetry?.shutdown();
     await runtime.close().catch(() => undefined);
     throw error;
   }

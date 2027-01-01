@@ -2,27 +2,12 @@
 import { describe, expect, it } from 'vitest';
 import { APPROVAL_SENTENCE, builtInRegistry } from '../src/index.ts';
 import { EXPERIMENTAL_SENTENCE } from '../src/writes/common.ts';
+import { CALLS } from './harness/calls.ts';
 import { PACK_FIXTURES } from './harness/packs/index.ts';
 import { connectShop, type ShopResult, shopData } from './harness/shop.ts';
 
 type Row = Record<string, unknown>;
 
-/** One call of each tool that works, the most expensive way. */
-const CALLS: ReadonlyArray<readonly [string, Row]> = [
-  ['whoami', {}],
-  ['list_stores', {}],
-  ['search_products', { name: 'm' }],
-  ['get_product', { sku: 'MUG-1' }],
-  ['list_categories', {}],
-  ['get_attribute', { code: 'color' }],
-  ['search_orders', { store_view: 'default' }],
-  ['get_order', { order_id: 1, store_view: 'default' }],
-  ['list_order_documents', { order_number: '000000002', store_view: 'default' }],
-  ['get_stock', { sku: 'MUG-1' }],
-  ['diagnose_product', { sku: 'MUG-1', store_view: 'default' }],
-  ['diagnose_order', { order_id: 1, store_view: 'default' }],
-  ...PACK_FIXTURES.flatMap((p) => p.calls),
-];
 /** These show codes, numbers and our own words only. */
 const SILENT = new Set([
   'whoami',

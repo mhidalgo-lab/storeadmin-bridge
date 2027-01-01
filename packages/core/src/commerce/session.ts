@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // A signed-in store: adds the credential to each request and explains a refusal (ADR-0004). One per connection, kept
 // by the host for the life of the process, because it remembers a refused login so that it is never repeated.
+
 import type { Limiter, ToolContext } from '../context.ts';
 import { ErrorCode, SabError } from '../errors.ts';
 import { UNQUEUED_LIMITERS } from '../http/limiter.ts';
 import { discard, readCapped, throwIfStopped } from '../http/read.ts';
 import type { FetchLike } from '../outbound.ts';
 import type { Secret } from '../secret.ts';
+import { recordedFetch } from '../telemetry/record.ts';
+import type { RequestKind } from '../telemetry/types.ts';
 import type { WriteTicket } from '../writes/ticket.ts';
 import { type SignInResult, signInAdmin, statusError, tokenExpiry } from './admin-login.ts';
 import {
@@ -103,7 +106,7 @@ export interface SessionOptions {
 
 const REFUSED_HINT = 'Check both where they were made, correct the configuration and restart this server.';
 
-type CallContext = Pick<ToolContext, 'budget' | 'clock' | 'random' | 'limits' | 'signal'>;
+type CallContext = Pick<ToolContext, 'budget' | 'clock' | 'random' | 'limits' | 'signal' | 'telemetry'>;
 type Blocked = Exclude<SignInResult['kind'], 'token'>;
 /** The kinds that get a token by signing in. */
 type Renewed = Extract<Credential, { kind: 'admin' | 'ims' }>;
@@ -207,7 +210,7 @@ export class StoreSession {
         },
         body,
       },
-      { fetch: this.#o.fetch, timeoutMs: ctx.limits.requestTimeoutMs, signal: ctx.signal },
+      { fetch: this.#recorded(ctx, 'write'), timeoutMs: ctx.limits.requestTimeoutMs, signal: ctx.signal },
     );
     if (this.connection.platform === 'saas' && res.status === 403) {
       discard(res);
@@ -232,7 +235,7 @@ export class StoreSession {
         headers: { 'content-type': 'application/json', ...(view === undefined ? {} : { store: view }) },
         body: JSON.stringify({ query: request.query, variables: request.variables }),
       },
-      { fetch: this.#o.fetch, timeoutMs: ctx.limits.requestTimeoutMs, signal: ctx.signal },
+      { fetch: this.#recorded(ctx, 'graphql'), timeoutMs: ctx.limits.requestTimeoutMs, signal: ctx.signal },
     );
   }
 
@@ -243,8 +246,12 @@ export class StoreSession {
     return send(
       `${this.connection.url}/magento_version`,
       { method: 'GET', headers: { accept: 'text/plain, */*' } },
-      { fetch: this.#o.fetch, timeoutMs: ctx.limits.requestTimeoutMs, signal: ctx.signal },
+      { fetch: this.#recorded(ctx, 'version'), timeoutMs: ctx.limits.requestTimeoutMs, signal: ctx.signal },
     );
+  }
+
+  #recorded(ctx: CallContext, kind: RequestKind): FetchLike {
+    return recordedFetch(this.#o.fetch, ctx, kind);
   }
 
   async #attempt(
@@ -276,7 +283,11 @@ export class StoreSession {
     const res = await send(
       query.length === 0 ? url : `${url}?${encodeQuery(query)}`,
       { method: 'GET', headers: { ...headers, authorization } },
-      { fetch: this.#o.fetch, timeoutMs: ctx.limits.requestTimeoutMs, signal: ctx.signal },
+      {
+        fetch: this.#recorded(ctx, request === 'schema' ? 'schema' : 'rest'),
+        timeoutMs: ctx.limits.requestTimeoutMs,
+        signal: ctx.signal,
+      },
     );
     // On the Cloud Service this is about the organization or the role, not about a firewall.
     if (this.connection.platform === 'saas' && res.status === 403) {
@@ -365,7 +376,7 @@ export class StoreSession {
   /** What signs in without a person, or undefined when only a person can. */
   #sender(c: Renewed, ctx: CallContext): (() => Promise<SignInResult>) | undefined {
     // Not tied to this call's own time limit: other calls may be waiting for it.
-    const o = { fetch: this.#o.fetch, timeoutMs: ctx.limits.requestTimeoutMs };
+    const o = { fetch: this.#recorded(ctx, 'sign-in'), timeoutMs: ctx.limits.requestTimeoutMs };
     if (c.kind === 'admin') {
       const { username, password } = c;
       return password === undefined

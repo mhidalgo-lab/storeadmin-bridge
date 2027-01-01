@@ -4,29 +4,13 @@
 // limit and a size cap. Nothing the server says is printed, except numbers, fixed words and a strict version or code.
 import { type FetchLike, outboundFetch, VERSION } from '@storeadmin-bridge/core';
 import type { Env } from '../config.ts';
+import { proxied } from '../proxy.ts';
 
 const TIMEOUT_MS = 15_000;
 const SMALL_BYTES = 64 * 1024;
 const MCP_BYTES = 4 * 1024 * 1024;
 const PROTOCOL = '2025-06-18';
 const LOOPBACK = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;
-
-/**
- * Whether Node would send a request to this `http` address to a proxy from the environment, which would then read it.
- * Node does so when asked to, for this computer too unless `NO_PROXY` names the host. Read narrowly: only an exact
- * name exempts.
- */
-export function proxied(origin: string, env: Env, args: readonly string[] = process.execArgv): boolean {
-  const url = new URL(origin);
-  if (url.protocol !== 'http:') return false;
-  const asked =
-    env['NODE_USE_ENV_PROXY'] === '1' ||
-    [...args, ...(env['NODE_OPTIONS'] ?? '').split(/\s+/)].includes('--use-env-proxy');
-  // The lower case name wins, as in Node.
-  if (!asked || !(env['http_proxy'] ?? env['HTTP_PROXY'])) return false;
-  const exempt = (env['no_proxy'] ?? env['NO_PROXY'] ?? '').toLowerCase().split(/[,\s]+/);
-  return !exempt.some((e) => e === '*' || e === url.hostname || e === url.host);
-}
 
 export interface ServerAddress {
   readonly origin: string;

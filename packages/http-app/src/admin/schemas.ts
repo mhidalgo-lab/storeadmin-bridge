@@ -9,6 +9,7 @@ import {
   IMS_ORG_ID_RE,
   STORE_VIEW_RE,
 } from '@storeadmin-bridge/core';
+import { MAX_QUOTA } from '@storeadmin-bridge/storage';
 import { z } from 'zod';
 
 const LABEL_RE = /^[a-z][a-z0-9_-]{0,31}$/;
@@ -62,6 +63,20 @@ const storeLimit = z
   .refine((l) => l.websites.length + l.storeViews.length > 0, {
     message: 'must name a website or a store view',
   });
+
+// Quotas (ADR-0028), field by field: in a change, a field left out is kept and `null` removes it.
+const quota = z.number().int().min(1).max(MAX_QUOTA);
+const quotaObject = <S extends z.ZodType>(value: S) =>
+  z.strictObject({
+    callsPerDay: value.optional(),
+    callsPerMonth: value.optional(),
+    upstreamPerDay: value.optional(),
+    upstreamPerMonth: value.optional(),
+  });
+/** A grant may also lift the workspace's default for one person. */
+const grantQuota = z.union([quota, z.literal('unlimited')], {
+  error: 'must be a whole number from 1, or "unlimited"',
+});
 
 const someField = { message: 'send at least one field to change' };
 const notEmpty = (o: object) => Object.keys(o).length > 0;
@@ -137,6 +152,7 @@ const workspace = {
   writes: z.boolean().default(false),
   writesExperimental: z.boolean().default(false),
   writeApproval: z.enum(['panel', 'client']).default('panel'),
+  quotas: quotaObject(quota).optional(),
 };
 /** A shared one names a credential, a personal one only a store: each person adds their own login. */
 export const WorkspaceCreate = z.union([
@@ -153,6 +169,7 @@ export const WorkspacePatch = z
     writes: z.boolean().optional(),
     writesExperimental: z.boolean().optional(),
     writeApproval: z.enum(['panel', 'client']).optional(),
+    quotas: quotaObject(quota.nullable()).optional(),
   })
   .refine(notEmpty, someField);
 
@@ -173,6 +190,7 @@ export const GrantCreate = z.strictObject({
   customerData: z.boolean().default(false),
   writes: z.boolean().default(false),
   storeLimit: storeLimit.optional(),
+  quotas: quotaObject(grantQuota).optional(),
 });
 export const GrantPatch = z
   .strictObject({
@@ -182,6 +200,7 @@ export const GrantPatch = z
     writes: z.boolean().optional(),
     /** `null`: the whole store. */
     storeLimit: storeLimit.nullable().optional(),
+    quotas: quotaObject(grantQuota.nullable()).optional(),
   })
   .refine(notEmpty, someField);
 

@@ -141,6 +141,12 @@ Settings that are not secrets go in `vars` of `apps/worker/wrangler.deploy.jsonc
 `observability`, `placement`, `limits`, `logpush`, `tail_consumers` and `account_id`; the rest comes from the release. Names:
 [configuration](../reference/configuration.md#on-cloudflare).
 
+### Telemetry
+
+Off by default. Put `"SAB_OTEL": "true"` and `"SAB_OTEL_ENDPOINT"` in `vars`, and run `pnpm cf:setup` with `SAB_OTEL_HEADERS` in
+its environment if your collector needs a key: it is stored as a secret. On Free there is room to send two signals of three:
+[observability](observability.md).
+
 ### Changes to the store
 
 Off by default. Put `"SAB_WRITES": "true"` in `vars`, run `pnpm cf:setup` again, and switch it on for a workspace and a person:

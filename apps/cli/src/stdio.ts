@@ -27,6 +27,7 @@ import type { Config, Env } from './config.ts';
 import { type LoadedExtensions, loadExtensions } from './extension/load.ts';
 import { LoginFile, stateDir } from './logins.ts';
 import { ProfileFile } from './profile-file.ts';
+import { exportOnExit, startProcessTelemetry } from './telemetry.ts';
 
 /** A look at a store may read its list of endpoints, which is much larger than the answer of a tool. */
 export const LOOK = { maxResponseBytes: 16 * 1024 * 1024, requestTimeoutMs: 30_000, callBudget: 15 };
@@ -122,6 +123,11 @@ export async function startStdio(config: Config, env: Env): Promise<void> {
       for (const s of servers) s.offer(names);
     },
   });
+  const telemetry =
+    config.telemetry === undefined
+      ? undefined
+      : startProcessTelemetry(config.telemetry, { host: 'stdio', logger });
+  if (telemetry !== undefined) exportOnExit(telemetry);
   await host.profiles.load();
   host.profiles.start();
   for (const { manifest: m, digest } of extensions.loaded)
@@ -133,6 +139,7 @@ export async function startStdio(config: Config, env: Env): Promise<void> {
       offered: offered(),
       contextFor: host.contextFor,
       sessionful: true,
+      ...(telemetry === undefined ? {} : { telemetry: telemetry.observer }),
       onToolCall: (e) => logger.info('tool call', { ...e }),
       onPrompt: (e) => logger.info('prompt', { ...e }),
       // Without a store there is nothing they could be about.

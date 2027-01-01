@@ -52,6 +52,12 @@ the address they sign in with. Then open the workspace and give each of them acc
 
 A new version changes nothing until you move a workspace to it, and the version before stays there to go back to.
 
+### Quotas
+
+On a workspace page, set how many tool calls and requests to the store each person may use in a day and a month; on the page of one
+access, override or lift them. Only an owner can raise or remove a
+quota of a workspace. **Usage** shows what each has used. How they count: [self-hosting](self-hosting.md#quotas).
+
 ### Changes to the store
 
 With `SAB_WRITES=true` on the server, an owner switches "Allow changes to the store" on in a workspace and "May propose changes" in

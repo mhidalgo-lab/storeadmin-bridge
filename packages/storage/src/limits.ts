@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Shared limits in SQL: they hold across processes because each decision is one statement or one batch.
 
+import { quotaPurgeStatement } from './quotas.ts';
 import { type LimitStore, type SqlDriver, type SqlStatement, StorageError } from './types.ts';
 
 const posInt = (n: number, what: string): void => {
@@ -133,6 +134,8 @@ export function createLimitStore(driver: SqlDriver, newLeaseId: (prefix: string)
           sql: 'DELETE FROM limit_backoff WHERE key IN (SELECT key FROM limit_backoff WHERE until <= ? LIMIT ?)',
           params: [now, max],
         },
+        // Here so that the purge of counters adds no query.
+        quotaPurgeStatement(now, max),
       ]);
       return res.reduce((n, r) => n + r.changes, 0);
     },

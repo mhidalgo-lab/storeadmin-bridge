@@ -4,6 +4,8 @@
 // written once in this package (SQLite dialect, which D1 speaks too). Records hold our own configuration and counters,
 // never data of a store. Secrets are stored sealed and only `@storeadmin-bridge/auth` opens them.
 
+import type { GrantQuotaSettings, QuotaPatch, QuotaSettings, QuotaStore } from './quotas.ts';
+
 // ---------------------------------------------------------------------------------------------------------------
 // Driver
 
@@ -182,6 +184,8 @@ export interface CredentialRecord {
 
 /** A workspace is one project's connection, offered at `/w/<slug>/mcp`: one store, and who signs in to it. */
 export interface WorkspaceRecord {
+  /** The default each of its grants gets (ADR-0028). Absent: no quota. */
+  readonly quotas?: QuotaSettings;
   readonly id: string;
   /** URL segment and connection name, `^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$`; unique. */
   readonly slug: string;
@@ -242,6 +246,8 @@ export interface StoreLimitRecord {
 
 /** Who may use a workspace, and how much of it. One grant per user and workspace. */
 export interface GrantRecord {
+  /** Over the quotas of the workspace, field by field (ADR-0028). */
+  readonly quotas?: GrantQuotaSettings;
   readonly id: string;
   readonly workspaceId: string;
   readonly userId: string;
@@ -918,6 +924,8 @@ export interface Storage {
         >
       > & {
         storeView?: string | null;
+        /** Field by field: absent keeps, `null` removes. */
+        quotas?: QuotaPatch<QuotaSettings>;
       },
       opts?: MutationOptions,
     ): Promise<WorkspaceRecord>;
@@ -988,6 +996,7 @@ export interface Storage {
       id: string,
       patch: Partial<Pick<GrantRecord, 'packs' | 'extensions' | 'customerData' | 'writes'>> & {
         storeLimit?: StoreLimitRecord | null;
+        quotas?: QuotaPatch<GrantQuotaSettings>;
       },
       opts?: MutationOptions,
     ): Promise<GrantRecord>;
@@ -1020,6 +1029,8 @@ export interface Storage {
   };
   readonly audit: {
     append(row: NewAuditRecord): Promise<AuditRecord>;
+    /** Appends the row unless it is there: for a retry after a batch that may have been applied (same request, action and time). */
+    appendOnce(row: NewAuditRecord): Promise<void>;
     /** Newest first; `after` continues below a seq. */
     list(
       page?: PageRequest & { workspaceId?: string; userId?: string; extensionId?: string; since?: number },
@@ -1035,6 +1046,7 @@ export interface Storage {
   /** OAuth for MCP clients (ADR-0020). */
   readonly oauth: OAuthStore;
   readonly pendingWrites: PendingWriteStore;
+  readonly quotas: QuotaStore;
   /** Key-value settings of the server (audit retention days, owner bootstrapped). */
   readonly settings: {
     get(key: string): Promise<string | undefined>;

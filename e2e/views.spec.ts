@@ -10,7 +10,7 @@ import { ADA, CLOUD, GRACE, type Person } from './world.ts';
 test.describe.configure({ mode: 'serial' });
 
 const WORDS = new Set(
-  'admin account stores credentials workspaces extensions users tokens apps audit new devices sessions login grants approvals'.split(
+  'admin account stores credentials workspaces extensions users tokens apps audit new devices sessions login grants approvals usage'.split(
     ' ',
   ),
 );
@@ -24,6 +24,7 @@ const shape = (path: string): string =>
 const PICTURES = new Set([
   '/admin',
   '/admin/workspaces/:x',
+  '/admin/workspaces/:x/usage',
   '/admin/audit',
   '/admin/tokens',
   '/admin/apps',
@@ -145,6 +146,7 @@ test('every page of the owner, and the end of every session behind its box', asy
     '/admin/workspaces',
     '/admin/workspaces/:x',
     '/admin/workspaces/:x/grants/:x',
+    '/admin/workspaces/:x/usage',
     '/admin/workspaces/new',
   ]);
   await owner.page.goto('/admin/users');
