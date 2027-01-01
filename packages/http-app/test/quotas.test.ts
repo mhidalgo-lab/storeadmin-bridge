@@ -95,9 +95,10 @@ describe('tool call quotas', () => {
       seen.push('charge');
       return charge(...a);
     };
-    t.storage.quotas.settle = (...a) => (
-      seen.push(a[3] === undefined ? 'settle' : 'settle+audit'), settle(...a)
-    );
+    t.storage.quotas.settle = (...a) => {
+      seen.push(a[3] === undefined ? 'settle' : 'settle+audit');
+      return settle(...a);
+    };
     t.storage.audit.append = (...a) => {
       seen.push('append');
       return append(...a);
