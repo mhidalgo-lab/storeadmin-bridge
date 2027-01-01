@@ -94,6 +94,7 @@ function describeWrites(m: Extension['manifest'], io: Io): void {
       io.out(
         `    sends ${path}: ${'value' in f ? `always ${JSON.stringify(f.value)}` : `the argument ${f.argument ?? shownName(path)}${f.optional ? ', when given' : ''}`}`,
       );
+    for (const line of details(op)) io.out(`    ${line}`);
     io.out(
       `    applies to: ${w.scope === 'all' ? 'the whole store' : 'the store view of the argument store_view'}`,
     );

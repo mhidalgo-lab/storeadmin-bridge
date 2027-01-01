@@ -174,4 +174,4 @@ and more than one record in a call. The address of a page cannot be changed.
 - **What the store does next.** Indexers, e-mail copies, and modules that react to a change are not shown in the question.
 
 Every step is recorded: proposed, approved or declined, sent, and the outcome. The records hold names, ids and counts,
-never values. With stdio they go to the log.
+never values. With stdio they go to the log, whatever `SAB_LOG_LEVEL` says: it is the only record there.

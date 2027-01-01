@@ -50,6 +50,7 @@ afterAll(() => {
 
 async function connect(action: 'accept' | 'decline', env: Record<string, string> = { SAB_WRITES: 'true' }) {
   const asked: string[] = [];
+  const log: string[] = [];
   const client = new Client(
     { name: 'test', version: '0.0.0' },
     { capabilities: { elicitation: { form: {} } } },
@@ -60,21 +61,21 @@ async function connect(action: 'accept' | 'decline', env: Record<string, string>
     const content = Object.fromEntries(Object.keys(params.requestedSchema.properties).map((k) => [k, true]));
     return action === 'accept' ? { action, content } : { action };
   });
-  await client.connect(
-    new StdioClientTransport({
-      command: process.execPath,
-      args: ['--conditions=source', fileURLToPath(new URL('stdio-entry.ts', import.meta.url))],
-      env: {
-        PATH: process.env['PATH'] ?? '',
-        SAB_STATE_DIR: dir,
-        SAB_URL: url,
-        SAB_BEARER_TOKEN: 'fake-token-for-the-test',
-        SAB_PACKS: 'catalog-writes',
-        ...env,
-      },
-      stderr: 'ignore',
-    }),
-  );
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: ['--conditions=source', fileURLToPath(new URL('stdio-entry.ts', import.meta.url))],
+    env: {
+      PATH: process.env['PATH'] ?? '',
+      SAB_STATE_DIR: dir,
+      SAB_URL: url,
+      SAB_BEARER_TOKEN: 'fake-token-for-the-test',
+      SAB_PACKS: 'catalog-writes',
+      ...env,
+    },
+    stderr: 'pipe',
+  });
+  transport.stderr?.on('data', (chunk) => log.push(String(chunk)));
+  await client.connect(transport);
   const names = async () => (await client.listTools()).tools.map((t) => t.name);
   const call = async () => {
     const r = await client.callTool({
@@ -83,7 +84,7 @@ async function connect(action: 'accept' | 'decline', env: Record<string, string>
     });
     return (r.content as Array<{ text: string }>).map((c) => c.text).join('\n');
   };
-  return { client, asked, names, call };
+  return { client, asked, log, names, call };
 }
 
 describe('a change over stdio', () => {
@@ -102,6 +103,19 @@ describe('a change over stdio', () => {
           body: { product: { sku: 'MUG-1', status: 2 } },
         },
       ]);
+    } finally {
+      await c.client.close();
+    }
+  });
+
+  it('leaves its record in the log, whatever the level of the log', async () => {
+    const c = await connect('accept', { SAB_WRITES: 'true', SAB_LOG_LEVEL: 'error' });
+    try {
+      await c.call();
+      await expect.poll(() => c.log.join('')).toContain('write.outcome');
+      for (const step of ['write.proposed', 'write.approved', 'write.intent'])
+        expect(c.log.join('')).toContain(step);
+      expect(c.log.join('')).not.toContain('tool call');
     } finally {
       await c.client.close();
     }

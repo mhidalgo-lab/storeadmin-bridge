@@ -144,7 +144,7 @@ export function inspection(extension: Extension): object {
 }
 
 export interface ExtensionDiff {
-  /** Of a code extension: what of the extension as a whole is different. */
+  /** What of the extension as a whole is different. */
   readonly extension?: readonly string[];
   /** Of a code extension: what is different in full, as it was accepted and as it is deployed. */
   readonly values?: ReadonlyArray<{
@@ -202,6 +202,10 @@ export interface Described {
 
 function describedManifest({ manifest }: Extension): Described {
   const operation = (t: ToolView) => manifest.operations[t.operation];
+  const before = (t: ToolView) => {
+    const name = manifest.tools[t.name.slice(servedName(manifest.id, '').length)]?.write?.before;
+    return name === undefined ? undefined : manifest.operations[name];
+  };
   const lookups = (t: ToolView) =>
     Object.entries(manifest.lookups ?? {})
       .filter(([field]) => t.fields.includes(field))
@@ -218,14 +222,27 @@ function describedManifest({ manifest }: Extension): Described {
       ['store scope', t.storeScope],
       ['request', operation(t)],
       ['what it changes', t.write],
+      ['what it reads before the change', before(t)],
       ['labels', lookups(t)],
     ],
   };
 }
 
+/** What of the extension as a whole is different: no tool shows it. */
+export const headChanges = <T extends Pick<Manifest, 'title' | 'requires' | 'platforms'>>(
+  from: T | undefined,
+  to: T,
+): ReadonlyArray<'title' | 'requires' | 'platforms'> =>
+  from === undefined
+    ? []
+    : (['title', 'requires', 'platforms'] as const).filter((k) => !same(from[k], to[k]));
+
 /** From what is on (nothing, when it is off) to another version. */
-export const diffExtensions = (from: Extension | undefined, to: Extension): ExtensionDiff =>
-  diffDescribed(from === undefined ? undefined : describedManifest(from), describedManifest(to));
+export function diffExtensions(from: Extension | undefined, to: Extension): ExtensionDiff {
+  const diff = diffDescribed(from === undefined ? undefined : describedManifest(from), describedManifest(to));
+  const head = headChanges(from?.manifest, to.manifest);
+  return head.length === 0 ? diff : { ...diff, extension: head };
+}
 
 export function diffDescribed(from: Described | undefined, to: Described): ExtensionDiff {
   const before = from?.tools ?? [];

@@ -59,6 +59,8 @@ export interface PageSpec {
    * outside the limit are left out, so a page may hold fewer rows than asked for.
    */
   readonly keep?: (row: Row) => boolean;
+  /** The answer is known to be empty: the store is not asked. */
+  readonly nothing?: boolean;
   /** Label of the block. Default: the noun. */
   readonly source?: string;
   /** A function is asked once every row has been read. */
@@ -74,7 +76,9 @@ export async function pageResult(call: StoreCall, spec: PageSpec): Promise<ToolO
     throw new SabError(ErrorCode.CursorInvalid, 'The cursor is not valid for this call.');
   const page = from.page ?? 1;
   const skip = 'skip' in from ? (from.skip ?? 0) : 0;
-  const got = rowsIn(await call.run(spec.op, { ...spec.input, page, limit: from.size }));
+  const got: ListResult = spec.nothing
+    ? { kind: 'list', rows: [], page, limit: from.size, hasMore: false }
+    : rowsIn(await call.run(spec.op, { ...spec.input, page, limit: from.size }));
   const inside = spec.inside;
   if (inside !== undefined && !got.rows.every(inside.row)) throw inside.error();
   const kept = spec.keep === undefined ? got.rows : got.rows.filter(spec.keep);
