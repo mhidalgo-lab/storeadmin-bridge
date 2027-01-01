@@ -135,7 +135,9 @@ const withVersion = (on: readonly WorkspaceExtensionRecord[], v: ExtensionVersio
 ];
 
 /** What can be installed, or why not. */
-async function accepted(manifest: string): Promise<{ extension: Extension; warnings: readonly string[] }> {
+export async function accepted(
+  manifest: string,
+): Promise<{ extension: Extension; warnings: readonly string[] }> {
   const { extension, errors, warnings } = await parseExtension(manifest);
   const refuse = (problems: readonly string[]) =>
     new ApiError(422, 'SAB_INPUT_INVALID', 'The manifest is not accepted.', {

@@ -4,6 +4,7 @@
 // decides a change is part of the statement, and the audit row carries the same one: no change, no row. Reads made
 // before a batch only choose which error to report.
 
+import { createConfigStore } from './config-store.ts';
 import { decodeCursor, encodeCursor, pageLimit } from './cursor.ts';
 import { createIdentityStorage } from './identity-storage.ts';
 import { newId, secureRandom } from './ids.ts';
@@ -79,6 +80,7 @@ import {
   type UserRecord,
   type WorkspaceRecord,
 } from './types.ts';
+import { grantValues, versionValues, workspaceValues } from './values.ts';
 
 export interface SqlStorageOptions {
   /** Random bytes for ids; defaults to the platform CSPRNG. Injectable for tests. */
@@ -100,9 +102,6 @@ function checkStoreLimit(limit: StoreLimitRecord): void {
   checkCodes(limit.storeViews, 'grants.storeLimit');
   need(limit.websites.length + limit.storeViews.length > 0, 'grants.storeLimit');
 }
-
-const quotaColumn = (quotas: object | undefined): string | null =>
-  quotas === undefined || Object.keys(quotas).length === 0 ? null : JSON.stringify(quotas);
 
 export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions = {}): Storage {
   const random = options.random ?? secureRandom;
@@ -398,23 +397,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
         conflict('a shared workspace has a credential and a personal one has none');
       if (input.credentialId !== undefined) await needCredentialOf(input.credentialId, input.storeId);
       const wid = id('wsp');
-      const values: SqlValue[] = [
-        wid,
-        input.slug,
-        input.name,
-        input.storeId,
-        input.mode,
-        input.credentialId ?? null,
-        input.storeView ?? null,
-        JSON.stringify(input.packs),
-        bit(input.customerData),
-        now,
-        bit(input.writes === true),
-        bit(input.writesExperimental === true),
-        input.writeApproval ?? 'panel',
-        quotaColumn(input.quotas),
-        input.storeAdminUrl ?? null,
-      ];
+      const values = workspaceValues(input, wid, now);
       await write(
         [
           {
@@ -527,22 +510,6 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
     need(isText(input.title, 200), 'extensions.title');
     need(input.manifest.length > 0, 'extensions.manifest');
   };
-
-  /** In the order of `VERSION_COLS`. */
-  const versionValues = (
-    input: Omit<ExtensionVersionRecord, 'installedAt' | 'kind'>,
-    now: number,
-    kind: 'manifest' | 'code',
-  ): SqlValue[] => [
-    input.digest,
-    input.extensionId,
-    input.version,
-    input.title,
-    now,
-    input.installedBy ?? null,
-    kind,
-    input.manifest,
-  ];
 
   const extensions: Storage['extensions'] = {
     async install(input, now, opts) {
@@ -896,18 +863,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
         };
       }
       const gid = id('grt');
-      const values: SqlValue[] = [
-        gid,
-        input.workspaceId,
-        input.userId,
-        JSON.stringify(input.packs),
-        bit(input.customerData),
-        input.storeLimit ? JSON.stringify(input.storeLimit.websites) : null,
-        input.storeLimit ? JSON.stringify(input.storeLimit.storeViews) : null,
-        now,
-        bit(input.writes === true),
-        quotaColumn({ ...removed?.quotas, ...input.quotas }),
-      ];
+      const values = grantValues({ ...input, quotas: { ...removed?.quotas, ...input.quotas } }, gid, now);
       const made: Guard = { sql: 'EXISTS (SELECT 1 FROM grants WHERE id = ?)', params: [gid] };
       let changes = 0;
       await writeGrant(input.workspaceId, ids, async () => {
@@ -1301,6 +1257,7 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
     async access(tokenHash, workspaceSlug, now): Promise<AccessRow | undefined> {
       return one(accessSql('tokens t', 't.hash = ?'), [workspaceSlug, tokenHash, now], mapAccess);
     },
+    config: createConfigStore(driver),
     limits: createLimitStore(driver, id),
     quotas: createQuotaStore(driver, (a) => auditStatement(a, undefined)),
     oauth: createOAuthStore(driver, sql, id),

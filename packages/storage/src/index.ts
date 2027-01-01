@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+export { CONFIG_STATE_MAX } from './config-store.ts';
 export { newId } from './ids.ts';
 export { MIGRATIONS, type Migration, SCHEMA_VERSION } from './migrations.ts';
 export {

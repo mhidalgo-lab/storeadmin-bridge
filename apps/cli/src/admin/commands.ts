@@ -6,6 +6,7 @@ import type { Env } from '../config.ts';
 import { describe } from '../extension/check.ts';
 import { BUNDLED, bundledFile, readText } from '../extension/load.ts';
 import { type FlagSpec, type Parsed, UsageError } from './args.ts';
+import { configCommands } from './config-commands.ts';
 import { block, cell, oneLine, type Row, table } from './output.ts';
 import {
   GRANT_ADD_WORDS,
@@ -1003,4 +1004,5 @@ export const COMMANDS: readonly Command[] = [
   ...tokens,
   ...audit,
   ...keys,
+  ...configCommands(async (c, path, body) => call(c, 'POST', path, body)),
 ];

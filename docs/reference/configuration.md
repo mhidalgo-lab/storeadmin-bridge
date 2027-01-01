@@ -225,6 +225,21 @@ setting of the lists above stops its start, except `SAB_CALL_BUDGET`, `SAB_CONCU
 
 `SAB_CONCURRENCY` then counts for each credential, for everybody together; one person can hold all but one of them.
 
+## Configuration files
+
+Owners move the configuration of a team server as a file ([guide](../guide/moving-a-server.md), ADR-0031).
+
+| Command | Admin API | What it does |
+|---|---|---|
+| `admin config export --out <file> [--force]` | `POST /config/export` with `{}` | Writes the file, without secrets |
+| `admin config import --in <file> [--update]` | `POST /config/import` with `{file, update}` | Shows the plan, changes nothing |
+| `... --apply --plan <digest> [--allow-switches] [--allow-wider-access]` | the same with `apply`, `plan`, `allowSwitches`, `allowWiderAccess` | Applies that plan |
+
+`file` is the text of the file. The format is `storeadmin-bridge-config`, version 1, at most 768 KiB.
+
+A server can export and import with at most 1000 people (erased ones do not count), 100 stores, 500 credentials, 200
+workspaces, 2000 grants and 100 extension versions that workspaces run.
+
 ## Sign-in with identity providers
 
 For `serve` and the Worker. Without a provider there is no panel and everything else works as before. Client secrets come

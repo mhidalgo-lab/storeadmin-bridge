@@ -1445,6 +1445,186 @@ export function describeStorageContract(name: string, make: () => Promise<Storag
     });
 
     // ------------------------------------------------------------------------------------------------ atomic guards
+    describe('configuration (ADR-0031)', () => {
+      const none = {
+        audit: [],
+        users: [],
+        stores: [],
+        versions: [],
+        workspaces: [],
+        workspaceUpdates: [],
+        pins: [],
+        grants: [],
+        grantUpdates: [],
+        remade: [],
+      };
+      const rid = (prefix: string): string => newId(prefix, (n) => crypto.getRandomValues(new Uint8Array(n)));
+
+      it('reads every table without any secret', async () => {
+        const { ws, grantId } = await chain();
+        const grant = await s.grants.get(grantId);
+        const state = await s.config.read();
+        expect(state.full).toEqual([]);
+        expect(state.workspaces).toEqual([ws]);
+        expect(state.grants).toEqual([grant]);
+        expect(Object.keys(state.credentials[0] ?? {}).sort()).toEqual(['authKind', 'id', 'name', 'storeId']);
+        expect(JSON.stringify(state.marks)).not.toContain(sealed().ct);
+      });
+
+      it('leaves erased accounts out, so that they fill no room', async () => {
+        const gone = await s.users.create({ name: 'Gone', email: 'gone@example.com', role: 'member' }, 1);
+        const here = await s.users.create({ name: 'Here', email: 'here@example.com', role: 'member' }, 1);
+        await s.users.erase(gone.id, 2);
+        expect((await s.config.read()).users.map((u) => u.id)).toEqual([here.id]);
+      });
+
+      it('tells what is code, and which ids ever were', async () => {
+        const code = { extensionId: 'acme-code', version: '1.0.0', title: 'Code', manifest: '{}' };
+        const digest = `sha256:${'c'.repeat(64)}`;
+        await s.extensions.recordCode([{ ...code, digest }], 1);
+        const state = await s.config.read();
+        expect(state.versions).toMatchObject([{ extensionId: 'acme-code', kind: 'code' }]);
+        expect(state.codeIds).toEqual(['acme-code']);
+        await s.extensions.uninstall(digest);
+        expect((await s.config.read()).codeIds).toEqual(['acme-code']);
+      });
+
+      it('makes a grant again as the server does, and only while what was read still holds', async () => {
+        const { ws, grantId } = await chain();
+        const userId = (await s.grants.get(grantId))?.userId as string;
+        await s.grants.update(grantId, { quotas: { callsPerDay: 5 } });
+        await s.grants.delete(grantId, 2);
+        const pair = { workspaceId: ws.id, userId };
+        const [left] = await s.config.removedGrants([pair]);
+        expect(left).toMatchObject({ grantId, quotas: { callsPerDay: 5 } });
+        const state = await s.config.read();
+        const made = rid('grt');
+        const grant = {
+          id: made,
+          ...pair,
+          packs: [],
+          extensions: [],
+          customerData: false,
+          quotas: { callsPerDay: 5 },
+        };
+        const remade = { ...pair, grantId: made, replaces: grantId, seen: left?.seen as string };
+        const changes = { ...none, grants: [grant] };
+        // Something else was there when the plan was made.
+        for (const stale of [
+          { ...remade, seen: '{}' },
+          { ...pair, grantId: made },
+        ])
+          await expect(s.config.apply({ ...changes, remade: [stale] }, state.marks, 3)).rejects.toMatchObject(
+            { code: 'conflict' },
+          );
+        await s.config.apply({ ...changes, remade: [remade] }, state.marks, 3);
+        expect(await s.grants.removedQuotas(ws.id, userId)).toBeUndefined();
+        expect((await s.grants.get(made))?.quotas).toEqual({ callsPerDay: 5 });
+      });
+
+      it('writes a whole import, with its audit rows, in one step', async () => {
+        const state = await s.config.read();
+        const [user, store, workspace, made] = [rid('usr'), rid('sto'), rid('wsp'), rid('grt')];
+        const version = manifest('acme-claims', 1);
+        const grant = {
+          id: made,
+          workspaceId: workspace,
+          userId: user,
+          packs: ['orders'],
+          extensions: ['acme-claims'],
+          customerData: true,
+          writes: true,
+          storeLimit: { websites: ['base'], storeViews: [] },
+          quotas: { callsPerDay: 'unlimited' as const },
+        };
+        const record = {
+          id: workspace,
+          slug: 'moved',
+          name: 'Moved',
+          storeId: store,
+          mode: 'personal' as const,
+          packs: ['orders'],
+          customerData: true,
+          writes: true,
+          writesExperimental: false,
+          writeApproval: 'client' as const,
+          quotas: { callsPerDay: 5 },
+          storeAdminUrl: 'https://example.com/admin',
+        };
+        await s.config.apply(
+          {
+            ...none,
+            audit: [audit({ action: 'config.import' })],
+            users: [{ id: user, name: 'Bo', email: 'bo@example.com', role: 'member' }],
+            stores: [{ id: store, name: 'moved', url: 'https://example.com' }],
+            versions: [version],
+            workspaces: [record],
+            pins: [
+              { workspaceId: workspace, extensionId: 'acme-claims', digest: version.digest, writes: true },
+            ],
+            grants: [grant],
+          },
+          state.marks,
+          T0,
+        );
+        expect(await s.workspaces.get(workspace)).toEqual({ ...record, createdAt: T0 });
+        expect(await s.grants.get(made)).toEqual({ ...grant, createdAt: T0 });
+        expect((await s.workspaceExtensions.list(workspace))[0]).toMatchObject({ writes: true });
+        expect((await s.audit.list()).items.map((r) => r.action)).toContain('config.import');
+
+        // Then changes of what exists: another version remembers the one before.
+        const next = manifest('acme-claims', 2);
+        const { createdAt: _at, ...now } = (await s.workspaces.get(workspace)) as WorkspaceRecord;
+        await s.config.apply(
+          {
+            ...none,
+            versions: [next],
+            workspaceUpdates: [{ ...now, name: 'Renamed', customerData: false }],
+            pins: [
+              { workspaceId: workspace, extensionId: 'acme-claims', digest: next.digest, writes: false },
+            ],
+            grantUpdates: [{ ...grant, extensions: [], writes: false }],
+          },
+          (await s.config.read()).marks,
+          T0 + 1,
+        );
+        expect(await s.workspaces.get(workspace)).toMatchObject({ name: 'Renamed', customerData: false });
+        expect((await s.workspaceExtensions.list(workspace))[0]).toMatchObject({
+          digest: next.digest,
+          previousDigest: version.digest,
+          writes: false,
+        });
+        expect(await s.grants.get(made)).toMatchObject({ extensions: [], writes: false });
+      });
+
+      it('writes nothing when anything changed since the read, or when one statement fails', async () => {
+        const { ws, grantId, user } = await chain();
+        const add = {
+          ...none,
+          audit: [audit({ action: 'config.import' })],
+          stores: [{ id: rid('sto'), name: 'moved', url: 'https://example.com' }],
+        };
+        const changesMadeMeanwhile: Array<() => Promise<unknown>> = [
+          () => s.users.update(user.id, { name: 'Other' }),
+          () => s.workspaces.update(ws.id, { customerData: true }),
+          () => s.grants.update(grantId, { writes: true }),
+          () => s.stores.create({ name: 'meanwhile', url: 'https://example.com' }, T0),
+        ];
+        for (const meanwhile of changesMadeMeanwhile) {
+          const { marks } = await s.config.read();
+          await meanwhile();
+          await rejects(s.config.apply(add, marks, T0), 'conflict');
+        }
+        const { marks } = await s.config.read();
+        const twice = { ...add, stores: [...add.stores, ...add.stores] };
+        await rejects(s.config.apply(twice, marks, T0), 'conflict');
+        expect(await s.stores.byName('moved')).toBeUndefined();
+        expect((await s.audit.list()).items.filter((r) => r.action === 'config.import')).toEqual([]);
+        await s.config.apply(add, marks, T0);
+        expect(await s.stores.byName('moved')).toBeDefined();
+      });
+    });
+
     describe('compare-and-set, caps and erase', () => {
       it('caps live tokens in the insert itself', async () => {
         const { user, ws } = await chain(); // one live device token already
