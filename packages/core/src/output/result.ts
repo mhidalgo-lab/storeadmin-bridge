@@ -166,7 +166,10 @@ export function shapeResult(ctx: ToolContext, spec: ResultSpec): ToolOutput<Reco
   if ((spec.links?.length ?? 0) > links.length)
     said.push(`Links to the Admin are given for the first ${links.length} records.`);
   // Built by the server from its own setting and a number: our words, outside the envelope.
-  const linked = links.map((l) => `In the Admin: ${l.record.replace('_', ' ')} ${l.id} ${l.url}`);
+  const linked = links.map(
+    (l) =>
+      `In the Admin: ${l.record.replace('_', ' ')}${l.number === undefined ? '' : ` ${l.number}`} (record id ${l.record_id}) ${l.url}`,
+  );
   const text = [say(spec.summary), ...said.map((n) => `Note: ${n}`), ...linked, ...parts].join('\n');
   const structured =
     spec.structured === undefined

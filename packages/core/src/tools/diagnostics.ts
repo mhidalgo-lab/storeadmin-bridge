@@ -441,7 +441,7 @@ const diagnoseOrder = defineStoreTool({
         state: o['state'],
         status: o['status'],
       },
-      adminLinks(call.connection, [['order', o['entity_id']]]),
+      adminLinks(call.connection, [['order', o['entity_id'], o['increment_id']]]),
     );
   },
 });

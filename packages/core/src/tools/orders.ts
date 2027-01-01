@@ -382,7 +382,7 @@ const getOrder = defineStoreTool({
       ],
       structured: { order: record, lines, history, ...(customer === undefined ? {} : { customer }) },
       links: adminLinks(call.connection, [
-        ['order', o['entity_id']],
+        ['order', o['entity_id'], o['increment_id']],
         ['customer', o['customer_id']],
       ]),
     });
@@ -442,14 +442,16 @@ const listOrderDocuments = defineStoreTool({
           throw outsideLimit();
     const rows: Row[] = [];
     const notes: string[] = [];
-    const documents: Array<[AdminRecord, unknown]> = [['order', order['entity_id']]];
+    const documents: Array<[AdminRecord, unknown, unknown]> = [
+      ['order', order['entity_id'], order['increment_id']],
+    ];
     const add = (kind: string, record: AdminRecord, got: typeof inv, row: (r: Row) => Row) => {
       if ('failed' in got)
         notes.push(`The ${kind}s could not be read (${got.failed}): whether there are any is not known.`);
       else
         for (const r of got.value) {
           rows.push({ kind, number: r['increment_id'], created_at: r['created_at'], ...row(r) });
-          documents.push([record, r['entity_id']]);
+          documents.push([record, r['entity_id'], r['increment_id']]);
         }
     };
     add('invoice', 'invoice', inv, (r) => ({

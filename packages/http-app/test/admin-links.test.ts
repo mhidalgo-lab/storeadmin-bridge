@@ -63,7 +63,9 @@ describe('the admin API', () => {
     const got = (await client.callTool({ name: 'get_product', arguments: { sku: 'MUG-1' } })) as {
       content: Array<{ text: string }>;
     };
-    expect(got.content[0]?.text).toContain(`In the Admin: product 1 ${ADMIN_URL}/catalog/product/edit/id/1/`);
+    expect(got.content[0]?.text).toContain(
+      `In the Admin: product (record id 1) ${ADMIN_URL}/catalog/product/edit/id/1/`,
+    );
   });
 });
 

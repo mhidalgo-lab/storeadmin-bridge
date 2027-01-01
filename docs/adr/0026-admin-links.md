@@ -14,7 +14,8 @@ that links are off until somebody sets that address (`docs/pending-decisions/pha
 **The setting.** `SAB_STORE_ADMIN_URL` (`store_admin_url` in the file of `SAB_CONFIG`), and on the team server a field of the
 workspace. Not `SAB_ADMIN_URL`, which the remote admin commands take. It includes the front name, as in
 `https://store.example.com/admin`, and may be on another host than the store. `https` only (`http` for this computer), no user,
-password, query or fragment, plain characters, at most 200. The server never calls it.
+password, query or fragment, a plain host name or IPv6 address, plain characters, at most 200. An address copied from the
+browser, with a page or a session key after the front name, is refused. The server never calls it.
 
 **On the team server** only an owner who signed in within the last ten minutes sets, changes or removes it, because people
 click on these links. The audit log records the change without the value.
@@ -27,7 +28,9 @@ of a store or of an argument goes into it.
 Links are built after every check of the caller: none for a record that a person's store limit hides, and none to a customer
 where customer data is off.
 
-**Output.** `adminLinks: [{ record, id, url }]` in the structured content, and one line each in the text, apart from the rows so
+**Output.** `adminLinks: [{ record, number?, record_id, url }]` in the structured content, and one line each in the text
+(`In the Admin: invoice 900000001 (record id 31) ...`: the number of a document where it is only digits, so that each link can
+be matched to its row), apart from the rows so
 that no cap removes them, at most 20. Without the address the output and the requests are as before; with it, a few reads ask
 for the id as one more field.
 

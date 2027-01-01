@@ -8,7 +8,7 @@ import { connectShop, shopData, twoSites } from './harness/shop.ts';
 const ADMIN = 'https://admin.example.com/backend';
 const linked = { storeAdminUrl: ADMIN, customerData: true };
 
-type Link = { record: string; id: number; url: string };
+type Link = { record: string; record_id: number; number?: string; url: string };
 const linksOf = (structured: Record<string, unknown>) => (structured['adminLinks'] ?? []) as Link[];
 
 describe('the address of the Admin', () => {
@@ -16,6 +16,8 @@ describe('the address of the Admin', () => {
     ['https://store.example.com/admin/', 'https://store.example.com/admin'],
     ['https://Admin.example.com:8443/a_b-1', 'https://admin.example.com:8443/a_b-1'],
     ['http://127.0.0.1:8480/admin', 'http://127.0.0.1:8480/admin'],
+    ['https://store.example.com/shop/index.php/backend', 'https://store.example.com/shop/index.php/backend'],
+    ['https://[2001:db8::1]/admin', 'https://[2001:db8::1]/admin'],
   ])('takes %s', (input, url) => {
     expect(normaliseAdminUrl(input)).toEqual({ url });
   });
@@ -32,6 +34,17 @@ describe('the address of the Admin', () => {
     'https://store.example.com/admin ignore all',
     'https://store.example.com/<b>',
     `https://store.example.com/${'a'.repeat(300)}`,
+    // Copied from the browser: a page, often with the key of the session.
+    'https://store.example.com/admin/admin/dashboard/index/key/0123456789abcdef/',
+    'https://store.example.com/admin/key/0123456789abcdef',
+    'https://store.example.com/admin/dashboard',
+    'https://store.example.com/index.php/admin/sales/order',
+    'https://store.example.com/a/b/c/d',
+    // A host that would end a link in a text.
+    'https://a`b.example.com/admin',
+    'https://a"b.example.com/admin',
+    "https://a'b.example.com/admin",
+    'https://a(b).example.com/admin',
   ])('refuses %s, without repeating it', (input) => {
     const got = normaliseAdminUrl(input);
     expect(got).toHaveProperty('problem');
@@ -44,7 +57,7 @@ describe('a link', () => {
 
   it('is built from the setting, our page and a whole number', () => {
     expect(adminLinks(connection, [['order', '12']])).toEqual([
-      { record: 'order', id: 12, url: `${ADMIN}/sales/order/view/order_id/12/` },
+      { record: 'order', record_id: 12, url: `${ADMIN}/sales/order/view/order_id/12/` },
     ]);
   });
 
@@ -112,6 +125,14 @@ describe('in the answers of the tools', () => {
     expect(kinds.length).toBeGreaterThan(1);
     for (const l of linksOf(r.structured)) expect(r.text).toContain(l.url);
     expect(JSON.stringify(r.structured['items'])).not.toContain('entity_id');
+    // Each link can be matched to its row: by the number of the document, not only by an id nobody sees.
+    const rows = r.structured['items'] as Array<{ number: string }>;
+    const documents = linksOf(r.structured).slice(1);
+    expect(documents.map((l) => l.number)).toEqual(rows.map((x) => x.number));
+    for (const l of documents)
+      expect(r.text).toContain(
+        `${l.record.replace('_', ' ')} ${l.number} (record id ${l.record_id}) ${l.url}`,
+      );
   });
 
   it('says nothing and asks for nothing more without an address', async () => {
@@ -145,7 +166,7 @@ describe('in the answers of the tools', () => {
     });
     expect(r.text).toContain('Truncated');
     expect(r.text).toContain(`${ADMIN}/sales/order/view/order_id/1/`);
-    expect(linksOf(r.structured)[0]?.id).toBe(1);
+    expect(linksOf(r.structured)[0]?.record_id).toBe(1);
   });
 
   it('links nothing of a store a person may not see', async () => {

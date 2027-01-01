@@ -336,9 +336,9 @@ const getReturn = defineStoreTool({
       ],
       structured: { return: record, lines, tracking, ...(personal ? { comments } : {}) },
       links: adminLinks(call.connection, [
-        ['return', r['entity_id']],
+        ['return', r['entity_id'], r['increment_id']],
         // Only when the order itself was read and found inside the limit.
-        ['order', theOrder?.['entity_id']],
+        ['order', theOrder?.['entity_id'], r['order_increment_id']],
         ['customer', r['customer_id']],
       ]),
     });

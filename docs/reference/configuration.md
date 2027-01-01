@@ -188,6 +188,8 @@ store shows after up to that time ([ADR-0025](../adr/0025-query-cache.md)).
 
 ## Links to the Admin
 
+The address ends at the front name of the Admin: do not copy the page and key that a browser shows after it.
+
 With the address of the Admin set, answers about one order, product, customer, page, block, price rule, company, return,
 attribute or order document link to its page there. On a team server it is a field of the workspace that only an owner sets, in
 the panel or with `admin workspace update <slug> --store-admin-url <address>` (`--clear-store-admin-url` removes it).
