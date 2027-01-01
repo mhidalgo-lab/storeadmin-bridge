@@ -217,7 +217,14 @@ export type WriteApprovalPolicy = 'panel' | 'client';
 export type ExtensionKind = 'manifest' | 'code';
 
 /** What became of recording a deployed code extension: `known` when all of it was recorded before. */
-export type RecordedCode = 'recorded' | 'known' | 'manifest-installed' | 'version-changed';
+export type RecordedCode =
+  | 'recorded'
+  | 'known'
+  | {
+      readonly extensionId: string;
+      readonly version: string;
+      readonly problem: 'manifest-installed' | 'version-changed';
+    };
 
 /** One version of an extension. Never changed: another text is another version (ADR-0003). */
 export interface ExtensionVersionRecord {
@@ -955,12 +962,12 @@ export interface Storage {
       opts?: MutationOptions,
     ): Promise<ExtensionVersionRecord>;
     /**
-     * Records what a deployment holds, at its start. Several may do so at once: a version number keeps the declaration
-     * that was recorded first, and an id is of manifests or of code, never both. Writes one audit row when it adds a
-     * declaration.
+     * Records what a deployment holds, at its start, all of it or nothing. Several may do so at once: a version
+     * number keeps the declaration that was recorded first, and an id is of manifests or of code, never both. One
+     * query when nothing is new. Writes one audit row for each declaration it adds.
      */
     recordCode(
-      input: Omit<ExtensionVersionRecord, 'installedAt' | 'installedBy' | 'kind'>,
+      inputs: ReadonlyArray<Omit<ExtensionVersionRecord, 'installedAt' | 'installedBy' | 'kind'>>,
       now: number,
     ): Promise<RecordedCode>;
     byDigest(digest: string): Promise<ExtensionVersionRecord | undefined>;

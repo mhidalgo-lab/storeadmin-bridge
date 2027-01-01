@@ -30,8 +30,8 @@ export function checkCodeExtensions(extensions: readonly CodeExtension[]): void 
 }
 
 /**
- * Records what is deployed. Safe when several start at once. During a rollout an older deployment records nothing new
- * and goes on with the declaration that it has.
+ * Records what is deployed, all of it or nothing: a start that fails leaves no part of itself. Safe when several start
+ * at once. During a rollout an older deployment records nothing new and goes on with the declaration that it has.
  */
 export async function recordCodeExtensions(
   storage: Storage,
@@ -39,19 +39,39 @@ export async function recordCodeExtensions(
   now: number,
 ): Promise<void> {
   checkCodeExtensions(extensions);
-  for (const { declaration, digest, text } of extensions) {
-    const { id, version, title } = declaration;
-    const recorded = await storage.extensions.recordCode(
-      { extensionId: id, version, title, digest, manifest: text },
-      now,
-    );
-    if (recorded === 'manifest-installed')
-      throw new DeploymentError(
-        `The code extension "${id}" has the id of an installed manifest. Switch the manifest off in every workspace and uninstall it, or give the code extension another id.`,
-      );
-    if (recorded === 'version-changed')
-      throw new DeploymentError(
-        `The code extension "${id}" declares something else than the version ${version} that this database has recorded. Give it a new version number.`,
-      );
-  }
+  const recorded = await storage.extensions.recordCode(
+    extensions.map(({ declaration: { id, version, title }, digest, text }) => ({
+      extensionId: id,
+      version,
+      title,
+      digest,
+      manifest: text,
+    })),
+    now,
+  );
+  if (typeof recorded === 'string') return;
+  const { extensionId: id, version } = recorded;
+  throw new DeploymentError(
+    recorded.problem === 'manifest-installed'
+      ? `The code extension "${id}" has the id of an installed manifest. Switch the manifest off in every workspace and uninstall it, or give the code extension another id.`
+      : `The code extension "${id}" declares something else than the version ${version} that this database has recorded. Give it a new version number.`,
+  );
+}
+
+/**
+ * What an id is: code or not, and what of it this server has deployed. An id that is code takes no manifest, and a
+ * configuration that names it needs that deployment.
+ */
+export async function codeState(
+  deps: Pick<AppDeps, 'storage' | 'codeExtensions'>,
+  extensionId: string,
+): Promise<{
+  readonly code: boolean;
+  readonly deployed?: { readonly version: string; readonly digest: string };
+}> {
+  const found = deployedCode(deps, extensionId);
+  if (found !== undefined)
+    return { code: true, deployed: { version: found.declaration.version, digest: found.digest } };
+  const { items } = await deps.storage.extensions.list({ extensionId, limit: 100 });
+  return { code: items.some((v) => v.kind === 'code') };
 }

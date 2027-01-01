@@ -16,6 +16,7 @@ import {
   PLANS,
   SUBREQUESTS,
 } from '../src/plans.ts';
+import bundled from './fixtures/code-extension.ts';
 import { type World, world } from './world.ts';
 
 /** A call in an isolate that has nothing in memory, on a store that was looked at before. */
@@ -61,7 +62,8 @@ describe('what one invocation costs in calls to D1', () => {
     expect(one.store).toBe(1);
     expect(some.store).toBeGreaterThan(0);
     expect({
-      perStart: (await w.restart()).started,
+      // With nothing of code in the build: the query for what is recorded is not made.
+      perStart: (await w.restart()).started + 1,
       perCall: none.d1,
       perStoreRequest: one.d1 - none.d1,
     }).toEqual({
@@ -70,6 +72,39 @@ describe('what one invocation costs in calls to D1', () => {
       perStoreRequest: D1_COST.perStoreRequest,
     });
     expect(some.d1).toBeLessThanOrEqual(none.d1 + some.store * D1_COST.perStoreRequest);
+  });
+
+  it('matches the constant for a start with eight code extensions, and stays in the Free limit', async () => {
+    const codeModules = Array.from({ length: 8 }, (_, i) => ({
+      name: `acme-${i}`,
+      module: { default: { ...bundled, id: `acme-${i}` } },
+    }));
+    const over = {
+      SAB_PLAN: 'free',
+      SAB_CACHE: 'true',
+      SAB_OTEL: 'true',
+      SAB_OTEL_ENDPOINT: 'https://telemetry.example.com',
+    };
+    const first = await world(over, { codeModules, telemetryFetch: async () => new Response('') });
+    const again = await first.restart();
+    expect(again.started).toBe(D1_COST.perStart);
+    expect((await again.runtime.deps.storage.extensions.list()).items).toHaveLength(8);
+
+    const [workspace] = (await again.runtime.deps.storage.workspaces.list()).items;
+    await again.runtime.deps.storage.workspaces.update(workspace?.id ?? '', {
+      quotas: { callsPerDay: 1000, upstreamPerDay: 1000 },
+    });
+    const token = await again.person();
+    const fresh = await again.restart();
+    fresh.count.reset();
+    await fresh.call(token, 'search_orders');
+    const { spareSubrequests } = PLANS.free;
+    expect(fresh.started + fresh.count.d1 + fresh.count.store + spareSubrequests).toBeLessThanOrEqual(
+      SUBREQUESTS.free,
+    );
+    expect(
+      heaviestCall('free', PLANS.free.callBudget, PLANS.free.gate) + spareSubrequests,
+    ).toBeLessThanOrEqual(SUBREQUESTS.free);
   });
 
   it('matches the constant for a call on a grant with a quota', async () => {
