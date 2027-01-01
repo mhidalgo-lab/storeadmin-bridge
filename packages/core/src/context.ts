@@ -6,8 +6,8 @@ import type { StoreStructure } from './commerce/store-limit.ts';
 import type { Stores } from './commerce/stores.ts';
 import { ErrorCode, SabError } from './errors.ts';
 import type { Logger } from './logger.ts';
-import type { UpstreamRecorder } from './telemetry/types.ts';
 import type { CacheUse, QueryCache } from './query-cache.ts';
+import type { UpstreamRecorder } from './telemetry/types.ts';
 import type { Toolset } from './toolset.ts';
 import type { WriteApprovals } from './writes/types.ts';
 

@@ -3,21 +3,40 @@
 import { createCacheUse, QueryCache, systemClock } from '@storeadmin-bridge/core';
 import { describe, expect, it } from 'vitest';
 import { CACHE_NAME, cacheApiTier } from '../src/cache.ts';
-import { heaviestCall, PLANS, SUBREQUESTS, sharedCacheCalls } from '../src/plans.ts';
+import { heaviestCall, optionalShares, PLANS, SUBREQUESTS, sharedCacheCalls } from '../src/plans.ts';
 import { PUBLIC_URL, world } from './world.ts';
 
 const key = { connection: 'c', operation: 'o', digest: 'a'.repeat(64) };
 const policy = { ttlMs: 60_000 };
 
 describe('the calls to the Cache API', () => {
-  it('fit beside the heaviest invocation of each plan', () => {
-    for (const plan of Object.values(PLANS)) {
-      const calls = sharedCacheCalls(plan);
-      expect(heaviestCall(plan.name, plan.maxCallBudget, plan.gate) + calls, plan.name).toBeLessThan(
-        SUBREQUESTS[plan.name],
-      );
-    }
-    expect([sharedCacheCalls(PLANS.free), sharedCacheCalls(PLANS.paid)]).toEqual([2, 20]);
+  // `heaviestCall` counts the quota of a grant (ADR-0028); telemetry takes its exports first (ADR-0029).
+  it('fit beside a call with a quota and the exports of telemetry, on each plan', () => {
+    for (const plan of Object.values(PLANS))
+      for (const signals of [[], ['logs'], ['traces', 'metrics'], ['traces', 'metrics', 'logs']] as const) {
+        const { telemetrySignals } = optionalShares(plan, signals);
+        const most = heaviestCall(plan.name, plan.maxCallBudget, plan.gate);
+        const all = most + telemetrySignals.length + sharedCacheCalls(plan, signals);
+        expect(all, `${plan.name} ${signals.join()}`).toBeLessThanOrEqual(SUBREQUESTS[plan.name]);
+      }
+  });
+
+  it('are the spare ones that telemetry leaves, and none where that is less than a read and its store', () => {
+    expect(sharedCacheCalls(PLANS.free)).toBe(2);
+    expect(sharedCacheCalls(PLANS.free, ['logs'])).toBe(0);
+    expect(sharedCacheCalls(PLANS.free, ['traces', 'metrics', 'logs'])).toBe(0);
+    expect(sharedCacheCalls(PLANS.paid, ['traces', 'metrics', 'logs'])).toBe(20);
+  });
+
+  it('are not made by a Free Worker that sends telemetry, which says so', async () => {
+    const telemetry = { SAB_OTEL: 'true', SAB_OTEL_ENDPOINT: 'https://collector.example.test' };
+    const free = { SAB_CACHE: 'true', SAB_PLAN: 'free' };
+    expect((await world(free)).runtime.deps.sharedCache?.maxCallsPerToolCall).toBe(2);
+    const w = await world({ ...free, ...telemetry });
+    expect(w.runtime.deps.sharedCache).toBeUndefined();
+    expect(w.logs.join('\n')).toContain('no room for the Cache API');
+    const paid = await world({ SAB_CACHE: 'true', SAB_PLAN: 'paid', ...telemetry });
+    expect(paid.runtime.deps.sharedCache?.maxCallsPerToolCall).toBe(20);
   });
 });
 

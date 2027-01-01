@@ -56,7 +56,8 @@ twice inside one call is made once; calls never wait for each other.
 
 **Shared tier on Workers.** The Cache API: no binding, no D1 query, no cost. A named cache (`storeadmin-bridge-query-v1`) under
 `<SAB_PUBLIC_URL>/_sab/query-cache/<digest>`, which no route serves. It is per Cloudflare location and does nothing on
-`workers.dev`. Each call is a subrequest, so one tool call makes only as many as the heaviest call of the plan leaves free: 2 on
+`workers.dev`. Each call is a subrequest, so one tool call makes only as many as `optionalShares` in `plans.ts` leaves after
+telemetry (ADR-0029), at most 20; with fewer than 2 (a read and its store) the tier is off. Without telemetry: 2 on
 Free, 20 on Paid (`plans.ts`, checked by a test). A read there is only made where the call that stores the answer after a miss
 is left too, so on Free one of the reads of a tool is shared, not none. D1 was rejected (queries on the way of every read) and KV needs a new binding.
 

@@ -66,3 +66,19 @@ describe('a refused credential', () => {
     expect(asked()).toBe(2);
   });
 });
+
+describe('a quota beside the cache', () => {
+  it('counts a call answered from the cache, and only the store requests that were made', async () => {
+    t = await testApp({ config: { cache: true } });
+    const me = await t.person();
+    await t.storage.workspaces.update(me.workspace.id, { quotas: { callsPerDay: 100 } as never });
+    const usage = async () =>
+      (await t.storage.quotas.usage([me.grant.id], t.deps.clock.now())).get(me.grant.id);
+    await categories('harbor', me.token);
+    const first = await usage();
+    expect(first).toMatchObject({ callsDay: 1, upstreamDay: 1 });
+    expect(await categories('harbor', me.token)).toContain('kept since');
+    expect(asked()).toBe(1);
+    expect(await usage()).toMatchObject({ callsDay: 2, upstreamDay: 1 });
+  });
+});

@@ -479,7 +479,12 @@ describe('through the tools', () => {
     expect(first.isError, first.text).toBe(false);
     const again = await limited.call(name, args);
     // The lists behind the limit have their own, older rule (ADR-0017); everything else is asked each time.
-    const asked = (r: typeof again) => r.requests.map((q) => q.path).filter((p) => !p.includes('/V1/store/'));
+    // Sorted: reads made at the same time arrive in any order.
+    const asked = (r: typeof again) =>
+      r.requests
+        .map((q) => q.path)
+        .filter((p) => !p.includes('/V1/store/'))
+        .sort();
     expect(asked(again)).toEqual(asked(first));
     const what = name === 'get_stock' ? /\/V1\/inventory\/stocks/ : /\/V1\/categories/;
     expect(asked(again).join(' ')).toMatch(what);

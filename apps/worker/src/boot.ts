@@ -102,8 +102,7 @@ export async function bootRuntime(env: WorkerEnv, options: BootOptions = {}): Pr
   await storage.migrate();
 
   const sharedCalls = sharedCacheCalls(config.plan, config.telemetry?.signals);
-  const sharedCache =
-    config.app.cache === true ? cacheApiTier(config.app.publicUrl, sharedCalls) : undefined;
+  const sharedCache = config.app.cache === true ? cacheApiTier(config.app.publicUrl, sharedCalls) : undefined;
   if (config.app.cache === true && sharedCalls === 0)
     logger.warn(
       `SAB_PLAN=${config.plan.name} leaves no room for the Cache API beside telemetry: answers are kept in each isolate only`,

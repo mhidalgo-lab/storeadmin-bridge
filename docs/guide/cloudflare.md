@@ -156,7 +156,8 @@ the store; the others need Paid. No built-in tool needs more; some of an extensi
 ### Query cache
 
 Off by default. `"SAB_CACHE": "true"` in `vars` keeps what [changes rarely](../reference/configuration.md#query-cache) for a few
-minutes. Isolates share it through the Cache API only on your own domain, not on `workers.dev`.
+minutes. Isolates share it through the Cache API only on your own domain, not on `workers.dev`. On Free there is room for the
+Cache API or for telemetry, not both: with `SAB_OTEL` on, each isolate keeps its own answers only, and the log says so.
 
 A refused credential or a change made through the server empties the cache of the isolate that saw it, and no other. The others,
 and the Cache API, can serve what they kept until it expires, at most 10 minutes. Where that is too long after you take access
