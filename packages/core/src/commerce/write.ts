@@ -5,6 +5,7 @@ import { ErrorCode, isSabError, SabError } from '../errors.ts';
 import type { WriteTicket } from '../writes/ticket.ts';
 import { statusError } from './admin-login.ts';
 import { at } from './answer.ts';
+import { connectionKey } from './connection.ts';
 import {
   NO_ROUTE_RE,
   noSuchRecord,
@@ -91,5 +92,8 @@ export async function sendWrite(
       isSabError(error) &&
       (error.code === ErrorCode.UpstreamRejected || error.code === ErrorCode.UpstreamForbidden);
     return { outcome: sent && !clear ? 'unknown' : 'error', error };
+  } finally {
+    // Whatever became of it, what was kept of this store may be from before (ADR-0025).
+    if (sent) ctx.queryCache?.revoke(connectionKey(session.connection));
   }
 }

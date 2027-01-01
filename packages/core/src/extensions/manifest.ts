@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { PLATFORMS, type Platform } from '../commerce/connection.ts';
 import { neutralise } from '../output/envelope.ts';
 import { forTerminal, markHidden } from '../output/hidden.ts';
+import { type CachePolicy, MAX_CACHE_TTL_MS } from '../query-cache.ts';
 import { SECRET_FIELD_RE } from '../registry.ts';
 import { isShownAsSent } from '../writes/common.ts';
 
@@ -498,6 +499,8 @@ export type Operation = ManifestOperation & {
   readonly id: string;
   /** Where it exists. Absent: on every platform. */
   readonly platforms?: readonly Platform[];
+  /** Its answers may be kept for a while (ADR-0025). Only for data that changes rarely and that nobody writes here. */
+  readonly cache?: CachePolicy;
 };
 
 /** Where an extension works. A PHP module cannot be installed on the Cloud Service, so that one must be named. */
@@ -509,11 +512,22 @@ export function defineOperation(
   id: string,
   source: OperationSource,
   platforms?: readonly Platform[],
+  cache?: CachePolicy,
 ): Operation {
   const op = operationSchema.parse(source) as ManifestOperation;
   const problems = operationProblems(op);
+  if (cache !== undefined) {
+    if (!('rest' in op) || !op.rest.startsWith('GET ')) problems.push('only a REST read can be cached');
+    if (!(cache.ttlMs > 0 && cache.ttlMs <= MAX_CACHE_TTL_MS))
+      problems.push('the lifetime of a cached answer is at most 10 minutes');
+  }
   if (problems.length > 0) throw new Error(`${id}: ${problems.join('; ')}`);
-  return Object.freeze({ ...op, id, ...(platforms === undefined ? {} : { platforms }) });
+  return Object.freeze({
+    ...op,
+    id,
+    ...(platforms === undefined ? {} : { platforms }),
+    ...(cache === undefined ? {} : { cache }),
+  });
 }
 
 /** What is wrong with an operation. The same rules hold for built-in ones. */

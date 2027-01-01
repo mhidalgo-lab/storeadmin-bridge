@@ -4,12 +4,18 @@ import type { Row } from '../commerce/answer.ts';
 import { storeGroups, websites } from '../commerce/store-limit.ts';
 import { defineOperation, type Operation } from '../extensions/manifest.ts';
 import { shapeResult } from '../output/result.ts';
+import { CACHE_MODEL } from '../query-cache.ts';
 import { defineStoreTool } from '../store-tool.ts';
 import { together } from '../together.ts';
 import type { ToolDefinition } from '../tool.ts';
 import { rowsIn, storeViews, yes } from './shared.ts';
 
-export const configs: Operation = defineOperation('store.configs', { rest: 'GET /V1/store/storeConfigs' });
+export const configs: Operation = defineOperation(
+  'store.configs',
+  { rest: 'GET /V1/store/storeConfigs' },
+  undefined,
+  CACHE_MODEL,
+);
 
 const COLUMNS = [
   'code',

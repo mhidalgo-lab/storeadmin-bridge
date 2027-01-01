@@ -5,15 +5,31 @@
 import type { ToolContext } from '../context.ts';
 import { ErrorCode, SabError } from '../errors.ts';
 import { defineOperation, type Operation } from '../extensions/manifest.ts';
+import { CACHE_MODEL } from '../query-cache.ts';
 import { together } from '../together.ts';
 import type { Row } from './answer.ts';
 import { type Connection, connectionKey, STORE_VIEW_RE, type StoreLimit } from './connection.ts';
 import type { OperationInput } from './request.ts';
 import type { OperationResult } from './run.ts';
 
-export const storeViews: Operation = defineOperation('store.views', { rest: 'GET /V1/store/storeViews' });
-export const websites: Operation = defineOperation('store.websites', { rest: 'GET /V1/store/websites' });
-export const storeGroups: Operation = defineOperation('store.groups', { rest: 'GET /V1/store/storeGroups' });
+export const storeViews: Operation = defineOperation(
+  'store.views',
+  { rest: 'GET /V1/store/storeViews' },
+  undefined,
+  CACHE_MODEL,
+);
+export const websites: Operation = defineOperation(
+  'store.websites',
+  { rest: 'GET /V1/store/websites' },
+  undefined,
+  CACHE_MODEL,
+);
+export const storeGroups: Operation = defineOperation(
+  'store.groups',
+  { rest: 'GET /V1/store/storeGroups' },
+  undefined,
+  CACHE_MODEL,
+);
 
 /** How long the lists of a store are kept, per credential. */
 export const STRUCTURE_TTL_MS = 300_000;

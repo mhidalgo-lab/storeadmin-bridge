@@ -7,6 +7,7 @@ import { outsideLimit } from '../commerce/store-limit.ts';
 import { ErrorCode, SabError } from '../errors.ts';
 import { defineOperation, type Operation } from '../extensions/manifest.ts';
 import { shapeResult } from '../output/result.ts';
+import { CACHE_LABELS } from '../query-cache.ts';
 import type { Pack } from '../registry.ts';
 import { defineStoreTool } from '../store-tool.ts';
 import { together } from '../together.ts';
@@ -39,9 +40,12 @@ export const returns: Operation = defineOperation('returns.returns', {
   },
   sort: ['date_requested', 'entity_id'],
 });
-export const returnAttributes: Operation = defineOperation('returns.attributes', {
-  rest: 'GET /V1/returnsAttributeMetadata',
-});
+export const returnAttributes: Operation = defineOperation(
+  'returns.attributes',
+  { rest: 'GET /V1/returnsAttributeMetadata' },
+  undefined,
+  CACHE_LABELS,
+);
 
 const STATES = [
   'pending',

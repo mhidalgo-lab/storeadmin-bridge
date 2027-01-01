@@ -46,6 +46,7 @@ const check = (name: string, result: Verdict, detail: string): Check => ({ check
 
 const diagnoseProduct = defineStoreTool({
   name: 'diagnose_product',
+  live: true,
   title: 'Diagnose a product',
   description:
     'Explain why a shopper cannot see or buy a product in a store view: checks status, visibility, website, categories, price and stock, and compares them with what the storefront really answers to a guest (not on Adobe Commerce as a Cloud Service). Use get_product to see plain values, and get_stock for quantities. Not paged. Up to 4 store requests.',
@@ -304,6 +305,7 @@ const DAY_MS = 86_400_000;
 
 const diagnoseOrder = defineStoreTool({
   name: 'diagnose_order',
+  live: true,
   title: 'Diagnose an order',
   description:
     'Explain why an order is stuck or what it is waiting for: on hold, payment review, payment, invoice or shipment, and for how many days nothing changed. For its content use get_order, and for tracking numbers list_order_documents. Not paged.',

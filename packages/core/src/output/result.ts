@@ -143,6 +143,15 @@ export function shapeResult(ctx: ToolContext, spec: ResultSpec): ToolOutput<Reco
       parts.push(envelope(text.length > max ? `${text.slice(0, max)}…` : text, id, block.source));
     }
   }
+  const use = ctx.cacheUse;
+  const age =
+    use?.oldestStoredAt === undefined
+      ? undefined
+      : Math.max(0, Math.round((ctx.clock.now() - use.oldestStoredAt) / 1000));
+  if (age !== undefined)
+    notes.push(
+      `Part of this was not asked of the store now: it was read ${age} s ago and kept since, so a later change is not in it.`,
+    );
   const say = (line: string | Counted): string =>
     typeof line === 'string' ? line : line((rows) => cut.get(rows) ?? rows.length);
   const said = notes.map(say);
@@ -163,6 +172,7 @@ export function shapeResult(ctx: ToolContext, spec: ResultSpec): ToolOutput<Reco
         requestId: ctx.requestId,
         upstreamRequests: ctx.budget.used,
         truncated,
+        ...(use === undefined || age === undefined ? {} : { cache: { hits: use.hits, ageSeconds: age } }),
         // String values in `structuredContent` come from the store: cleaned, not enveloped (ADR-0009).
         ...(structured === undefined ? {} : { structuredUntrusted: true }),
         ...(spec.meta ?? {}),

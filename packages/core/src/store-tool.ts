@@ -79,6 +79,8 @@ export interface StoreToolSpec<S extends z.ZodRawShape> {
   readonly limitView?: 'one' | 'any';
   /** Without one of these the tool cannot work, so it is not offered. */
   readonly needs: readonly Operation[];
+  /** It looks for what is wrong now, so it never reads from the query cache. */
+  readonly live?: true;
   readonly input: S;
   readonly handler: (args: z.infer<z.ZodObject<S>>, call: StoreCall) => Promise<ToolOutput>;
 }
@@ -116,6 +118,12 @@ export function withoutStoreDetails(error: unknown): unknown {
   });
 }
 
+/** The same context without the cache, so that every read asks the store. */
+function asks(ctx: ToolContext): ToolContext {
+  const { cacheUse: _, ...rest } = ctx;
+  return rest;
+}
+
 type Views = 'read' | 'filter';
 type CommonArgs = { readonly connection?: string; readonly store_view?: string };
 
@@ -126,9 +134,13 @@ async function onStore<T>(
   tool: ToolDefinition,
   { views, limitView }: { readonly views: Views; readonly limitView: 'one' | 'any' },
   a: CommonArgs,
-  ctx: ToolContext,
+  given: ToolContext,
   use: (call: StoreCall) => Promise<T>,
+  live = false,
 ): Promise<T> {
+  // A change is planned, checked and read back against the store as it is now (ADR-0025). So is a diagnosis.
+  const asItIs = asks(given);
+  const ctx = tool.kind !== 'read' || live ? asItIs : given;
   const session = ctx.stores.session(a.connection);
   const { connection } = session;
   const limit = connection.storeLimit;
@@ -138,9 +150,9 @@ async function onStore<T>(
   // Also where a host offered it by mistake.
   if (limit !== undefined && tool.storeScope === 'hidden') throw toolNotGranted();
   if (tool.kind !== 'read' && !writesTo(connection)) throw writesOff(connection.name);
-  const run = async (op: Operation, given: OperationInput): Promise<OperationResult> => {
+  const run = async (op: Operation, input: OperationInput, from = ctx): Promise<OperationResult> => {
     try {
-      return await runOperation(ctx, session, op, given);
+      return await runOperation(from, session, op, input);
     } catch (error) {
       if (isSabError(error) && error.code === ErrorCode.NotSupported)
         profiles?.routeMissing(connectionKey(connection));
@@ -169,7 +181,9 @@ async function onStore<T>(
     return call(storeView, views === 'read' ? storeView : undefined, everywhere);
   }
   try {
-    const visible = visibleIn(await storeStructure(ctx, connection, run), limit);
+    // What a person may see is never worked out from the query cache: only from the store, or the lists kept for it.
+    const fromStore = (op: Operation, input: OperationInput) => run(op, input, asItIs);
+    const visible = visibleIn(await storeStructure(ctx, connection, fromStore), limit);
     const named = visible.views.find((v) => v.code === a.store_view);
     // An unknown code and one of another store get the same answer, before anything else is asked.
     if (a.store_view !== undefined && named === undefined) throw notGranted();
@@ -193,6 +207,7 @@ export function defineStoreTool<S extends z.ZodRawShape>(spec: StoreToolSpec<S>)
     views = 'read',
     limitView = views === 'read' ? 'one' : 'any',
     limitedCost = spec.cost + LIMIT_COST,
+    live,
     ...rest
   } = spec;
   const tool: ToolDefinition = defineTool({
@@ -204,8 +219,13 @@ export function defineStoreTool<S extends z.ZodRawShape>(spec: StoreToolSpec<S>)
       ...(views === 'read' ? COMMON : COMMON_FILTER),
     }) as unknown as InputSchema,
     handler: (args, ctx) =>
-      onStore(tool, { views, limitView }, args as CommonArgs, ctx, (call) =>
-        handler(args as z.infer<z.ZodObject<S>>, call),
+      onStore(
+        tool,
+        { views, limitView },
+        args as CommonArgs,
+        ctx,
+        (call) => handler(args as z.infer<z.ZodObject<S>>, call),
+        live,
       ),
   });
   return tool;

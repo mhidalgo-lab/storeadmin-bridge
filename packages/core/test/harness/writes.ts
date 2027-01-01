@@ -9,6 +9,7 @@ import {
   createStores,
   type FetchLike,
   MemoryWriteApprovals,
+  type ToolContext,
   type ToolDefinition,
   webCryptoRandom,
 } from '../../src/index.ts';
@@ -59,6 +60,8 @@ export interface WriteSetupOptions {
   /** `session`: a client of 2025 with stdio. `stateless`: the same with HTTP, where it cannot be asked. */
   readonly era?: 'modern' | 'session' | 'stateless';
   readonly approvals?: MemoryWriteApprovals;
+  /** What the host adds to every context, such as a query cache. */
+  readonly context?: Partial<ToolContext>;
 }
 
 const everyBox = (asked: WriteSetup['asked'][number]): Answer => ({
@@ -96,7 +99,7 @@ export async function writeSetup(o: WriteSetupOptions): Promise<WriteSetup> {
   const build = () =>
     buildMcpServer({
       tools: o.tools,
-      contextFor: () => testContext({ stores, clock: time, logger, writes: approvals }),
+      contextFor: () => testContext({ stores, clock: time, logger, writes: approvals, ...o.context }),
       sessionful: era === 'session',
     });
   const asked: WriteSetup['asked'] = [];

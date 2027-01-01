@@ -7,6 +7,7 @@ import type { Stores } from './commerce/stores.ts';
 import { ErrorCode, SabError } from './errors.ts';
 import type { Logger } from './logger.ts';
 import type { UpstreamRecorder } from './telemetry/types.ts';
+import type { CacheUse, QueryCache } from './query-cache.ts';
 import type { Toolset } from './toolset.ts';
 import type { WriteApprovals } from './writes/types.ts';
 
@@ -147,6 +148,13 @@ export interface ToolContext {
   readonly telemetry?: UpstreamRecorder;
   /** The host's quotas for this caller, for `whoami` (ADR-0028). Absent: none is set. */
   readonly quota?: readonly QuotaStatus[];
+  /** The query cache (ADR-0025). Absent: it is off (`SAB_CACHE`). */
+  readonly queryCache?: QueryCache;
+  /**
+   * What this tool call took from the cache. Set by the server for a tool call only, and taken away again for writes:
+   * without it every read asks the store.
+   */
+  readonly cacheUse?: CacheUse;
   /** Names of the tools this caller holds. */
   readonly grantedTools: readonly string[];
   /** Aborted when the host's time limit for this call is over: upstream requests, retries and waits stop. */

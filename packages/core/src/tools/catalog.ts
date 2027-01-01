@@ -7,6 +7,7 @@ import { outsideLimit } from '../commerce/store-limit.ts';
 import { ErrorCode, SabError } from '../errors.ts';
 import { defineOperation, type Operation } from '../extensions/manifest.ts';
 import { shapeResult } from '../output/result.ts';
+import { CACHE_MODEL } from '../query-cache.ts';
 import type { Pack } from '../registry.ts';
 import { defineStoreTool, type StoreCall } from '../store-tool.ts';
 import type { ToolDefinition } from '../tool.ts';
@@ -93,18 +94,23 @@ export async function readProduct(
   return found;
 }
 
-export const categories: Operation = defineOperation('catalog.categories', {
-  rest: 'GET /V1/categories/list',
-  search: {
-    entity_id: ['in'],
-    name: ['like'],
-    parent_id: ['eq'],
-    path: ['eq', 'like'],
-    is_active: ['eq'],
-    level: ['eq'],
+export const categories: Operation = defineOperation(
+  'catalog.categories',
+  {
+    rest: 'GET /V1/categories/list',
+    search: {
+      entity_id: ['in'],
+      name: ['like'],
+      parent_id: ['eq'],
+      path: ['eq', 'like'],
+      is_active: ['eq'],
+      level: ['eq'],
+    },
+    sort: ['position', 'entity_id'],
   },
-  sort: ['position', 'entity_id'],
-});
+  undefined,
+  CACHE_MODEL,
+);
 
 const rootPath = (root: number): string => `1/${root}`;
 /** The root itself or below it. "1/2" is not above "1/20". */
@@ -129,10 +135,12 @@ export async function categoriesUnder(
   const inside = rows.filter((r) => roots.some((root) => underRoot(r['path'], root))).map((r) => r['id']);
   return ids.filter((id) => oneOf(asked, id) && inside.some((x) => String(x) === String(id)));
 }
-export const attribute: Operation = defineOperation('catalog.attribute', {
-  rest: 'GET /V1/products/attributes/{code}',
-  params: { code: { type: 'string' } },
-});
+export const attribute: Operation = defineOperation(
+  'catalog.attribute',
+  { rest: 'GET /V1/products/attributes/{code}', params: { code: { type: 'string' } } },
+  undefined,
+  CACHE_MODEL,
+);
 
 const searchProducts = defineStoreTool({
   name: 'search_products',

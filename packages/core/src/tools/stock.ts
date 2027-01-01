@@ -4,6 +4,7 @@ import type { Row } from '../commerce/answer.ts';
 import { ErrorCode } from '../errors.ts';
 import { defineOperation, type Operation } from '../extensions/manifest.ts';
 import { shapeResult } from '../output/result.ts';
+import { CACHE_MODEL } from '../query-cache.ts';
 import type { Pack } from '../registry.ts';
 import { defineStoreTool } from '../store-tool.ts';
 import { together } from '../together.ts';
@@ -18,10 +19,12 @@ export const sourceItems: Operation = defineOperation('inventory.source_items', 
   rest: 'GET /V1/inventory/source-items',
   search: { sku: ['eq'] },
 });
-export const stocks: Operation = defineOperation('inventory.stocks', {
-  rest: 'GET /V1/inventory/stocks',
-  search: {},
-});
+export const stocks: Operation = defineOperation(
+  'inventory.stocks',
+  { rest: 'GET /V1/inventory/stocks', search: {} },
+  undefined,
+  CACHE_MODEL,
+);
 export const salable: Operation = defineOperation('inventory.salable', {
   rest: 'GET /V1/inventory/get-product-salable-quantity/{sku}/{stock_id}',
   params: { sku: { type: 'string' }, stock_id: { type: 'integer' } },
