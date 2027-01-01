@@ -12,7 +12,8 @@
       "@storeadmin-bridge/admin-ui": ["../../packages/admin-ui/src/index.ts"],
       "@storeadmin-bridge/auth": ["../../packages/auth/src/index.ts"],
       "@storeadmin-bridge/http-app": ["../../packages/http-app/src/index.ts"],
-      "@storeadmin-bridge/storage-sqlite": ["./test/d1-shim.ts"]
+      "@storeadmin-bridge/storage-sqlite": ["./test/d1-shim.ts"],
+      "storeadmin-bridge/sdk": ["../../packages/core/src/extensions/code/sdk.ts"]
     }
   },
   "include": ["src", "test", "vitest.config.ts"]

@@ -20,6 +20,15 @@ import { parseTelemetrySettings, TelemetryConfigError } from '../../packages/cor
 import { email as emailRules, userName as nameRules } from '../../packages/http-app/src/admin/schemas.ts';
 import { newId } from '../../packages/storage/src/ids.ts';
 import {
+  type CheckCode,
+  CODE_ENTRY,
+  checkCode,
+  entrySource,
+  type LoadableCode,
+  loadable,
+  withCode,
+} from './code.ts';
+import {
   buildConfig,
   databasesOf,
   type Json,
@@ -67,12 +76,16 @@ export interface SetupOptions {
   readonly otelHeaders?: string | undefined;
   /** Let Cloudflare replace the DNS records of the host in `publicUrl`. */
   readonly replaceDns?: boolean | undefined;
+  /** Code extensions to compile into the Worker: files and names of packages. None without it. */
+  readonly codeExtensions?: readonly string[] | undefined;
   /** Where the configurations are; tests use a folder of their own. */
   readonly workerDir?: string | undefined;
 }
 
 export interface SetupDeps {
   readonly wrangler: Wrangler;
+  /** Loads and checks code extensions; a process of its own by default. */
+  readonly checkCode?: CheckCode | undefined;
   readonly out: (line: string) => void;
   /** Asks on the terminal; absent when there is none. */
   readonly ask?: Ask | undefined;
@@ -141,6 +154,32 @@ function d1(wrangler: Wrangler, database: string, config: string) {
   };
 }
 type D1 = ReturnType<typeof d1>;
+
+/** The Worker would not start with these, so they are refused while the deployment before still runs. */
+async function fitsTheDatabase(db: D1, extensions: readonly LoadableCode[]): Promise<void> {
+  const rows = async <T>(sql: string): Promise<T[]> => {
+    const r = await db.query(sql);
+    // A database of a release before has neither.
+    if (/no such (?:table|column)/i.test(r.stdout + r.stderr)) return [];
+    return json<Array<{ results: T[] }>>('Reading the database', r)[0]?.results ?? [];
+  };
+  const releases = await rows<{ extension_id: string; version: string; digest: string }>(
+    'SELECT extension_id, version, digest FROM code_extension_releases',
+  );
+  const manifests = await rows<{ extension_id: string }>(
+    "SELECT DISTINCT extension_id FROM extension_versions WHERE kind = 'manifest'",
+  );
+  for (const e of extensions) {
+    if (manifests.some((m) => m.extension_id === e.id))
+      throw new SetupError(
+        `The code extension "${e.id}" has the id of a manifest that is installed. Uninstall that one first, or give the code another id.`,
+      );
+    if (releases.some((r) => r.extension_id === e.id && r.version === e.version && r.digest !== e.digest))
+      throw new SetupError(
+        `The code extension "${e.id}" declares something else than the version ${e.version} that was deployed before. Give it a new version number.`,
+      );
+  }
+}
 
 function checked(rules: typeof nameRules | typeof emailRules, value: string, what: string): string {
   const parsed = rules.safeParse(value);
@@ -336,6 +375,15 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
   const otelHeaders = options.otelHeaders?.trim() || undefined;
   if (otelHeaders !== undefined) checkOtelHeaders(otelHeaders);
 
+  const refs = options.codeExtensions ?? [];
+  const code =
+    refs.length === 0 ||
+    tokenFor !== undefined ||
+    options.rotateKey === true ||
+    options.finishRotation === true
+      ? []
+      : loadable(await (deps.checkCode ?? checkCode)(workerDir, refs), refs);
+
   const who = await wrangler(['whoami']);
   if (who.code !== 0 || /not authenticated/i.test(who.stdout + who.stderr))
     throw new SetupError(
@@ -412,11 +460,20 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
       throw new SetupError('The new database is not listed yet. Run setup again.');
   }
 
+  if (bound !== undefined && code.length > 0) await fitsTheDatabase(d1(wrangler, database, configPath), code);
+  if (code.length === 0 && existing?.['main'] === CODE_ENTRY)
+    out(
+      'The deployment before had code extensions and this one has none: their tools go away. To keep them, give --code-extensions again.',
+    );
+
   // 2. The configuration and the deployment. The Worker must exist before it can hold a secret.
   const id = databaseId;
   const write = (): void => {
     const config: Json = buildConfig({ base, existing, name, database, databaseId: id, plan, publicUrl });
-    writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
+    if (code.length > 0) writeFileSync(join(workerDir, CODE_ENTRY), entrySource(workerDir, code));
+    else rmSync(join(workerDir, CODE_ENTRY), { force: true });
+    const full = code.length > 0 ? withCode(config, workerDir) : config;
+    writeFileSync(configPath, `${JSON.stringify(full, null, 2)}\n`);
   };
   const deploy = async (): Promise<string> => {
     out('Deploying the Worker.');

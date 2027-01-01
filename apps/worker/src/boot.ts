@@ -23,6 +23,7 @@ import { type AppDeps, createApp } from '@storeadmin-bridge/http-app';
 import { type D1DriverOptions, openD1Storage } from '@storeadmin-bridge/storage-d1';
 import { BUNDLED_EXTENSIONS } from './bundled-extensions.ts';
 import { cacheApiTier } from './cache.ts';
+import { type CodeModule, deployCode } from './code.ts';
 import { parseWorkerEnv, type WorkerConfig, WorkerConfigError, type WorkerEnv } from './env.ts';
 import { gateOptions, optionalShares, sharedCacheCalls } from './plans.ts';
 
@@ -32,8 +33,10 @@ export interface WorkerRuntime {
   readonly app: ReturnType<typeof createApp>;
 }
 
-/** Test hooks; production passes none. */
 export interface BootOptions {
+  /** The modules of code extensions that were compiled in. */
+  readonly codeModules?: readonly CodeModule[];
+  // The rest are test hooks; production passes none.
   /** Requests to stores; the platform's `fetch` by default. */
   readonly fetch?: AppDeps['fetch'];
   readonly identityFetch?: AppDeps['identityFetch'];
@@ -112,6 +115,12 @@ export async function bootRuntime(env: WorkerEnv, options: BootOptions = {}): Pr
       'SAB_CACHE is on: the Cache API does nothing on a workers.dev address, so answers are kept in each isolate only',
     );
 
+  const codeExtensions = await deployCode(
+    options.codeModules ?? [],
+    storage,
+    (options.clock ?? systemClock).now(),
+  );
+
   let warnedNoAddress = false;
   const telemetry = fitted(config, logger);
   const clock = options.clock ?? systemClock;
@@ -138,6 +147,7 @@ export async function bootRuntime(env: WorkerEnv, options: BootOptions = {}): Pr
     random: webCryptoRandom,
     logger,
     bundledExtensions: BUNDLED_EXTENSIONS,
+    codeExtensions,
     // Cloudflare sets this on every request through its edge and overwrites a client's own. A Worker that calls this
     // one through a service binding chooses its headers, and then the failed sign-in limit blocks nobody.
     clientAddress: (request) => {
