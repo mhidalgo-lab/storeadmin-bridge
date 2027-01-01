@@ -146,6 +146,8 @@ export function configCommands(call: (c: Ctx, path: string, body: unknown) => Pr
     },
     {
       words: 'config import',
+      // It tells what code is deployed, which only a loaded module says.
+      code: true,
       usage: '--in <file> [--update] [--apply --plan <digest>] [--allow-switches] [--allow-wider-access]',
       flags: {
         in: 'string',

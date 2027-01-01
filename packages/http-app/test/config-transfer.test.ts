@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // A configuration moves from one server to another (ADR-0031): what the file holds and never holds, what an import
 // changes and refuses, and that a hostile file changes nothing.
+import type { CodeExtension } from '@storeadmin-bridge/core';
+import type { GrantQuotaSettings } from '@storeadmin-bridge/storage';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CLAIMS } from '../../core/test/harness/extension.ts';
-import type { CodeExtensions } from '../src/config-transfer/code.ts';
+import { recordCodeExtensions } from '../src/code.ts';
+import { codeExtensions } from '../src/config-transfer/code.ts';
 import { exportConfig } from '../src/config-transfer/export.ts';
-import { CONFIG_FILE_MAX_BYTES, parseConfigFile } from '../src/config-transfer/format.ts';
-import { planImport } from '../src/config-transfer/import.ts';
+import { CONFIG_FILE_MAX_BYTES } from '../src/config-transfer/format.ts';
 import { type AdminApp, adminApp } from './admin-harness.ts';
-import { SECRETS, type TestOptions } from './helpers.ts';
+import { codeExtension, deployment } from './code-harness.ts';
+import { PUBLIC_URL, SECRETS, type TestApp, type TestOptions } from './helpers.ts';
 
 const apps: AdminApp[] = [];
 afterEach(async () => {
@@ -83,6 +86,19 @@ async function enterCredential(t: AdminApp, name: string): Promise<void> {
   await t.storage.credentials.delete(id);
   await t.storage.credentials.create({ ...made, name }, 1);
 }
+
+/** The admin API of another app over the same database, as the owner of `t` asks it. */
+const apiOf =
+  (t: AdminApp, over: TestApp): AdminApp['api'] =>
+  async (_who, method, path, body) => {
+    const res = await over.app.request(`${PUBLIC_URL}/admin/api/v1${path}`, {
+      method,
+      body: JSON.stringify(body),
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${t.owner.token}` },
+    });
+    const text = await res.text();
+    return { status: res.status, body: JSON.parse(text), text, headers: res.headers };
+  };
 
 const snapshot = async (t: AdminApp) => (await t.storage.config.read()).marks;
 
@@ -398,56 +414,242 @@ describe('an import', () => {
 });
 
 describe('code extensions', () => {
-  const DIGEST = `sha256:${'a'.repeat(64)}`;
-  const withCode = (file: string) =>
-    edit(file, (doc) => {
-      doc.workspaces[0].codeExtensions = [{ id: 'acme-code', digest: DIGEST, writes: false }];
-      doc.grants[0].extensions = ['acme-code', 'acme-warranty'];
+  const ID = 'acme-tags';
+  /** A server of a deployment that holds `extension`, which its start has recorded. */
+  async function running(extension: CodeExtension): Promise<AdminApp> {
+    const t = await server({ deps: { codeExtensions: [extension] } });
+    await recordCodeExtensions(t.storage, [extension], 1);
+    return t;
+  }
+  /** The file of a server that has it on, with its changes allowed, and granted to one person. */
+  async function fileOf(extension: CodeExtension, writes = true): Promise<string> {
+    const t = await running(extension);
+    const w = await t.addWorkspace('a', { mode: 'personal' });
+    await t.enableExtension(w.id, extension.digest);
+    await t.storage.workspaceExtensions.setWrites({
+      workspaceId: w.id,
+      extensionId: ID,
+      digest: extension.digest,
+      writes,
     });
+    await t.addGrant(w.id, await t.addUser('Bo'), { extensions: [ID] });
+    return exportFrom(t);
+  }
+  const itemOf = (body: { items: { kind: string; name: string }[] }, name: string) =>
+    body.items.find((i) => i.kind === 'extension' && i.name.startsWith(name)) as unknown as {
+      action: string;
+      reason: string;
+      details: string[];
+    };
+  const pinsOf = async (t: AdminApp) =>
+    t.storage.workspaceExtensions.list((await t.storage.workspaces.bySlug('a'))?.id ?? '');
+  const grantedIn = async (t: AdminApp) => (await t.storage.grants.list()).items.flatMap((g) => g.extensions);
 
-  it('names one that is not deployed, and switches nothing of it on', async () => {
-    const s = await source();
-    const file = withCode(await exportFrom(s.t));
-    const shown = await dry(s.t, file, { update: true });
-    expect(shown.status, shown.text).toBe(200);
-    expect(shown.body.missing).toContain(
-      `code extension acme-code of workspace harbor (${DIGEST}): not deployed here`,
-    );
-    expect(shown.body.items.filter((i: { action: string }) => i.action !== 'unchanged')).toEqual([]);
-  });
-
-  it('writes a code version by id and digest only', async () => {
-    const s = await source();
-    const code: CodeExtensions = { isCode: (d) => d === s.digest, has: () => false, deployed: () => false };
-    const { file } = await exportConfig(await s.t.storage.config.read(), code, 1);
-    const doc = JSON.parse(file);
+  it('are named by id, version and digest, and their code and declaration stay where they are', async () => {
+    const v1 = await codeExtension();
+    const doc = JSON.parse(await fileOf(v1));
     expect(doc.extensions).toEqual([]);
     expect(doc.workspaces[0].codeExtensions).toEqual([
-      { id: 'acme-warranty', digest: s.digest, writes: false },
+      { id: ID, version: '1.0.0', digest: v1.digest, writes: true },
     ]);
-    expect(file).not.toContain('operations');
+    expect(JSON.stringify(doc)).not.toMatch(/operations|set_label|invented/);
+  });
 
-    // Deployed on the other side (and so recorded in its library): switched on, with the flag.
-    const t = await server();
-    await t.addExtension(CLAIMS);
-    await enterCredential(t, s.credential?.name ?? '');
-    const here: CodeExtensions = {
-      isCode: (d) => d === s.digest,
-      has: () => true,
-      deployed: (id, digest) => id === 'acme-warranty' && digest === s.digest,
-    };
-    const { plan, changes } = await planImport({
-      deps: t.deps,
-      doc: parseConfigFile(file),
-      state: await t.storage.config.read(),
-      code: here,
-      update: false,
-      now: 1,
-      audit: (extra) => ({ at: 1, kind: 'admin', action: 'config.import', outcome: 'ok', ...extra }),
+  it('are switched on where the same declaration is deployed, with the flags for what they can do', async () => {
+    const v1 = await codeExtension();
+    const file = await fileOf(v1);
+    const t = await running(v1);
+    const shown = await dry(t, file);
+    expect(shown.status, shown.text).toBe(200);
+    const details = itemOf(shown.body, ID).details.join('\n');
+    expect(details).toContain('It is not contained');
+    expect(details).toContain('GET /V1/acme/tags; shows tags.id');
+    expect(details).toContain('CHANGES the store: PUT /V1/things/{id}');
+    expect(shown.body.wider).toContain(
+      'workspace a: code extension acme-tags switched on (1.0.0): it is code, which is not contained',
+    );
+    expect(shown.body.switches).toEqual(
+      expect.arrayContaining([
+        'code extension acme-tags 1.0.0: has tools that change the store (acme_tags_set_label)',
+        'workspace a: changes of extension acme-tags on',
+      ]),
+    );
+    for (const flags of [{ allowSwitches: true }, { allowWiderAccess: true }])
+      expect((await apply(t, file, flags)).status).toBe(403);
+    const done = await apply(t, file);
+    expect(done.status, done.text).toBe(200);
+    expect(await pinsOf(t)).toMatchObject([{ extensionId: ID, digest: v1.digest, writes: true }]);
+    expect(await grantedIn(t)).toEqual([ID]);
+    expect((await dry(t, file)).body.wider).toEqual([]);
+  });
+
+  it('are left out, with their grants, where they are not deployed or declare something else', async () => {
+    const v1 = await codeExtension();
+    const file = await fileOf(v1);
+    const other = await codeExtension({
+      description: 'Lists every tag there is, which is more than before.',
     });
-    expect(plan.wider).toContain('workspace harbor: extension acme-warranty switched on (1.0.0)');
-    expect(changes.pins).toMatchObject([{ extensionId: 'acme-warranty', digest: s.digest }]);
-    expect(changes.grants[0]?.extensions).toEqual(['acme-warranty']);
+    for (const [target, why] of [
+      [() => server(), 'not deployed here'],
+      [() => running(other), 'deployed here with another declaration'],
+    ] as const) {
+      const t = await target();
+      const done = await apply(t, file);
+      expect(done.status, done.text).toBe(200);
+      expect(itemOf(done.body, ID)).toMatchObject({ action: 'skip', reason: `code: ${why}` });
+      expect(done.body.missing).toEqual(
+        expect.arrayContaining([
+          `code extension acme-tags of workspace a (${v1.digest}): ${why}, so not switched on`,
+          expect.stringContaining('code extension acme-tags cannot be switched on here, so not granted'),
+        ]),
+      );
+      expect(await pinsOf(t)).toEqual([]);
+      expect(await grantedIn(t)).toEqual([]);
+    }
+  });
+
+  it('are never recorded by an import', async () => {
+    const v1 = await codeExtension();
+    const file = await fileOf(v1);
+    const t = await server({ deps: { codeExtensions: [v1] } });
+    const done = await apply(t, file);
+    expect(done.status, done.text).toBe(200);
+    expect(itemOf(done.body, ID).reason).toMatch(/not recorded yet/);
+    expect(await t.storage.extensions.byDigest(v1.digest)).toBeUndefined();
+    expect(await pinsOf(t)).toEqual([]);
+  });
+
+  it('never have a pause ended, another declaration accepted or changes allowed on the way', async () => {
+    const v1 = await codeExtension();
+    const v2 = await codeExtension({
+      version: '2.0.0',
+      description: 'Lists every tag there is, as of now on.',
+    });
+    const [old, next] = [await fileOf(v1), await fileOf(v2)];
+    // Accepted v1 here, and the deployment has moved to v2: paused, changes off.
+    const t = await running(v1);
+    const w = await t.addWorkspace('a', { mode: 'personal' });
+    await t.enableExtension(w.id, v1.digest);
+    const later = deployment(t, [v2]);
+    await recordCodeExtensions(t.storage, [v2], 2);
+    const paused = Object.assign(later, { owner: t.owner, api: apiOf(t, later) });
+    for (const [file, why] of [
+      [next, 'another declaration is accepted there'],
+      [old, 'deployed here with another declaration'],
+    ] as const) {
+      const done = await apply(paused as unknown as AdminApp, file, { ...ALLOW, update: true });
+      expect(done.status, done.text).toBe(200);
+      expect(done.body.missing.join('\n')).toContain(why);
+      expect(await pinsOf(t)).toMatchObject([{ digest: v1.digest, writes: false }]);
+      expect(await grantedIn(t)).toEqual([]);
+    }
+  });
+
+  it('take no manifest with their id, also once gone, and a manifest takes no code', async () => {
+    const v1 = await codeExtension();
+    const manifest = CLAIMS.replace('id: acme-warranty', `id: ${ID}`);
+    const from = await server();
+    const w = await from.addWorkspace('a', { mode: 'personal' });
+    await from.enableExtension(w.id, await from.addExtension(manifest));
+    const withManifest = await exportFrom(from);
+    const code = await fileOf(v1);
+
+    // Recorded once, removed since: the id stays taken.
+    const once = await server();
+    await recordCodeExtensions(once.storage, [v1], 1);
+    await once.storage.extensions.uninstall(v1.digest);
+    for (const there of [() => Promise.resolve(once), () => running(v1)]) {
+      const t = await there();
+      const done = await apply(t, withManifest);
+      expect(done.status, done.text).toBe(200);
+      expect(itemOf(done.body, ID).reason).toMatch(/refused: this id is, or was, a code extension/);
+      expect(await pinsOf(t)).toEqual([]);
+    }
+
+    const t = await server({ deps: { codeExtensions: [v1] } });
+    await t.addExtension(manifest);
+    const shown = await dry(t, code);
+    expect(itemOf(shown.body, ID).reason).toBe('code: a manifest extension of this server has this id');
+
+    const both = edit(withManifest, (doc) => {
+      doc.workspaces[0].codeExtensions = JSON.parse(code).workspaces[0].codeExtensions;
+    });
+    expect((await dry(await server(), both)).status).toBe(422);
+  });
+
+  it('keep their tool names taken while they are paused', async () => {
+    const v1 = await codeExtension();
+    // `acme` with a tool `tags_list_tags` is served under the name of `acme-tags` and `list_tags`.
+    const clashing = `apiVersion: storeadmin-bridge/v1
+id: acme
+version: 1.0.0
+title: Acme (unofficial)
+operations:
+  things: { rest: GET /V1/acme/things, search: {} }
+tools:
+  tags_list_tags:
+    title: List tags
+    description: Lists the tags once more, for the tests of names that are taken.
+    operation: things
+    fields: [id]
+    storeScope: global
+`;
+    const from = await server();
+    const there = await from.addWorkspace('a', { mode: 'personal' });
+    await from.enableExtension(there.id, await from.addExtension(clashing));
+    const file = await exportFrom(from);
+    // On here, and nothing deployed: paused.
+    const t = await server();
+    await recordCodeExtensions(t.storage, [v1], 1);
+    const w = await t.addWorkspace('a', { mode: 'personal' });
+    await t.enableExtension(w.id, v1.digest);
+    const res = await dry(t, file, { update: true });
+    expect(res.status, res.text).toBe(422);
+    expect(res.body.error.message).toMatch(/tools of "acme" cannot be offered next to what it has/);
+  });
+});
+
+describe('a grant that is made again by an import', () => {
+  /** A file that grants Bo access to `a`, and a server where Bo had it once, with quotas of their own. */
+  async function again(
+    had: GrantQuotaSettings,
+    inFile: Record<string, number | string> = {},
+  ): Promise<{ t: AdminApp; file: string; before: string }> {
+    const from = await server();
+    const w = await from.addWorkspace('a', { mode: 'personal', quotas: { callsPerDay: 100 } });
+    const bo = await from.addUser('Bo');
+    await from.addGrant(w.id, bo);
+    const email = (await from.storage.users.get(bo))?.email as string;
+    const file = edit(await exportFrom(from), (doc) => Object.assign(doc.grants[0].quotas, inFile));
+    const t = await server();
+    const here = await t.addWorkspace('a', { mode: 'personal', quotas: { callsPerDay: 100 } });
+    const { id } = await t.storage.users.create({ name: 'Bo', email, role: 'member' }, 1);
+    const grant = await t.addGrant(here.id, id, { quotas: had });
+    await t.storage.grants.delete(grant.id, 2);
+    return { t, file, before: grant.id };
+  }
+  const quotaNews = (body: { wider: string[] }) => body.wider.filter((w) => w.includes('quota'));
+  const details = (body: { items: { kind: string; details: string[] }[] }) =>
+    body.items.find((i) => i.kind === 'grant')?.details;
+
+  it.each([
+    ['a lifted quota comes back', { callsPerDay: 'unlimited' }, {}, 'unlimited', true],
+    ['a stricter one comes back', { callsPerDay: 5 }, {}, 5, false],
+    ['the file gives more than they had', { callsPerDay: 5 }, { callsPerDay: 50 }, 50, true],
+    ['the file gives less than they had', { callsPerDay: 50 }, { callsPerDay: 5 }, 5, false],
+  ] as const)('shows what the person gets: %s', async (_what, had, inFile, gets, flagged) => {
+    const { t, file } = await again(had, inFile);
+    const shown = await dry(t, file);
+    expect(shown.status, shown.text).toBe(200);
+    expect(details(shown.body)).toContain(`quota callsPerDay: the workspace's -> ${gets}`);
+    expect(quotaNews(shown.body)).toHaveLength(flagged ? 1 : 0);
+    const done = await apply(t, file);
+    expect(done.status, done.text).toBe(200);
+    const [grant] = (await t.storage.grants.list()).items;
+    expect(grant?.quotas).toEqual({ callsPerDay: gets });
+    expect(
+      await t.storage.grants.removedQuotas(grant?.workspaceId ?? '', grant?.userId ?? ''),
+    ).toBeUndefined();
   });
 });
 
@@ -742,9 +944,9 @@ describe('manifests that were installed', () => {
     const file = await exportFrom(s.t);
     const state = await s.t.storage.config.read();
     const broken = { ...state, manifests: new Map([[s.digest, 'a: [']]) };
-    await expect(
-      exportConfig(broken, { isCode: () => false, has: () => false, deployed: () => false }, 1),
-    ).rejects.toThrow(/Extension "acme-warranty" is not accepted/);
+    await expect(exportConfig(broken, codeExtensions({}, broken), 1)).rejects.toThrow(
+      /Extension "acme-warranty" is not accepted/,
+    );
     const t = await server();
     const res = await dry(
       t,

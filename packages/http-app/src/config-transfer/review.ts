@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // What a manifest of a configuration file can do, said in the plan (ADR-0031): an owner who imports it installs it, so
 // they read what installing shows, from the same code (`admin/extensions.ts`, `admin/diff.ts`).
-import { type Extension, servedName } from '@storeadmin-bridge/core';
-import { describeWrite, diffExtensions, toolViews } from '../admin/diff.ts';
+import { type CodeExtension, type Extension, parseCodeExtension, servedName } from '@storeadmin-bridge/core';
+import { CODE_WARNING, codeToolViews } from '../admin/code.ts';
+import { describeWrite, diffExtensions, type ToolView, toolViews } from '../admin/diff.ts';
 import { ApiError } from '../admin/errors.ts';
 import { accepted } from '../admin/extensions.ts';
 import { ConfigFileError } from './format.ts';
@@ -26,6 +27,16 @@ export async function installable(id: string, manifest: string): Promise<Reviewe
 const list = (items: readonly string[]): string => items.join(', ');
 const toolNames = (names: readonly string[]): string[] => [...new Set(names)];
 
+const toolLines = (tools: readonly ToolView[]): string[] =>
+  tools.flatMap((t) => [
+    t.write === undefined
+      ? `tool ${t.name}: ${t.request}; shows ${list(t.fields)}${
+          t.personalData.length === 0 ? '' : `; customer data: ${list(t.personalData)}`
+        }; store scope ${t.storeScope}`
+      : `tool ${t.name}: CHANGES the store: ${describeWrite(t.write)}`,
+    `  the model reads: ${t.description}`,
+  ]);
+
 /** Every tool with its request and fields, and every warning of the review. */
 export function reviewLines({ extension, warnings }: Reviewed): string[] {
   const { manifest: m } = extension;
@@ -33,18 +44,31 @@ export function reviewLines({ extension, warnings }: Reviewed): string[] {
     const op = m.operations[l.operation];
     return `labels of ${field}: ${op === undefined ? l.operation : 'rest' in op ? op.rest : op.graphql}`;
   });
-  return [
-    ...toolViews(m).flatMap((t) => [
-      t.write === undefined
-        ? `tool ${t.name}: ${t.request}; shows ${list(t.fields)}${
-            t.personalData.length === 0 ? '' : `; customer data: ${list(t.personalData)}`
-          }; store scope ${t.storeScope}`
-        : `tool ${t.name}: CHANGES the store: ${describeWrite(t.write)}`,
-      `  the model reads: ${t.description}`,
-    ]),
-    ...lookups,
-    ...warnings.map((w) => `warning: ${w}`),
-  ];
+  return [...toolLines(toolViews(m)), ...lookups, ...warnings.map((w) => `warning: ${w}`)];
+}
+
+/**
+ * The warnings that installing would give of a declaration: the same check, which wants functions and never runs one
+ * here.
+ */
+async function declarationWarnings({ text }: CodeExtension): Promise<readonly string[]> {
+  const data = JSON.parse(text) as { tools: Record<string, Record<string, unknown>> };
+  const none = () => undefined;
+  for (const tool of Object.values(data.tools)) tool[tool['write'] === undefined ? 'run' : 'plan'] = none;
+  return (await parseCodeExtension(data)).warnings;
+}
+
+/** Of a deployed code extension: what it declares, and what of that needs a flag. */
+export async function codeReview(
+  extension: CodeExtension,
+): Promise<{ readonly lines: string[]; readonly writes: string[]; readonly personal: string[] }> {
+  const tools = codeToolViews(extension.declaration);
+  const warnings = await declarationWarnings(extension);
+  return {
+    lines: [CODE_WARNING, ...toolLines(tools), ...warnings.map((w) => `warning: ${w}`)],
+    writes: tools.filter((t) => t.write !== undefined).map((t) => t.name),
+    personal: warnings.filter((w) => w.endsWith('may be personal data')),
+  };
 }
 
 /** What another version changes, in the words of `workspace extension update`. */

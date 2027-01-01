@@ -24,7 +24,7 @@ async function importFile(q: Req): Promise<object> {
   const body = await q.body(ConfigImport);
   const doc = parseConfigFile(body.file);
   const state = await q.deps.storage.config.read();
-  const code = codeExtensions(q.deps);
+  const code = codeExtensions(q.deps, state);
   const { plan, changes } = await planImport({
     deps: q.deps,
     doc,
@@ -33,6 +33,7 @@ async function importFile(q: Req): Promise<object> {
     update: body.update,
     now: q.now,
     audit: q.audit,
+    removedGrants: (pairs) => q.deps.storage.config.removedGrants(pairs),
   });
   // Everything the plan was made from: a change of any of it makes another digest.
   const digest = await digestOf([body.file, body.update, state.marks, plan]);
@@ -67,7 +68,8 @@ export function configRoutes(route: Route): void {
   route('POST', '/config/export', { action: 'config.export', ownerOnly: true }, async (q) => {
     await q.body(Empty);
     try {
-      const result = await exportConfig(await q.deps.storage.config.read(), codeExtensions(q.deps), q.now);
+      const state = await q.deps.storage.config.read();
+      const result = await exportConfig(state, codeExtensions(q.deps, state), q.now);
       // Before anything leaves: no row, no file.
       await q.deps.storage.audit.append(q.audit());
       return { body: result };

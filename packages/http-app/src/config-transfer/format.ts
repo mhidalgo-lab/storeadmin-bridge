@@ -49,6 +49,8 @@ const bad = (where: string, what: string): never => {
 const extensionId = anyExtensionId.max(64);
 const pin = z.strictObject({ id: extensionId, digest: Digest, writes: z.boolean() });
 const pins = z.array(pin).max(50);
+/** Of code, the version too: it is what a person deploys. */
+const codePins = z.array(pin.extend({ version: z.string().min(1).max(32) })).max(50);
 /** Every figure is written: a file that leaves one out is refused, never read as "no limit". */
 const allQuotas = <S extends z.ZodType>(value: S) =>
   z.strictObject({
@@ -87,7 +89,7 @@ const workspace = z.strictObject({
   quotas: allQuotas(z.union([quota, z.literal('unlimited')])),
   extensions: pins,
   /** Code that has to be deployed on the server (ADR-0024): named, never carried. */
-  codeExtensions: pins,
+  codeExtensions: codePins,
 });
 const grant = z.strictObject({
   workspace: workspaceFields.slug,
@@ -237,6 +239,7 @@ function references(doc: ConfigDocument): void {
   const credentials = new Map(doc.credentials.map((c) => [`${c.store} ${c.name}`, c]));
   const extensions = new Set(doc.extensions.map((e) => `${e.id} ${e.digest}`));
   const workspaces = new Map(doc.workspaces.map((w) => [w.slug, w]));
+  const manifestIds = new Set(doc.extensions.map((e) => e.id));
   doc.credentials.forEach((c, n) => {
     if (!stores.has(c.store)) bad(`credentials[${n}].store`, 'names no store of the file');
   });
@@ -257,6 +260,8 @@ function references(doc: ConfigDocument): void {
     );
     if (w.extensions.some((e) => !extensions.has(`${e.id} ${e.digest}`)))
       bad(`${at}.extensions`, 'names an extension version that is not in the file');
+    if (w.codeExtensions.some((e) => manifestIds.has(e.id)))
+      bad(`${at}.codeExtensions`, 'names the id of a manifest of the file');
   });
   doc.grants.forEach((g, n) => {
     const w = workspaces.get(g.workspace);

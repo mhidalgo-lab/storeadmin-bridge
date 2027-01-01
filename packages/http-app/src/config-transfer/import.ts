@@ -7,11 +7,14 @@ import {
   BUILT_IN_PACKS,
   builtInRegistry,
   catalogueSize,
+  codeExtensionPack,
   extensionPack,
   forTerminal,
   normaliseAdminUrl,
   normaliseStoreUrl,
+  type Pack,
   parseExtension,
+  readCodeDeclaration,
 } from '@storeadmin-bridge/core';
 import {
   CONFIG_STATE_MAX,
@@ -24,10 +27,12 @@ import {
   newId,
   QUOTA_FIELDS,
   type QuotaSettings,
+  type RemovedGrant,
   type StoreLimitRecord,
   type WorkspaceRecord,
 } from '@storeadmin-bridge/storage';
 import { refuseOversize } from '../admin/catalogue.ts';
+import { codePackOf } from '../admin/code.ts';
 import { toolViews } from '../admin/diff.ts';
 import type { AuditNote } from '../admin/frame.ts';
 import { storeProblems } from '../boot.ts';
@@ -42,7 +47,7 @@ import {
   type FileGrant,
   type FileWorkspace,
 } from './format.ts';
-import { changeLines, installable, type Reviewed, reviewLines, risks } from './review.ts';
+import { changeLines, codeReview, installable, type Reviewed, reviewLines, risks } from './review.ts';
 
 export interface PlanItem {
   readonly kind: 'person' | 'store' | 'credential' | 'extension' | 'workspace' | 'grant';
@@ -79,6 +84,10 @@ export interface PlanInput {
   readonly code: CodeExtensions;
   readonly update: boolean;
   readonly now: number;
+  /** `storage.config.removedGrants`. */
+  readonly removedGrants: (
+    pairs: ReadonlyArray<{ workspaceId: string; userId: string }>,
+  ) => Promise<readonly RemovedGrant[]>;
   /** The audit row of one change, as the request that makes it writes them. */
   readonly audit: (extra: AuditNote) => NewAuditRecord;
 }
@@ -230,6 +239,7 @@ export async function planImport(input: PlanInput): Promise<Planned> {
     pins: [],
     grants: [],
     grantUpdates: [],
+    remade: [],
   };
   const fresh = (prefix: string): string => newId(prefix, (n) => deps.random.bytes(n));
   const item = (
@@ -369,9 +379,10 @@ export async function planImport(input: PlanInput): Promise<Planned> {
     parsed.set(e.digest, reviewed);
     const details: string[] = [];
     said.set(e.digest, details);
-    if (installed.has(e.digest)) item('extension', name, 'unchanged', details);
-    else if (code.has(e.id))
-      item('extension', name, 'skip', [], 'a code extension of this server has this id');
+    if (code.has(e.id)) {
+      installed.delete(e.digest);
+      item('extension', name, 'skip', [], 'refused: this id is, or was, a code extension of this server');
+    } else if (installed.has(e.digest)) item('extension', name, 'unchanged', details);
     else if (state.versions.some((v) => v.extensionId === e.id && v.version === e.version))
       item('extension', name, 'skip', [e.digest], 'this version number is installed with another content');
     else {
@@ -393,6 +404,24 @@ export async function planImport(input: PlanInput): Promise<Planned> {
       item('extension', name, 'create', details);
     }
   }
+
+  // ---- code extensions: named, never installed and never recorded ---------------------------------------------
+  /** Why each one the file names cannot be switched on here, by id and digest. */
+  const unavailable = new Map<string, string | undefined>();
+  for (const w of doc.workspaces)
+    for (const p of w.codeExtensions) {
+      const key = `${p.id} ${p.digest}`;
+      if (unavailable.has(key)) continue;
+      const why = code.unavailable(p.id, p.digest);
+      unavailable.set(key, why);
+      const name = `${p.id} ${code.deployed(p.id, p.digest)?.declaration.version ?? p.version}`;
+      if (why !== undefined) item('extension', name, 'skip', [p.digest], `code: ${why}`);
+      else {
+        const details: string[] = [];
+        said.set(p.digest, details);
+        item('extension', name, 'unchanged', details, 'code, deployed with this server');
+      }
+    }
 
   function needsFlags(what: string, found: ReturnType<typeof risks>): void {
     if (found.writes.length > 0)
@@ -423,18 +452,39 @@ export async function planImport(input: PlanInput): Promise<Planned> {
     parsed.get(digest)?.extension.manifest.version;
 
   /** The extensions of the file that can be on here, code among them. */
-  function usable(w: FileWorkspace): Pin[] {
+  function usable(w: FileWorkspace, workspaceId: string | undefined): Pin[] {
     const manifests = w.extensions.filter((p) => {
       if (installed.has(p.digest) && !code.isCode(p.digest)) return true;
       missing.push(`extension ${p.id} of workspace ${w.slug}: not installed, so not switched on`);
       return false;
     });
     const deployed = w.codeExtensions.filter((p) => {
-      if (code.deployed(p.id, p.digest)) return true;
-      missing.push(`code extension ${p.id} of workspace ${w.slug} (${p.digest}): not deployed here`);
+      const on = state.pins.find((x) => x.workspaceId === workspaceId && x.extensionId === p.id);
+      // Accepting another declaration, which also ends a pause, is done where the difference is shown.
+      const why =
+        unavailable.get(`${p.id} ${p.digest}`) ??
+        (on !== undefined && on.digest !== p.digest
+          ? 'another declaration is accepted there: accept the deployed one yourself (workspace extension update)'
+          : undefined);
+      if (why === undefined) return true;
+      missing.push(`code extension ${p.id} of workspace ${w.slug} (${p.digest}): ${why}, so not switched on`);
       return false;
     });
     return [...manifests, ...deployed];
+  }
+
+  /** The tools a version has or would have: of code also when it is paused, since its names stay taken. */
+  async function packOf(digest: string): Promise<Pack | undefined> {
+    const version = state.versions.find((v) => v.digest === digest);
+    if (version?.kind !== 'code') {
+      const extension = (await reviewed(digest))?.extension;
+      return extension === undefined ? undefined : extensionPack(extension);
+    }
+    const found = code.deployed(version.extensionId, digest);
+    if (found !== undefined) return codeExtensionPack(found);
+    const text = state.manifests.get(digest);
+    const declaration = text === undefined ? undefined : await readCodeDeclaration(text, digest);
+    return declaration === undefined ? undefined : codePackOf(declaration, digest);
   }
 
   /** The tool list stays within its size, and no name is taken twice (the rules of `admin/extensions.ts`). */
@@ -451,16 +501,15 @@ export async function planImport(input: PlanInput): Promise<Planned> {
         (a, b) => Number(!before.digests.includes(a)) - Number(!before.digests.includes(b)),
       );
       for (const digest of ordered) {
-        if (code.isCode(digest)) continue;
-        const extension = (await reviewed(digest))?.extension;
-        if (extension === undefined) continue;
+        const pack = await packOf(digest);
+        if (pack === undefined) continue;
         try {
-          registry.registerPack(extensionPack(extension));
-          ids.push(extension.manifest.id);
+          registry.registerPack(pack);
+          ids.push(pack.id);
         } catch {
           if (!before.digests.includes(digest))
             throw new ConfigFileError(
-              `Workspace "${slug}": the tools of "${extension.manifest.id}" cannot be offered next to what it has.`,
+              `Workspace "${slug}": the tools of "${pack.id}" cannot be offered next to what it has.`,
             );
         }
       }
@@ -510,11 +559,24 @@ export async function planImport(input: PlanInput): Promise<Planned> {
           ...(was === undefined ? {} : { previousDigest: was.digest }),
         }),
       );
+      const deployed = code.isCode(pin.digest) ? code.deployed(pin.id, pin.digest) : undefined;
       wider.push(
-        `workspace ${slug}: extension ${pin.id} ${was === undefined ? 'switched on' : 'changed to another version'} (${version})`,
+        deployed === undefined
+          ? `workspace ${slug}: extension ${pin.id} ${was === undefined ? 'switched on' : 'changed to another version'} (${version})`
+          : `workspace ${slug}: code extension ${pin.id} switched on (${deployed.declaration.version}): it is code, which is not contained`,
       );
-      const to = await reviewed(pin.digest);
-      if (to !== undefined) {
+      const to = deployed === undefined ? await reviewed(pin.digest) : undefined;
+      if (deployed !== undefined) {
+        // Only ever switched on: an import never moves a workspace to another declaration.
+        const found = await codeReview(deployed);
+        const number = deployed.declaration.version;
+        if (!reviews.has(`>${pin.digest}`)) {
+          reviews.add(`>${pin.digest}`);
+          said.get(pin.digest)?.push(...found.lines);
+          needsFlags(`code extension ${pin.id} ${number}`, found);
+        }
+        lines = [`  what it declares: see extension ${pin.id} ${number}`];
+      } else if (to !== undefined) {
         const from = was === undefined ? undefined : await reviewed(was.digest);
         const key = `${from === undefined ? '' : was?.digest}>${pin.digest}`;
         const versions =
@@ -569,7 +631,7 @@ export async function planImport(input: PlanInput): Promise<Planned> {
       continue;
     }
     const current = state.workspaces.find((x) => x.slug === w.slug);
-    const wanted = usable(w);
+    const wanted = usable(w, current?.id);
     const quotas = storedQuotas<QuotaSettings>(w.quotas, 'unlimited');
     const record = (id: string): Omit<WorkspaceRecord, 'createdAt'> => ({
       id,
@@ -743,6 +805,48 @@ export async function planImport(input: PlanInput): Promise<Planned> {
     latent.length === 0
       ? ''
       : `, with ${words(latent)} kept for later: the workspace does not have ${latent.length === 1 ? 'it' : 'them'} yet`;
+  const removed = new Map(
+    (
+      await input.removedGrants(
+        doc.grants.flatMap((g) => {
+          const workspace = outcomes.get(g.workspace);
+          const userId = users.get(g.email);
+          return workspace === undefined || workspace.isNew || userId === undefined
+            ? []
+            : [{ workspaceId: workspace.id, userId }];
+        }),
+      )
+    ).map((r) => [`${r.workspaceId} ${r.userId}`, r]),
+  );
+  /**
+   * The quotas that come back with a grant, said with it. Where the person then has more than the file alone, or than
+   * they had, it needs the flag.
+   */
+  function comeBack(
+    name: string,
+    workspace: QuotaSettings,
+    file: GrantQuotaSettings | undefined,
+    had: GrantQuotaSettings | undefined,
+  ): string[] {
+    if (had === undefined) return [];
+    const final = { ...had, ...file };
+    const now = effectiveQuotas(workspace, final);
+    const lifted = new Set([
+      ...raised(effectiveQuotas(workspace, file), now),
+      ...raised(effectiveQuotas(workspace, had), now),
+      // "unlimited" would outlast a quota set later.
+      ...QUOTA_FIELDS.filter((f) => final[f] === 'unlimited' && file?.[f] !== 'unlimited'),
+    ]);
+    if (lifted.size > 0)
+      wider.push(
+        `grant ${name}: quota raised or removed against the file or what they had (${[...lifted].join(', ')})`,
+      );
+    return QUOTA_FIELDS.flatMap((f) =>
+      had[f] === undefined || file?.[f] !== undefined
+        ? []
+        : [`quota ${f}: ${had[f]} comes back from the access they had before`],
+    );
+  }
   const files = new Map(doc.workspaces.map((w) => [w.slug, w]));
   for (const g of doc.grants) {
     const name = `${shownAddress(g.email)} on ${g.workspace}`;
@@ -772,9 +876,13 @@ export async function planImport(input: PlanInput): Promise<Planned> {
       .filter((e) => {
         if (current?.extensions.includes(e)) return true;
         const here = workspace.digests.get(e);
-        const wanted = [...(named?.extensions ?? []), ...(named?.codeExtensions ?? [])].find(
-          (x) => x.id === e,
-        );
+        const ofCode = named?.codeExtensions.find((x) => x.id === e);
+        const wanted = ofCode ?? named?.extensions.find((x) => x.id === e);
+        // Code that cannot be switched on is not granted either, though the workspace holds it, paused.
+        if (ofCode !== undefined && unavailable.get(`${e} ${ofCode.digest}`) !== undefined) {
+          missing.push(`grant ${name}: code extension ${e} cannot be switched on here, so not granted`);
+          return false;
+        }
         if (here !== undefined && here === wanted?.digest) return true;
         missing.push(
           `grant ${name}: extension ${e} ${here === undefined ? 'is not on in the workspace' : 'has another version or content there'}, so not granted`,
@@ -782,7 +890,7 @@ export async function planImport(input: PlanInput): Promise<Planned> {
         return false;
       })
       .sort();
-    const record = (id: string): Omit<GrantRecord, 'createdAt'> => ({
+    const record = (id: string, own = quotas): Omit<GrantRecord, 'createdAt'> => ({
       id,
       workspaceId: workspace.id,
       userId,
@@ -791,12 +899,23 @@ export async function planImport(input: PlanInput): Promise<Planned> {
       customerData: g.customerData,
       writes: g.writes,
       ...(storeLimit === undefined ? {} : { storeLimit }),
-      ...(quotas === undefined ? {} : { quotas }),
+      ...(own === undefined ? {} : { quotas: own }),
     });
 
     if (current === undefined) {
       const id = fresh('grt');
-      changes.grants.push(record(id));
+      // A grant made again goes on with the own quotas of the removed one, under what the file sets (`grants.create`).
+      const left = removed.get(`${workspace.id} ${userId}`);
+      const own = left?.quotas === undefined ? quotas : { ...left.quotas, ...quotas };
+      changes.grants.push(record(id, own));
+      if (left !== undefined)
+        changes.remade.push({
+          workspaceId: workspace.id,
+          userId,
+          grantId: id,
+          ...(left.seen === undefined ? {} : { seen: left.seen }),
+          ...(left.grantId === undefined ? {} : { replaces: left.grantId }),
+        });
       changes.audit.push(input.audit({ action: 'grant.create', targetId: id, workspaceId: workspace.id }));
       wider.push(`grant ${name}: new${laterPacks(latent)}`);
       grantSwitches(name, g, undefined);
@@ -806,7 +925,8 @@ export async function planImport(input: PlanInput): Promise<Planned> {
         `customer data: ${words(g.customerData)}`,
         `changes: ${words(g.writes)}`,
         `store limit: ${limitWords(storeLimit)}`,
-        ...quotaLines(undefined, quotas, "the workspace's"),
+        ...quotaLines(undefined, own, "the workspace's"),
+        ...comeBack(name, workspace.quotas, quotas, left?.quotas),
         ...kept,
       ]);
       continue;

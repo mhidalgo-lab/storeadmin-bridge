@@ -123,7 +123,17 @@ export async function exportConfig(
           writeApproval: w.writeApproval ?? 'panel',
           quotas: everyQuota(w.quotas, 'unlimited'),
           extensions: pins.filter((p) => !code.isCode(p.digest)),
-          codeExtensions: pins.filter((p) => code.isCode(p.digest)),
+          codeExtensions: pins
+            .filter((p) => code.isCode(p.digest))
+            // The number it is deployed under here, or else the one it was recorded with.
+            .map((p) => ({
+              id: p.id,
+              version:
+                code.deployed(p.id, p.digest)?.declaration.version ??
+                (versions.get(p.digest)?.version as string),
+              digest: p.digest,
+              writes: p.writes,
+            })),
         };
       }),
       (w) => w.slug,
