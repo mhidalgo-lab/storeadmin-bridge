@@ -583,6 +583,30 @@ type Stores = Pick<
   'connections' | 'defaultConnection' | 'extensions' | 'codeExtensions' | 'codeBase'
 >;
 
+/** The keys of the file of `SAB_CONFIG`: part of the public contract (ADR-0033). */
+export const FILE_KEYS = ['default', 'extensions', 'code_extensions', 'connections'] as const;
+export const FILE_CONNECTION_KEYS = [
+  'url',
+  'platform',
+  'integration',
+  'admin',
+  'ims',
+  'store_view',
+  'store_admin_url',
+  'packs',
+  'extensions',
+  'customer_data',
+  'writes',
+  'writes_experimental',
+  'write_extensions',
+] as const;
+const OAUTH_KEYS = ['consumer_key', 'consumer_secret', 'access_token', 'access_token_secret'] as const;
+export const FILE_CREDENTIAL_KEYS = {
+  integration: [...OAUTH_KEYS, 'bearer_token'],
+  admin: ['username', 'password'],
+  ims: ['client_id', 'client_secret', 'org_id'],
+} as const;
+
 function fromFile(path: string, env: Env, used: Set<string>, refs: References): Stores {
   let raw: string;
   try {
@@ -602,12 +626,7 @@ function fromFile(path: string, env: Env, used: Set<string>, refs: References): 
       throw new ConfigError('The file in SAB_CONFIG may not use YAML aliases.');
     },
   });
-  const root = object('The file in SAB_CONFIG', doc.toJS(), [
-    'default',
-    'extensions',
-    'code_extensions',
-    'connections',
-  ]);
+  const root = object('The file in SAB_CONFIG', doc.toJS(), FILE_KEYS);
   // The same folder that a client starts the server in would say where the code is.
   if (root['code_extensions'] !== undefined && !isFullPath(path))
     throw new ConfigError('With code_extensions, SAB_CONFIG must be a full path.');
@@ -624,27 +643,12 @@ function fromFile(path: string, env: Env, used: Set<string>, refs: References): 
         'A connection name may only have lowercase letters, digits, "-" and "_" (up to 40).',
       );
     const where = `connections.${name}`;
-    const c = object(where, value, [
-      'url',
-      'platform',
-      'integration',
-      'admin',
-      'ims',
-      'store_view',
-      'store_admin_url',
-      'packs',
-      'extensions',
-      'customer_data',
-      'writes',
-      'writes_experimental',
-      'write_extensions',
-    ]);
+    const c = object(where, value, FILE_CONNECTION_KEYS);
     const part = (key: string, keys: readonly string[]): Fields =>
       c[key] === undefined ? {} : object(`${where}.${key}`, c[key], keys);
-    const oauthKeys = ['consumer_key', 'consumer_secret', 'access_token', 'access_token_secret'] as const;
-    const integration = part('integration', [...oauthKeys, 'bearer_token']);
-    const admin = part('admin', ['username', 'password']);
-    const ims = part('ims', ['client_id', 'client_secret', 'org_id']);
+    const integration = part('integration', FILE_CREDENTIAL_KEYS.integration);
+    const admin = part('admin', FILE_CREDENTIAL_KEYS.admin);
+    const ims = part('ims', FILE_CREDENTIAL_KEYS.ims);
     const hidden = (group: string, fields: Fields, key: string) =>
       secret(`${where}.${group}.${key}`, fields[key], env, used);
     /** What is no secret may be written in the file. */
@@ -658,7 +662,7 @@ function fromFile(path: string, env: Env, used: Set<string>, refs: References): 
     const draft: Draft = {
       name,
       at: (p) =>
-        `${where}.${(oauthKeys as readonly string[]).includes(p) ? 'integration.' : /^(?:username|password)$/.test(p) ? 'admin.' : /^(?:client_id|client_secret|org_id)$/.test(p) ? 'ims.' : ''}${p}`,
+        `${where}.${(OAUTH_KEYS as readonly string[]).includes(p) ? 'integration.' : /^(?:username|password)$/.test(p) ? 'admin.' : /^(?:client_id|client_secret|org_id)$/.test(p) ? 'ims.' : ''}${p}`,
       url: text(`${where}.url`, c['url']),
       platform: c['platform'],
       oauth: {

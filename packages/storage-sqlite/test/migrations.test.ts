@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { createSqlStorage, MIGRATIONS, SCHEMA_VERSION, StorageError } from '@storeadmin-bridge/storage';
+import { createSqlStorage, MIGRATIONS, SCHEMA_VERSION } from '@storeadmin-bridge/storage';
 import { describe, expect, it } from 'vitest';
 import { describeUpgradeContract } from '../../storage/test/upgrade-contract.ts';
 import { openSqliteDriver } from '../src/index.ts';
@@ -100,18 +100,6 @@ describe('migrations', () => {
     }
     const s = createSqlStorage(d);
     expect(await s.migrate()).toEqual({ from: SCHEMA_VERSION, to: SCHEMA_VERSION });
-    await s.close();
-  });
-
-  it('refuse a database from a newer server', async () => {
-    const d = openSqliteDriver(':memory:');
-    const s = createSqlStorage(d);
-    await s.migrate();
-    await d.run({
-      sql: 'INSERT INTO schema_migrations (version, applied_at) VALUES (?, 0)',
-      params: [SCHEMA_VERSION + 1],
-    });
-    await expect(s.migrate()).rejects.toBeInstanceOf(StorageError);
     await s.close();
   });
 

@@ -17,7 +17,12 @@ export interface Parsed {
   readonly positionals: string[];
 }
 
-const GLOBAL_FLAGS: FlagSpec = { json: 'boolean', remote: 'boolean', local: 'boolean', help: 'boolean' };
+export const GLOBAL_FLAGS: FlagSpec = {
+  json: 'boolean',
+  remote: 'boolean',
+  local: 'boolean',
+  help: 'boolean',
+};
 
 /** Names that would carry a secret. `--secret-env` and `--token-only` are other names. */
 const SECRET_FLAG =

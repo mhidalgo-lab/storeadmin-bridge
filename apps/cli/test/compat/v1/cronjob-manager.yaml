@@ -1,0 +1,40 @@
+# Cron status for the Cron Job Manager module by Ethan Yehuda (unofficial).
+apiVersion: storeadmin-bridge/v1
+id: cronjob-manager
+version: 0.1.0
+title: Cron status for Cron Job Manager (unofficial)
+
+requires:
+  modules: [EthanYehuda_CronjobManager]
+
+operations:
+  schedules:
+    rest: GET /V1/cronmanager/schedules
+    search:
+      job_code: [eq, like]
+      status: [eq, in]
+      scheduled_at: [gteq, lteq]
+      executed_at: [gteq, lteq]
+    sort: [scheduled_at]
+  jobs:
+    rest: GET /V1/cronmanager/jobs
+    answer: { keyed: true }      # a list with one object for each cron group, keyed by job code
+
+tools:
+  search_schedules:
+    title: Search cron runs
+    description: >-
+      Finds past and planned cron runs by job code, status or time, newest first. Status is pending, running, success,
+      missed or error. Use list_jobs for when a job should run. Paged.
+    operation: schedules
+    fields: [schedule_id, job_code, status, messages, created_at, scheduled_at, executed_at, finished_at]
+    personalData: [messages]   # the text of an error can hold anything
+    storeScope: hidden
+  list_jobs:
+    title: List cron jobs
+    description: >-
+      Lists every cron job the store has, with the class that runs it and its schedule, or the setting that holds it.
+      It does not say whether a job ran: use search_schedules for that. Paged.
+    operation: jobs
+    fields: [name, schedule, config_path, instance, method]
+    storeScope: hidden

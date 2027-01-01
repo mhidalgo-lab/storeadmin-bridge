@@ -350,7 +350,7 @@ const reportsFailure = (field: string): boolean =>
     .split('_')
     .some((word) => FAILURE_WORD_RE.test(word));
 /** Arguments that every tool has. */
-const SERVER_ARGUMENTS = ['connection', 'store_view'];
+export const SERVER_ARGUMENTS: readonly string[] = ['connection', 'store_view'];
 /** The name a field has in an answer: `customer.name` is shown as `customer_name`. */
 export const shownName = (field: string): string => field.replaceAll('.', '_');
 export const labelName = (field: string): string => `${shownName(field)}_label`;

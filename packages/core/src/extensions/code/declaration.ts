@@ -37,7 +37,7 @@ export const DEFAULT_TEXT = 200;
 export const MAX_ITEMS = 500;
 export const DEFAULT_ITEMS = 100;
 export const DEFAULT_MAX_NUMBER = 1e12;
-const SERVER_ARGUMENTS = ['connection', 'store_view', 'approval_id'];
+export const CODE_SERVER_ARGUMENTS: readonly string[] = ['connection', 'store_view', 'approval_id'];
 
 const about = { description: LINE(200).optional(), optional: z.boolean().optional() };
 const length = z.number().int().min(1).max(MAX_TEXT).optional();
@@ -111,6 +111,14 @@ const declarationSchema = z.strictObject({
     .record(NAME, toolSchema)
     .refine((o) => Object.keys(o).length > 0 && Object.keys(o).length <= 20, 'needs 1 to 20 tools'),
 });
+
+/** The shape of a declaration, for the record of the public contract (ADR-0033). */
+export function codeDeclarationJsonSchema(): Record<string, unknown> {
+  return z.toJSONSchema(declarationSchema, { target: 'draft-2020-12', io: 'input' }) as Record<
+    string,
+    unknown
+  >;
+}
 
 export type CodeArgument = Argument;
 
@@ -216,7 +224,7 @@ function checkArguments(tool: CodeTool, fail: (what: string) => void): void {
   for (const [name, a] of Object.entries(tool.input)) {
     if (name in Object.prototype) fail(`an argument cannot be called "${name}"`);
     if (SECRET_FIELD_RE.test(name)) fail(`argument "${name}" looks like a secret`);
-    if (SERVER_ARGUMENTS.includes(name))
+    if (CODE_SERVER_ARGUMENTS.includes(name))
       fail(`the argument "${name}" belongs to the server: give it another name`);
     if ((a.type === 'integer' || a.type === 'number') && (a.min ?? 0) > (a.max ?? DEFAULT_MAX_NUMBER))
       fail(`input.${name}: min is above max`);
