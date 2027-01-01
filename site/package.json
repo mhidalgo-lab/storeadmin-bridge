@@ -1,0 +1,27 @@
+{
+  "name": "@storeadmin-bridge/site",
+  "version": "0.0.0",
+  "description": "The documentation site (docs/dev/site.md). Not published.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node src/build.ts",
+    "check": "node src/check.ts",
+    "preview": "node src/serve.ts",
+    "links:external": "node src/external.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@astrojs/markdown-remark": "7.4.0",
+    "@astrojs/starlight": "0.43.3",
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.66.1",
+    "astro": "7.5.2",
+    "astro-expressive-code": "0.44.4",
+    "mdast-util-from-markdown": "2.1.0",
+    "mdast-util-gfm": "3.1.0",
+    "micromark-extension-gfm": "3.0.0",
+    "parse5": "8.1.1"
+  }
+}
