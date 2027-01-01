@@ -10,16 +10,16 @@ import { isShownAsSent } from '../writes/common.ts';
 
 export const MANIFEST_API_VERSION = 'storeadmin-bridge/v1';
 
-const NAME = z
+export const NAME: z.ZodString = z
   .string()
   .max(40)
   .regex(/^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/, 'must be snake_case');
 /** A field of an answer; a dot goes into a nested object. */
-const FIELD = z
+export const FIELD: z.ZodString = z
   .string()
   .max(80)
   .regex(/^(?!.*__proto__)[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){0,3}$/, 'must be a field name, nested with dots');
-const LINE = (max: number) => z.string().min(3).max(max);
+export const LINE = (max: number): z.ZodString => z.string().min(3).max(max);
 
 const CONDITIONS = ['eq', 'in', 'gteq', 'lteq', 'like'] as const;
 const USES = ['store_view', 'page', 'limit'] as const;
@@ -188,8 +188,14 @@ const toolSchema = z.strictObject({
     .describe('Required, and only allowed, when the operation is a POST or PUT'),
 });
 
-const manifestSchema = z.strictObject({
-  apiVersion: z.literal(MANIFEST_API_VERSION),
+/** What a manifest and a code extension (ADR-0024) say about themselves. */
+export const headSchema: {
+  readonly id: z.ZodString;
+  readonly version: z.ZodString;
+  readonly title: z.ZodString;
+  readonly requires: z.ZodType<{ modules: string[] } | undefined>;
+  readonly platforms: z.ZodType<Platform[] | undefined>;
+} = {
   id: z
     .string()
     .max(30)
@@ -214,9 +220,18 @@ const manifestSchema = z.strictObject({
     .describe(
       'Where it works. Default: self-managed only. saas: Adobe Commerce as a Cloud Service, which has no PHP modules',
     ),
-  operations: z
-    .record(NAME, operationSchema)
-    .refine((o) => Object.keys(o).length > 0 && Object.keys(o).length <= 40, 'needs 1 to 40 operations'),
+};
+export const operationsSchema: z.ZodType<Record<string, ManifestOperation>> = z
+  .record(NAME, operationSchema)
+  .refine(
+    (o) => Object.keys(o).length > 0 && Object.keys(o).length <= 40,
+    'needs 1 to 40 operations',
+  ) as z.ZodType as z.ZodType<Record<string, ManifestOperation>>;
+
+const manifestSchema = z.strictObject({
+  apiVersion: z.literal(MANIFEST_API_VERSION),
+  ...headSchema,
+  operations: operationsSchema,
   lookups: z
     .record(FIELD, z.strictObject({ operation: NAME, key: FIELD, label: FIELD }))
     .optional()
@@ -486,7 +501,8 @@ export type Operation = ManifestOperation & {
 };
 
 /** Where an extension works. A PHP module cannot be installed on the Cloud Service, so that one must be named. */
-export const platformsOf = (m: Manifest): readonly Platform[] => m.platforms ?? ['self-managed'];
+export const platformsOf = (m: Pick<Manifest, 'platforms'>): readonly Platform[] =>
+  m.platforms ?? ['self-managed'];
 
 /** A built-in operation. Throws when the module loads if it breaks a rule that extensions must follow. */
 export function defineOperation(
@@ -593,6 +609,71 @@ function reserves(op: ManifestOperation, name: string): boolean {
 // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters is the point.
 const CONTROL_RE = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u2028\u2029]/;
 
+type Say = (what: string) => void;
+
+const isMarkedIn = (marked: readonly string[], f: string): boolean =>
+  marked.some((p) => f === p || f.startsWith(`${p}.`) || shownName(f) === shownName(p));
+
+/** The fields an answer shows. `also`: other names a field is shown under. Returns those that may be personal data. */
+export function checkFields(
+  fields: readonly string[],
+  marked: readonly string[],
+  also: (field: string) => readonly string[],
+  fail: Say,
+  warn: Say,
+): string[] {
+  const secret = fields.filter((f) => SECRET_FIELD_RE.test(f));
+  if (secret.length > 0) fail(`field(s) ${secret.join(', ')} look like secrets`);
+  if (new Set(fields).size !== fields.length) fail('a field is listed twice');
+  const shown = fields.flatMap((f) => [shownName(f), ...also(f)]);
+  const twice = shown.filter((n, i) => shown.indexOf(n) !== i);
+  if (twice.length > 0 && new Set(fields).size === fields.length)
+    fail(`two fields would be shown as ${[...new Set(twice)].join(', ')}`);
+  const unmarked = fields.filter((f) => looksPersonal(f) && !isMarkedIn(marked, f));
+  if (unmarked.length > 0) warn(`${unmarked.join(', ')} may be personal data`);
+  if (fields.some((f) => shownName(f) === '__proto__')) fail('a field would be shown as __proto__');
+  return unmarked;
+}
+
+/** What an operation can be asked about: search fields, parameters and keys of a body. */
+export const askedBy = (op: ManifestOperation): string[] => [
+  ...Object.keys(('rest' in op ? op.search : undefined) ?? {}),
+  ...Object.keys(op.params ?? {}),
+  ...Object.keys(('rest' in op ? op.body : undefined) ?? {}),
+];
+
+export function checkAsked(
+  fields: readonly string[],
+  marked: readonly string[],
+  asked: readonly string[],
+  searches: boolean,
+  unmarked: readonly string[],
+  fail: Say,
+  warn: Say,
+): void {
+  const stray = marked.filter((f) => !fields.includes(f) && !asked.includes(f));
+  if (stray.length > 0)
+    fail(`personalData lists ${stray.join(', ')}, which the tool neither shows nor takes`);
+  const searched = (searches ? asked : []).filter(
+    (f) => looksPersonal(f) && !isIdentity(f) && !isMarkedIn(marked, f) && !unmarked.includes(f),
+  );
+  if (searched.length > 0) warn(`${searched.join(', ')} can be searched by, and may be personal data`);
+}
+
+/** Texts that the model or a person reads. `where` ending in `.description` or `.graphql` may have line breaks. */
+export function textProblems(texts: ReadonlyArray<readonly [string, string]>): string[] {
+  const errors: string[] = [];
+  for (const [where, text] of texts) {
+    // The person who installs it must be able to see everything the model will read.
+    if (markHidden(text) !== text || CONTROL_RE.test(text))
+      errors.push(`${where}: contains characters a person cannot see`);
+    if (text.includes('\n') && !/\.(?:description|graphql)$/.test(where))
+      errors.push(`${where}: must be one line`);
+    if (neutralise(text) !== text) errors.push(`${where}: may not mention the data envelope`);
+  }
+  return errors;
+}
+
 function check(m: Manifest): { errors: string[]; warnings: string[] } {
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -635,22 +716,14 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
     const fail = (what: string) => errors.push(`tools.${name}: ${what}`);
     if (servedName(m.id, name).length > 64) fail('the served name is longer than 64 characters');
     used.add(t.operation);
-    const secret = t.fields.filter((f) => SECRET_FIELD_RE.test(f));
-    if (secret.length > 0) fail(`field(s) ${secret.join(', ')} look like secrets`);
-    if (new Set(t.fields).size !== t.fields.length) fail('a field is listed twice');
-    const shown = t.fields.flatMap((f) => [
-      shownName(f),
-      ...(Object.hasOwn(m.lookups ?? {}, f) ? [labelName(f)] : []),
-    ]);
-    const twice = shown.filter((n, i) => shown.indexOf(n) !== i);
-    if (twice.length > 0 && new Set(t.fields).size === t.fields.length)
-      fail(`two fields would be shown as ${[...new Set(twice)].join(', ')}`);
     const marked = t.personalData ?? [];
-    const isMarked = (f: string) =>
-      marked.some((p) => f === p || f.startsWith(`${p}.`) || shownName(f) === shownName(p));
-    const unmarked = t.fields.filter((f) => looksPersonal(f) && !isMarked(f));
-    if (unmarked.length > 0) warnings.push(`tools.${name}: ${unmarked.join(', ')} may be personal data`);
-    if (t.fields.some((f) => shownName(f) === '__proto__')) fail('a field would be shown as __proto__');
+    const unmarked = checkFields(
+      t.fields,
+      marked,
+      (f) => (Object.hasOwn(m.lookups ?? {}, f) ? [labelName(f)] : []),
+      fail,
+      (what) => warnings.push(`tools.${name}: ${what}`),
+    );
     const op = Object.hasOwn(m.operations, t.operation) ? m.operations[t.operation] : undefined;
     if (t.write?.before !== undefined) used.add(t.write.before);
     if (op === undefined) {
@@ -668,20 +741,16 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
       if (t.write.before === undefined)
         warnings.push(`tools.${name}: shows no present state before the change`);
     }
-    const asked = [
-      ...Object.keys(('rest' in op ? op.search : undefined) ?? {}),
-      ...Object.keys(op.params ?? {}),
-      ...Object.keys(('rest' in op ? op.body : undefined) ?? {}),
-    ];
-    const stray = marked.filter((f) => !t.fields.includes(f) && !asked.includes(f));
-    if (stray.length > 0)
-      fail(`personalData lists ${stray.join(', ')}, which the tool neither shows nor takes`);
-    // What a write sends is always shown to the person who approves it: nothing is searched by.
-    const searched = (t.write === undefined ? asked : []).filter(
-      (f) => looksPersonal(f) && !isIdentity(f) && !isMarked(f) && !unmarked.includes(f),
+    checkAsked(
+      t.fields,
+      marked,
+      askedBy(op),
+      // What a write sends is always shown to the person who approves it: nothing is searched by.
+      t.write === undefined,
+      unmarked,
+      fail,
+      (what) => warnings.push(`tools.${name}: ${what}`),
     );
-    if (searched.length > 0)
-      warnings.push(`tools.${name}: ${searched.join(', ')} can be searched by, and may be personal data`);
     for (const name of SERVER_ARGUMENTS)
       if (reserves(op, name)) fail(`the argument "${name}" belongs to the server: give it another name`);
     const scope = t.storeScope;
@@ -723,14 +792,7 @@ function check(m: Manifest): { errors: string[]; warnings: string[] } {
         texts.push([`operations.${name}.params.${p}`, v.description]);
   for (const [name, op] of Object.entries(m.operations))
     if ('graphql' in op) texts.push([`operations.${name}.graphql`, op.graphql.replaceAll('\t', ' ')]);
-  for (const [where, text] of texts) {
-    // The person who installs it must be able to see everything the model will read.
-    if (markHidden(text) !== text || CONTROL_RE.test(text))
-      errors.push(`${where}: contains characters a person cannot see`);
-    if (text.includes('\n') && !/\.(?:description|graphql)$/.test(where))
-      errors.push(`${where}: must be one line`);
-    if (neutralise(text) !== text) errors.push(`${where}: may not mention the data envelope`);
-  }
+  errors.push(...textProblems(texts));
   if (!/unofficial/i.test(m.title)) warnings.push('title: say that the extension is unofficial (ADR-0002)');
   return { errors, warnings };
 }
@@ -814,6 +876,14 @@ function closest(issue: Issue): Issue[] {
   return first.flatMap((i) => closest({ ...i, path: [...issue.path, ...i.path] }));
 }
 
+/** What zod found, as places and messages that are safe for a terminal. */
+export const issueMessages = (issues: readonly z.core.$ZodIssue[], root: string): string[] =>
+  issues
+    .flatMap(closest)
+    .slice(0, 20)
+    .map((i) => `${i.path.map(String).join('.').slice(0, 120) || root}: ${i.message.slice(0, 200)}`)
+    .map(forTerminal);
+
 /**
  * Zod leaves such a key out without a word, so a reviewer would read a key that is never sent. Elsewhere it has no effect
  * and is left alone, as before.
@@ -836,14 +906,7 @@ export function parseManifest(input: unknown): ManifestCheck {
   if (hasProtoBodyKey(input))
     return { errors: ['manifest: a key of a body cannot be called __proto__'], warnings: [] };
   const parsed = manifestSchema.safeParse(input);
-  if (!parsed.success) {
-    const errors = parsed.error.issues
-      .flatMap(closest)
-      .slice(0, 20)
-      .map((i) => `${i.path.map(String).join('.').slice(0, 120) || 'manifest'}: ${i.message.slice(0, 200)}`)
-      .map(forTerminal);
-    return { errors, warnings: [] };
-  }
+  if (!parsed.success) return { errors: issueMessages(parsed.error.issues, 'manifest'), warnings: [] };
   const { errors, warnings } = check(parsed.data);
   return errors.length > 0 ? { errors, warnings } : { manifest: parsed.data, errors, warnings };
 }
