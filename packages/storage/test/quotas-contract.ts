@@ -87,6 +87,33 @@ export function describeQuotaContract(name: string, make: () => Promise<StorageH
       await expect(s.grants.update(grant.id, { quotas: { other: 1 } as never })).rejects.toThrow(/quotas/);
     });
 
+    it('answers the usage of a full page of 100 grants', async () => {
+      const ids = Array.from({ length: 100 }, (_, i) => `grt_page${i}`);
+      for (const id of [ids[0] as string, ids[99] as string]) await s.quotas.charge(id, {}, 2, T0);
+      const usage = await s.quotas.usage(ids, T0);
+      expect([...usage.keys()].sort()).toEqual([ids[0], ids[99]]);
+      expect(usage.get(ids[99] as string)?.upstreamDay).toBe(2);
+    });
+
+    it('appends the row of a call once, however often it is retried', async () => {
+      const row = {
+        at: T0,
+        kind: 'tool',
+        action: 'whoami',
+        outcome: 'ok',
+        requestId: 'r1',
+        durationMs: 3,
+      } as const;
+      await s.quotas.settle('grt_a', 0, 1, row);
+      await s.audit.appendOnce(row);
+      await s.audit.appendOnce(row);
+      expect((await s.audit.list()).items).toHaveLength(1);
+      // An event of the same request, and another call, are rows of their own.
+      await s.audit.appendOnce({ ...row, durationMs: undefined } as never);
+      await s.audit.appendOnce({ ...row, requestId: 'r2' });
+      expect((await s.audit.list()).items).toHaveLength(3);
+    });
+
     it('keeps the quotas of a creation, and refuses hostile values', async () => {
       const { workspace } = await world();
       const user = await s.users.create({ name: 'Bo', email: 'bo@example.com', role: 'member' }, T0);

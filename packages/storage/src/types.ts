@@ -1029,6 +1029,8 @@ export interface Storage {
   };
   readonly audit: {
     append(row: NewAuditRecord): Promise<AuditRecord>;
+    /** Appends the row unless it is there: for a retry after a batch that may have been applied (same request, action and time). */
+    appendOnce(row: NewAuditRecord): Promise<void>;
     /** Newest first; `after` continues below a seq. */
     list(
       page?: PageRequest & { workspaceId?: string; userId?: string; extensionId?: string; since?: number },

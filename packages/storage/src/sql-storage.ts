@@ -973,6 +973,19 @@ export function createSqlStorage(driver: SqlDriver, options: SqlStorageOptions =
       if (!Number.isSafeInteger(seq)) throw new Error('storage: audit insert returned no seq');
       return { seq, ...row };
     },
+    async appendOnce(row) {
+      // `at` has an index; the rest tells the row of a call from the events of its change.
+      const stmt = auditStatement(row, {
+        sql: `NOT EXISTS (SELECT 1 FROM audit WHERE at = ? AND request_id IS ? AND kind = ? AND action = ?
+          AND duration_ms IS ?)`,
+        params: [row.at, row.requestId ?? null, row.kind, row.action, row.durationMs ?? null],
+      });
+      try {
+        await driver.run({ sql: stmt.sql, params: stmt.params ?? [] });
+      } catch (e) {
+        throw mapDbError(e, undefined);
+      }
+    },
     async list(page) {
       const limit = pageLimit(page);
       const { where, params } = filters([

@@ -194,8 +194,9 @@ export function createQuotaStore(
       const rows = await driver.all({
         sql: `SELECT grant_id, SUM(CASE WHEN day = ? THEN calls ELSE 0 END) AS calls_day, SUM(calls) AS calls_month,
             SUM(CASE WHEN day = ? THEN upstream ELSE 0 END) AS upstream_day, SUM(upstream) AS upstream_month
-          FROM quota_usage WHERE grant_id IN (${wanted.map(() => '?').join(', ')}) AND day >= ? GROUP BY grant_id`,
-        params: [p.day, p.day, ...wanted, p.month],
+          FROM quota_usage WHERE grant_id IN (SELECT value FROM json_each(?)) AND day >= ? GROUP BY grant_id`,
+        // The ids as one value: D1 takes at most 100 parameters in a statement.
+        params: [p.day, p.day, JSON.stringify(wanted), p.month],
       });
       for (const r of rows)
         out.set(String(r['grant_id']), {
