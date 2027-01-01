@@ -84,6 +84,8 @@ GRACE_TOKEN="$(storeadmin-bridge admin token create --user grace@example.com --w
   When a code is renamed in the store, change it here too.
 - **Customer data** is hidden. To show it, an owner adds `--customer-data` to both the workspace and the grant. A token made
   by an admin for somebody else never shows it: an owner makes a new one.
+- **Links to the Admin:** an owner adds `--store-admin-url https://store.example.com/admin`, and answers about a record link to
+  its page there. Why some links open the dashboard: [configuration](../reference/configuration.md#links-to-the-admin).
 
 ## 5. Start it
 

@@ -193,6 +193,20 @@ describe('admin on the database', () => {
     await ok(env, 'extension uninstall acme-warranty@1.1.0');
   });
 
+  it('sets and clears the address of the Admin of a workspace', async () => {
+    const env = local('links.db');
+    await ok(env, 'init --name Ada --email ada@example.com');
+    await setUp(env);
+    await ok(env, 'workspace update harbor --store-admin-url https://admin.example.com/backend/');
+    expect(await json(env, 'workspace show harbor')).toMatchObject({
+      storeAdminUrl: 'https://admin.example.com/backend',
+    });
+    const both = 'workspace update harbor --store-admin-url https://a.example.com --clear-store-admin-url';
+    expect((await run(env, both)).code).not.toBe(0);
+    await ok(env, 'workspace update harbor --clear-store-admin-url');
+    expect(await json(env, 'workspace show harbor')).not.toHaveProperty('storeAdminUrl');
+  });
+
   it('reads an admin password from standard input, and wraps again with a new key', async () => {
     const env = local('keys.db');
     await ok(env, 'init --name Ada --email ada@example.com');

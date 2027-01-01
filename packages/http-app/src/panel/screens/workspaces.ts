@@ -96,6 +96,7 @@ async function newWorkspace(view: View, problem?: Problem, form?: Form): Promise
             slug: form.text('slug'),
             name: form.text('name'),
             storeView: form.text('storeView'),
+            storeAdminUrl: form.text('storeAdminUrl'),
             packs: form.list('packs'),
             customerData: form.checked('customerData'),
             writes: form.checked('writes'),
@@ -184,6 +185,8 @@ async function detail(view: View, id: string, problem?: Problem, typed?: Form): 
       writesExperimental: workspace.writesExperimental,
       writeApproval: workspace.writeApproval,
       storeView: typed === undefined ? workspace.storeView : typed.text('storeView'),
+      storeAdminUrl: workspace.storeAdminUrl,
+      storeAdminUrlTyped: typed === undefined ? workspace.storeAdminUrl : typed.text('storeAdminUrl'),
       credentialId: workspace.credentialId,
       createdAt: workspace.createdAt,
       quotas: workspace.quotas,
@@ -227,6 +230,7 @@ export function workspaceScreens(on: Screens): void {
           slug: form.text('slug'),
           name: form.text('name'),
           ...(form.text('storeView') === undefined ? {} : { storeView: form.text('storeView') }),
+          ...(form.text('storeAdminUrl') === undefined ? {} : { storeAdminUrl: form.text('storeAdminUrl') }),
           packs: form.list('packs'),
           customerData: form.checked('customerData'),
           writes: form.checked('writes'),
@@ -255,9 +259,15 @@ export function workspaceScreens(on: Screens): void {
       // A select that was not offered or is as the page showed it says nothing.
       const writeApproval = form.text('writeApproval');
       const approvalWas = form.text('writeApprovalWas');
+      // A field that was not offered or is as the page showed it says nothing.
+      const storeAdminUrl = form.text('storeAdminUrl') ?? null;
+      const addressWas = form.text('storeAdminUrlWas');
       await form.run('PATCH', '/workspaces/:id', {
         params: paramsOf(form),
         body: {
+          ...(addressWas === undefined || storeAdminUrl === (addressWas === '-' ? null : addressWas)
+            ? {}
+            : { storeAdminUrl }),
           name: form.text('name'),
           storeView: form.text('storeView') ?? null,
           ...(credentialId === undefined ? {} : { credentialId }),

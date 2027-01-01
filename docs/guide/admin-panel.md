@@ -64,6 +64,11 @@ With `SAB_WRITES=true` on the server, an owner switches "Allow changes to the st
 the access of a person. A workspace that can write is marked in the list. An extension has its own button, "Allow its changes".
 How it all fits: [self-hosting](self-hosting.md#changes-to-the-store).
 
+### Links to the Admin
+
+An owner can put the "Address of the Admin" into a workspace. Answers then link to orders, products and other records there
+([which, and the secret key](../reference/configuration.md#links-to-the-admin)). Changing it needs a recent sign-in.
+
 ### Personal workspaces
 
 Choose "personal" when you make a workspace and everybody uses their own login of the store, so the store applies their own

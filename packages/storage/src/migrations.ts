@@ -547,6 +547,11 @@ export const MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX quota_usage_day ON quota_usage (day)`,
     ],
   },
+  {
+    // ADR-0026: where the Admin of a workspace's store is, for links. NULL: no links.
+    version: 7,
+    statements: [`ALTER TABLE workspaces ADD COLUMN store_admin_url TEXT`],
+  },
 ];
 
 export const SCHEMA_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

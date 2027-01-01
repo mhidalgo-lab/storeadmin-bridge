@@ -206,6 +206,8 @@ export interface WorkspaceRecord {
   readonly writesExperimental?: boolean;
   /** `client`: a client that can ask may approve. Absent: `panel`, only the page. */
   readonly writeApproval?: WriteApprovalPolicy;
+  /** Where the Admin of the store is, for links people open (ADR-0026). Absent: no links. */
+  readonly storeAdminUrl?: string;
   readonly createdAt: number;
 }
 
@@ -926,6 +928,7 @@ export interface Storage {
         storeView?: string | null;
         /** Field by field: absent keeps, `null` removes. */
         quotas?: QuotaPatch<QuotaSettings>;
+        storeAdminUrl?: string | null;
       },
       opts?: MutationOptions,
     ): Promise<WorkspaceRecord>;

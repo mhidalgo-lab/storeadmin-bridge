@@ -336,6 +336,7 @@ const WORKSPACE_FLAGS: FlagSpec = {
   name: 'string',
   credential: 'string',
   'store-view': 'string',
+  'store-admin-url': 'string',
   packs: 'many',
   'customer-data': 'boolean',
   writes: 'boolean',
@@ -354,7 +355,7 @@ const workspaces: Command[] = [
   {
     words: 'workspace add',
     usage:
-      '--slug <slug> --name <name> (--credential <id or name> | --personal --store <id or name>) [--store-view <code>] [--packs <a,b>] [--customer-data] [--writes] [--writes-experimental] [--approval panel|client] [--calls-per-day <n>] [--calls-per-month <n>] [--upstream-per-day <n>] [--upstream-per-month <n>]',
+      '--slug <slug> --name <name> (--credential <id or name> | --personal --store <id or name>) [--store-view <code>] [--store-admin-url <address>] [--packs <a,b>] [--customer-data] [--writes] [--writes-experimental] [--approval panel|client] [--calls-per-day <n>] [--calls-per-month <n>] [--upstream-per-day <n>] [--upstream-per-month <n>]',
     flags: { slug: 'string', personal: 'boolean', store: 'string', ...WORKSPACE_FLAGS },
     async run(c) {
       const personal = bool(c, 'personal') === true;
@@ -371,6 +372,7 @@ const workspaces: Command[] = [
         name,
         ...signIn,
         storeView: str(c, 'storeView'),
+        storeAdminUrl: str(c, 'storeAdminUrl'),
         packs: many(c, 'packs'),
         customerData: bool(c, 'customerData'),
         ...writeSettings(c),
@@ -402,14 +404,17 @@ const workspaces: Command[] = [
   {
     words: 'workspace update',
     usage:
-      '<slug or id> [--name <name>] [--credential <id or name>] [--store-view <code> | --clear-store-view] [--packs <a,b>] [--customer-data | --no-customer-data] [--writes | --no-writes] [--writes-experimental | --no-writes-experimental] [--approval panel|client] [--calls-per-day <n|none>] [--calls-per-month <n|none>] [--upstream-per-day <n|none>] [--upstream-per-month <n|none>]',
+      '<slug or id> [--name <name>] [--credential <id or name>] [--store-view <code> | --clear-store-view] [--store-admin-url <address> | --clear-store-admin-url] [--packs <a,b>] [--customer-data | --no-customer-data] [--writes | --no-writes] [--writes-experimental | --no-writes-experimental] [--approval panel|client] [--calls-per-day <n|none>] [--calls-per-month <n|none>] [--upstream-per-day <n|none>] [--upstream-per-month <n|none>]',
     args: 1,
-    flags: { ...WORKSPACE_FLAGS, 'clear-store-view': 'boolean' },
+    flags: { ...WORKSPACE_FLAGS, 'clear-store-view': 'boolean', 'clear-store-admin-url': 'boolean' },
     async run(c) {
       if (bool(c, 'clearStoreView') === true && str(c, 'storeView') !== undefined)
         throw new UsageError('Give --store-view or --clear-store-view, not both.');
+      if (bool(c, 'clearStoreAdminUrl') === true && str(c, 'storeAdminUrl') !== undefined)
+        throw new UsageError('Give --store-admin-url or --clear-store-admin-url, not both.');
       const body = given({
         name: str(c, 'name'),
+        storeAdminUrl: bool(c, 'clearStoreAdminUrl') === true ? null : str(c, 'storeAdminUrl'),
         credentialId: await optional(c, str(c, 'credential'), credential),
         storeView: bool(c, 'clearStoreView') === true ? null : str(c, 'storeView'),
         packs: many(c, 'packs'),

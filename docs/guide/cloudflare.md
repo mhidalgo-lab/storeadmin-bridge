@@ -153,6 +153,11 @@ Off by default. Put `"SAB_WRITES": "true"` in `vars`, run `pnpm cf:setup` again,
 [self-hosting](self-hosting.md#changes-to-the-store). On Free, a tool that writes is offered only when it needs at most 6 requests to
 the store; the others need Paid. No built-in tool needs more; some of an extension may.
 
+### Query cache
+
+Off by default. `"SAB_CACHE": "true"` in `vars` keeps what [changes rarely](../reference/configuration.md#query-cache) for a few
+minutes. Isolates share it through the Cache API only on your own domain, not on `workers.dev`.
+
 ### The limit at the edge
 
 Every request, also one with a wrong token, costs database work. So a
