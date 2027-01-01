@@ -13,4 +13,4 @@ adr: [0033]
 - [x] The promise for manifests and code extensions, held by frozen extensions in the tests
 - [x] [The contract as a file](../../reference/contract.txt), and a test that fails when the code says something else
 - [x] Documentation site, built and checked in CI ([how](../../dev/site.md))
-- [ ] Published at <https://mhidalgo-lab.github.io/storeadmin-bridge/>
+- [x] Published at <https://mhidalgo-lab.github.io/storeadmin-bridge/>
