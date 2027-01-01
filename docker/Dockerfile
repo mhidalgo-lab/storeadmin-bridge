@@ -5,7 +5,7 @@
 #
 # Stage 1 builds the CLI and keeps only what runs. It uses the builder's own platform for every target: what it hands
 # over is JavaScript only.
-FROM --platform=$BUILDPLATFORM node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS build
+FROM --platform=$BUILDPLATFORM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS build
 # pnpm from its own lockfile: every package is checked against its hash.
 COPY docker/pnpm /opt/pnpm
 RUN npm ci --prefix /opt/pnpm --ignore-scripts --no-audit --no-fund
