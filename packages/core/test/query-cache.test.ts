@@ -247,6 +247,44 @@ describe('a hit', () => {
 });
 
 describe('losing access', () => {
+  it.each([
+    ['a write or a 401 of the whole credential', (c: QueryCache) => c.revoke('fake')],
+    ['a 403 of the operation', (c: QueryCache) => c.revoke('fake', storeViews.id)],
+  ])('is not undone by a read that was under way: %s', async (_, revoke) => {
+    const shared = memoryTier();
+    const h = host({ shared: shared.tier });
+    h.answers(() => {
+      revoke(h.cache);
+      return [200, VIEWS];
+    });
+    await h.read();
+    expect(h.cache.size).toBe(0);
+    expect(shared.store.size).toBe(0);
+    h.answers(() => [200, VIEWS]);
+    h.clock.advance(1);
+    expect((await h.read()).requests).toBe(1);
+    expect((await h.read()).requests).toBe(0);
+  });
+
+  it('happens also where the refusal is learnt without an operation', async () => {
+    const h = host();
+    await h.read();
+    await h.read({ key: 'else' });
+    // As the store profile, whoami or a connection test ask: the session alone.
+    const { session } = fakeStore(
+      () => [401, { message: 'no' }],
+      { credential: oauth('s') },
+      {
+        queryCache: h.cache,
+      },
+    );
+    const ctx = testContext({ clock: h.clock, budget: createBudget(5) });
+    await expect(session.get({ path: '/V1/modules' }, ctx)).rejects.toThrow();
+    h.clock.advance(1);
+    expect((await h.read()).requests).toBe(1);
+    expect((await h.read({ key: 'else' })).requests).toBe(0);
+  });
+
   const refusal = async (status: number) => {
     const h = host();
     await h.read();
@@ -279,6 +317,29 @@ describe('losing access', () => {
 });
 
 describe('the shared tier', () => {
+  it('is filled by a tool that reads several things at once and has two calls, as on Free', async () => {
+    const shared = memoryTier(2);
+    const clock = { now: () => Date.parse('2026-06-01T12:00:00Z') };
+    const isolate = () =>
+      connectShop({ context: { queryCache: new QueryCache({ clock, shared: shared.tier }) } });
+    await (await isolate()).call('list_stores');
+    expect(shared.used).toEqual({ get: 1, put: 1 });
+    expect(shared.store.size).toBe(1);
+    const again = await (await isolate()).call('list_stores');
+    expect(again.text).toContain('kept since');
+  });
+
+  it('never gets what an admin user was answered', async () => {
+    const shared = memoryTier();
+    const h = host({ shared: shared.tier });
+    const admin = {
+      credential: { kind: 'admin' as const, username: 'jane', token: new Secret('t'.repeat(32)) },
+    };
+    await h.read(admin);
+    expect(shared.used).toEqual({ get: 0, put: 0 });
+    expect((await h.read(admin)).requests).toBe(0);
+  });
+
   it('carries an answer to another process, until it is revoked there', async () => {
     const shared = memoryTier();
     const a = host({ shared: shared.tier });
@@ -303,7 +364,8 @@ describe('the shared tier', () => {
     const shared = memoryTier(1);
     const h = host({ shared: shared.tier });
     await h.read();
-    expect(shared.used).toEqual({ get: 1, put: 0 });
+    // With one call there is no read, which would leave none to store with.
+    expect(shared.used).toEqual({ get: 0, put: 1 });
     const broken: SharedCacheTier = {
       maxCallsPerToolCall: 10,
       get: async () => {
@@ -401,6 +463,27 @@ describe('through the tools', () => {
       expect.arrayContaining(['/rest/V1/store/storeViews', '/rest/V1/store/websites']),
     );
     expect(r.text).not.toMatch(/qxz/i);
+  });
+
+  it.each([
+    ['get_stock', { sku: 'MUG-1' }],
+    ['get_product', { sku: 'MUG-1' }],
+  ])('%s asks the store for everything where a person has a limit', async (name, args) => {
+    const shop = twoSites();
+    const cache = on();
+    const connection = { storeLimit: { websites: ['base'], storeViews: [] } };
+    const whole = await connectShop({ shop, context: cache });
+    await whole.call(name, args);
+    const limited = await connectShop({ shop, context: cache, connection });
+    const first = await limited.call(name, args);
+    expect(first.isError, first.text).toBe(false);
+    const again = await limited.call(name, args);
+    // The lists behind the limit have their own, older rule (ADR-0017); everything else is asked each time.
+    const asked = (r: typeof again) => r.requests.map((q) => q.path).filter((p) => !p.includes('/V1/store/'));
+    expect(asked(again)).toEqual(asked(first));
+    const what = name === 'get_stock' ? /\/V1\/inventory\/stocks/ : /\/V1\/categories/;
+    expect(asked(again).join(' ')).toMatch(what);
+    expect(again.text).not.toContain('kept since');
   });
 
   it('a write plans, checks again and reads back from the store, and drops what was kept', async () => {

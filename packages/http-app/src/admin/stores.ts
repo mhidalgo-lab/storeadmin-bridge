@@ -191,7 +191,7 @@ export function storeRoutes(route: Route): void {
       }
       let validation: CredentialRecord['validation'];
       try {
-        validation = await tryCredential(q, store, credential);
+        validation = await tryCredential(q, store, credential, `${current.id}:${current.revision}`);
         if (validation.status === 'ok') await q.services.access.forgetRefusal(current);
       } catch (e) {
         // For a stored one a refusal is the finding, not a refused request.

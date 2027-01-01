@@ -60,11 +60,13 @@ export interface CacheUse {
   /** When the oldest cached answer used was read from the store. */
   oldestStoredAt: number | undefined;
   sharedCalls: number;
+  /** Reads that were missed in the shared tier and still hold the call that stores their answer there. */
+  readonly reserved: Set<string>;
   readonly inflight: Map<string, Promise<unknown>>;
 }
 
 export function createCacheUse(): CacheUse {
-  return { hits: 0, oldestStoredAt: undefined, sharedCalls: 0, inflight: new Map() };
+  return { hits: 0, oldestStoredAt: undefined, sharedCalls: 0, reserved: new Set(), inflight: new Map() };
 }
 
 /** Records that part of this call's answer is data read at `storedAt`. */
@@ -159,7 +161,16 @@ export class QueryCache {
     return this.#memory.bytes;
   }
 
-  /** `share`: whether this answer may be in the shared tier at all. */
+  /** The time by which a revocation is judged: taken before the store is asked. */
+  now(): number {
+    return this.#clock.now();
+  }
+
+  /**
+   * `share`: whether this answer may be in the shared tier at all. A read there is only made where the call that would
+   * store the answer after a miss is left too: else a few reads of one tool call would use up every call, and nothing
+   * would ever be stored. A hit gives that call back.
+   */
   async get(
     key: CacheKey,
     policy: CachePolicy,
@@ -168,25 +179,41 @@ export class QueryCache {
   ): Promise<CachedAnswer | undefined> {
     const local = this.#memory.get(memoryKey(key));
     if (local !== undefined) return local;
-    if (!share || !this.#spend(use)) return undefined;
+    if (!share || !this.#spend(use, 2)) return undefined;
     const entry = await this.#readShared(key, policy);
-    if (entry === undefined) return undefined;
+    if (entry === undefined) {
+      use.reserved.add(key.digest);
+      return undefined;
+    }
+    use.sharedCalls -= 1;
     this.#memory.set(memoryKey(key), entry, entry.expiresAt - this.#clock.now());
     return entry;
   }
 
-  /** Stores a complete answer. One over the per-entry cap is not kept. */
-  async set(key: CacheKey, json: string, policy: CachePolicy, use: CacheUse, share: boolean): Promise<void> {
-    if (bytesOf(json) > this.#maxEntryBytes) return;
-    const storedAt = this.#clock.now();
-    const entry = { json, storedAt, expiresAt: storedAt + policy.ttlMs };
-    this.#memory.set(memoryKey(key), entry, policy.ttlMs);
-    if (!share || !this.#spend(use)) return;
+  /**
+   * Stores a complete answer that was asked of the store at `askedAt`. One over the per-entry cap is not kept, nor one
+   * whose connection or operation was revoked while it was read.
+   */
+  async set(
+    key: CacheKey,
+    json: string,
+    policy: CachePolicy,
+    use: CacheUse,
+    share: boolean,
+    askedAt: number = this.#clock.now(),
+  ): Promise<void> {
+    if (bytesOf(json) > this.#maxEntryBytes || this.#revokedSince(key, askedAt)) return;
+    const entry = { json, storedAt: askedAt, expiresAt: askedAt + policy.ttlMs };
+    const ttlMs = entry.expiresAt - this.#clock.now();
+    if (ttlMs <= 0) return;
+    this.#memory.set(memoryKey(key), entry, ttlMs);
+    if (!share || this.#shared === undefined) return;
+    if (!use.reserved.delete(key.digest) && !this.#spend(use, 1)) return;
     try {
-      await this.#shared?.put(
+      await this.#shared.put(
         key.digest,
         `${entry.storedAt} ${entry.expiresAt}\n${json}`,
-        Math.ceil(policy.ttlMs / 1000),
+        Math.ceil(ttlMs / 1000),
       );
     } catch {
       // The shared tier only saves requests: without it the next isolate asks the store.
@@ -200,11 +227,20 @@ export class QueryCache {
     this.#revoked.set(prefix, this.#clock.now());
   }
 
-  /** Counts a call to the shared tier, where this tool call has one left. */
-  #spend(use: CacheUse): boolean {
-    if (this.#shared === undefined || use.sharedCalls >= this.#shared.maxCallsPerToolCall) return false;
-    use.sharedCalls += 1;
+  /** Counts calls to the shared tier, where this tool call has them left. */
+  #spend(use: CacheUse, calls: number): boolean {
+    if (this.#shared === undefined || use.sharedCalls + calls > this.#shared.maxCallsPerToolCall)
+      return false;
+    use.sharedCalls += calls;
     return true;
+  }
+
+  #revokedSince(key: CacheKey, at: number): boolean {
+    const revokedAt = Math.max(
+      this.#revoked.get(prefixOf(key.connection)) ?? Number.NEGATIVE_INFINITY,
+      this.#revoked.get(prefixOf(key.connection, key.operation)) ?? Number.NEGATIVE_INFINITY,
+    );
+    return at <= revokedAt;
   }
 
   async #readShared(key: CacheKey, policy: CachePolicy): Promise<Entry | undefined> {
@@ -221,11 +257,7 @@ export class QueryCache {
     const storedAt = Number(header[1]);
     // Never older than this build's own lifetime for the operation, whatever the entry claims.
     const expiresAt = Math.min(Number(header[2]), storedAt + policy.ttlMs);
-    const revokedAt = Math.max(
-      this.#revoked.get(prefixOf(key.connection)) ?? Number.NEGATIVE_INFINITY,
-      this.#revoked.get(prefixOf(key.connection, key.operation)) ?? Number.NEGATIVE_INFINITY,
-    );
-    if (expiresAt <= this.#clock.now() || storedAt <= revokedAt) return undefined;
+    if (expiresAt <= this.#clock.now() || this.#revokedSince(key, storedAt)) return undefined;
     return { json: raw.slice(cut + 1), storedAt, expiresAt };
   }
 }

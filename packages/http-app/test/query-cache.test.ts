@@ -2,6 +2,7 @@
 // The query cache on the team server (ADR-0025): off by default, shared only by people of one credential, and gone with
 // the credential.
 import { afterEach, describe, expect, it } from 'vitest';
+import { adminApp } from './admin-harness.ts';
 import { SECRETS, type TestApp, testApp } from './helpers.ts';
 
 let t: TestApp;
@@ -41,5 +42,27 @@ describe('the query cache of a team server', () => {
     expect(await categories('lake', other.token)).not.toContain('kept since');
     expect(asked()).toBe(2);
     expect((await t.audit()).map((r) => r.upstreamRequests).sort()).toEqual([0, 1, 1]);
+  });
+});
+
+describe('a refused credential', () => {
+  it('drops what is kept also when a test of the credential finds it out', async () => {
+    let refused = false;
+    const a = await adminApp({
+      config: { cache: true },
+      handler: () => (refused ? [401, { message: 'no' }] : undefined),
+    });
+    t = a;
+    const p = await a.person();
+    await categories('harbor', p.token);
+    expect(await categories('harbor', p.token)).toContain('kept since');
+    refused = true;
+    const [credential] = await a.storage.credentials
+      .list({ storeId: p.workspace.storeId })
+      .then((l) => l.items);
+    await a.api(a.owner, 'POST', `/credentials/${credential?.id}/test`);
+    refused = false;
+    expect(await categories('harbor', p.token)).not.toContain('kept since');
+    expect(asked()).toBe(2);
   });
 });

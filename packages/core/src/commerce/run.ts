@@ -281,8 +281,9 @@ export async function runOperation(
     paging.limit,
     input.all === true,
   ]);
-  // What a person's own login was answered stays in this process.
-  const share = connection.personal !== true;
+  // What a person's own login was answered stays in this process. So does what an admin user's password was: the key is a
+  // fast hash over it, and a password, unlike the secrets the store makes, can be guessed.
+  const share = connection.personal !== true && credential.kind !== 'admin';
   const pending = use.inflight.get(key.digest);
   const work =
     pending ??
@@ -292,11 +293,13 @@ export async function runOperation(
         noteCacheHit(use, hit.storedAt);
         return hit.json;
       }
+      // Before asking: what is revoked while the store answers must not be filled again by this answer.
+      const askedAt = queries.now();
       const result = await guarded();
       const json = JSON.stringify(result);
       // Nothing in it may be a store that answered something unexpected, or is not set up yet: ask again.
       const found = result.kind === 'list' ? result.rows.length : Object.keys(result.record).length;
-      if (found > 0) await queries.set(key, json, policy, use, share);
+      if (found > 0) await queries.set(key, json, policy, use, share, askedAt);
       return json;
     })();
   use.inflight.set(key.digest, work);

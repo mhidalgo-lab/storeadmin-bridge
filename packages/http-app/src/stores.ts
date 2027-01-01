@@ -70,6 +70,16 @@ export function createStoreAccess(deps: AppDeps): StoreAccess {
   const alone = deps.awaitsAcrossRequests === false;
   const share = Math.max(1, config.concurrency - 1);
   const queues = alone ? undefined : new LimiterPool(share);
+  // One for the app: entries are kept by credential, so nothing of one workspace answers another.
+  const queryCache =
+    config.cache === true
+      ? new QueryCache({
+          clock,
+          ...(deps.sharedCache === undefined ? {} : { shared: deps.sharedCache }),
+        })
+      : undefined;
+  // Every session is given the cache: whichever learns that a credential is refused empties it.
+  const kept = queryCache === undefined ? {} : { queryCache };
   // By credential and revision: a refused password is not sent again until somebody enters a new one.
   const signIns = new TtlCache<SignInState>({
     max: MAX_CREDENTIALS,
@@ -136,14 +146,6 @@ export function createStoreAccess(deps: AppDeps): StoreAccess {
     concurrency: config.concurrency,
   };
   const structures = new TtlCache<StoreStructure>({ max: 500, ttlMs: STRUCTURE_TTL_MS, clock });
-  // One for the app: entries are kept by credential, so nothing of one workspace answers another.
-  const queryCache =
-    config.cache === true
-      ? new QueryCache({
-          clock,
-          ...(deps.sharedCache === undefined ? {} : { shared: deps.sharedCache }),
-        })
-      : undefined;
   return {
     storesFor: (connection, caller = '') =>
       createStores([connection], connection.name, {
@@ -158,9 +160,10 @@ export function createStoreAccess(deps: AppDeps): StoreAccess {
         signIn,
         loginHint,
         refusedHint: REFUSED_HINT,
+        ...kept,
       }),
     probe: (connection) =>
-      createStores([connection], connection.name, { fetch, awaitsOthers: !alone, loginHint }),
+      createStores([connection], connection.name, { fetch, awaitsOthers: !alone, loginHint, ...kept }),
     signIn: (connection, login) =>
       signInAdmin(connection, login, { fetch, timeoutMs: config.limits.requestTimeoutMs }),
     exchangeAdobeCode: (client, code) =>
@@ -177,7 +180,7 @@ export function createStoreAccess(deps: AppDeps): StoreAccess {
     callExtras: () => ({
       gate: createUpstreamGate(deps.storage.limits, gatePolicy, clock),
       structures,
-      ...(queryCache === undefined ? {} : { queryCache }),
+      ...kept,
     }),
   };
 }

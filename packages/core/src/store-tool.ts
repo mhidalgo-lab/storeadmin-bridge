@@ -138,21 +138,21 @@ async function onStore<T>(
   use: (call: StoreCall) => Promise<T>,
   live = false,
 ): Promise<T> {
-  // A change is planned, checked and read back against the store as it is now (ADR-0025). So is a diagnosis.
-  const asItIs = asks(given);
-  const ctx = tool.kind !== 'read' || live ? asItIs : given;
-  const session = ctx.stores.session(a.connection);
+  const session = given.stores.session(a.connection);
   const { connection } = session;
   const limit = connection.storeLimit;
+  // A change is planned, checked and read back against the store as it is now (ADR-0025). So is a diagnosis. And nothing
+  // that decides what a person with a limit may see is ever kept: the whole call asks the store, whatever it reads.
+  const ctx = tool.kind !== 'read' || live || limit !== undefined ? asks(given) : given;
   const profiles = ctx.toolset?.profiles;
   profiles?.touch(connectionKey(connection));
   ctx.toolset?.check(tool, connection);
   // Also where a host offered it by mistake.
   if (limit !== undefined && tool.storeScope === 'hidden') throw toolNotGranted();
   if (tool.kind !== 'read' && !writesTo(connection)) throw writesOff(connection.name);
-  const run = async (op: Operation, input: OperationInput, from = ctx): Promise<OperationResult> => {
+  const run = async (op: Operation, input: OperationInput): Promise<OperationResult> => {
     try {
-      return await runOperation(from, session, op, input);
+      return await runOperation(ctx, session, op, input);
     } catch (error) {
       if (isSabError(error) && error.code === ErrorCode.NotSupported)
         profiles?.routeMissing(connectionKey(connection));
@@ -181,9 +181,7 @@ async function onStore<T>(
     return call(storeView, views === 'read' ? storeView : undefined, everywhere);
   }
   try {
-    // What a person may see is never worked out from the query cache: only from the store, or the lists kept for it.
-    const fromStore = (op: Operation, input: OperationInput) => run(op, input, asItIs);
-    const visible = visibleIn(await storeStructure(ctx, connection, fromStore), limit);
+    const visible = visibleIn(await storeStructure(ctx, connection, run), limit);
     const named = visible.views.find((v) => v.code === a.store_view);
     // An unknown code and one of another store get the same answer, before anything else is asked.
     if (a.store_view !== undefined && named === undefined) throw notGranted();
