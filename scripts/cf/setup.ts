@@ -155,20 +155,30 @@ function d1(wrangler: Wrangler, database: string, config: string) {
 }
 type D1 = ReturnType<typeof d1>;
 
-/** The Worker would not start with these, so they are refused while the deployment before still runs. */
+/**
+ * The Worker would not start with these, so they are refused while the deployment before still runs. A check that
+ * cannot be made stops too.
+ */
 async function fitsTheDatabase(db: D1, extensions: readonly LoadableCode[]): Promise<void> {
-  const rows = async <T>(sql: string): Promise<T[]> => {
+  /** `undefined`: the database is of a release that has not what is asked for. */
+  const rows = async <T>(sql: string): Promise<T[] | undefined> => {
     const r = await db.query(sql);
-    // A database of a release before has neither.
-    if (/no such (?:table|column)/i.test(r.stdout + r.stderr)) return [];
-    return json<Array<{ results: T[] }>>('Reading the database', r)[0]?.results ?? [];
+    if (r.code !== 0 && /no such (?:table|column)/i.test(r.stdout + r.stderr)) return undefined;
+    const results = json<Array<{ results?: T[] }>>('Reading the database', r)[0]?.results;
+    if (results === undefined) throw failed('Reading the database', r);
+    return results;
   };
-  const releases = await rows<{ extension_id: string; version: string; digest: string }>(
-    'SELECT extension_id, version, digest FROM code_extension_releases',
-  );
-  const manifests = await rows<{ extension_id: string }>(
-    "SELECT DISTINCT extension_id FROM extension_versions WHERE kind = 'manifest'",
-  );
+  const releases =
+    (await rows<{ extension_id: string; version: string; digest: string }>(
+      'SELECT extension_id, version, digest FROM code_extension_releases',
+    )) ?? [];
+  // A release before code extensions has no kind: every one of its records is a manifest.
+  const manifests =
+    (await rows<{ extension_id: string }>(
+      "SELECT DISTINCT extension_id FROM extension_versions WHERE kind = 'manifest'",
+    )) ??
+    (await rows<{ extension_id: string }>('SELECT DISTINCT extension_id FROM extension_versions')) ??
+    [];
   for (const e of extensions) {
     if (manifests.some((m) => m.extension_id === e.id))
       throw new SetupError(
@@ -178,6 +188,28 @@ async function fitsTheDatabase(db: D1, extensions: readonly LoadableCode[]): Pro
       throw new SetupError(
         `The code extension "${e.id}" declares something else than the version ${e.version} that was deployed before. Give it a new version number.`,
       );
+  }
+}
+
+/** By a configuration of its own: the deployment's may not be written yet, and nothing is changed by looking. */
+async function checkDatabase(
+  wrangler: Wrangler,
+  base: Json,
+  database: { name: string; id: string },
+  extensions: readonly LoadableCode[],
+): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), 'sab-cf-'));
+  try {
+    const path = join(dir, 'wrangler.check.jsonc');
+    const binding = { binding: 'DB', database_name: database.name, database_id: database.id };
+    const compatibility = base['compatibility_date'];
+    writeFileSync(
+      path,
+      JSON.stringify({ name: 'check', compatibility_date: compatibility, d1_databases: [binding] }),
+    );
+    await fitsTheDatabase(d1(wrangler, database.name, path), extensions);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -451,6 +483,9 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
         `This account already has ${there.join(' and ')}, and there is no ${DEPLOY} here. If they are of another project or deployment, choose other names with --name and --database. If they are of this one, bring ${DEPLOY} back from the computer that has it, or add --adopt: settings you added to it, such as SAB_ALLOWED_STORE_DOMAINS or a rate limit, are then gone until you add them again.`,
       );
   }
+  // Whenever the database is there already, whatever is known of the deployment before.
+  if (databaseId !== undefined && code.length > 0)
+    await checkDatabase(wrangler, base, { name: database, id: databaseId }, code);
   if (databaseId === undefined) {
     out(`Creating the database "${database}".`);
     const made = await wrangler(['d1', 'create', database]);
@@ -460,7 +495,6 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
       throw new SetupError('The new database is not listed yet. Run setup again.');
   }
 
-  if (bound !== undefined && code.length > 0) await fitsTheDatabase(d1(wrangler, database, configPath), code);
   if (code.length === 0 && existing?.['main'] === CODE_ENTRY)
     out(
       'The deployment before had code extensions and this one has none: their tools go away. To keep them, give --code-extensions again.',

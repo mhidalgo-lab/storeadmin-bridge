@@ -905,6 +905,72 @@ describe('--code-extensions', () => {
     await setup({ codeExtensions: ['sab-acme'] }, { checkCode: checked() });
   });
 
+  /** The database as the release before code extensions left it: no `kind`, no table of releases. */
+  const schemaSeven = (manifestId?: string): void => {
+    const db = new DatabaseSync(dbFile);
+    db.exec(
+      'DROP TABLE IF EXISTS extension_versions; DROP TABLE IF EXISTS code_extension_releases; CREATE TABLE extension_versions (digest TEXT, extension_id TEXT, version TEXT)',
+    );
+    if (manifestId !== undefined)
+      db.prepare('INSERT INTO extension_versions VALUES (?, ?, ?)').run('sha256:mm', manifestId, '1.0.0');
+    db.close();
+  };
+
+  it('reads every record of a database of the release before as a manifest', async () => {
+    await setup();
+    schemaSeven('acme-notes');
+    const deployed = calls('deploy').length;
+    await expect(setup({ codeExtensions: ['sab-acme'] }, { checkCode: checked() })).rejects.toThrow(
+      /id of a manifest/,
+    );
+    expect(calls('deploy')).toHaveLength(deployed);
+    schemaSeven('acme-other');
+    await setup({ codeExtensions: ['sab-acme'] }, { checkCode: checked() });
+  });
+
+  it('checks a database that is adopted without a configuration', async () => {
+    await setup();
+    schemaSeven('acme-notes');
+    rmSync(join(dir, 'wrangler.deploy.jsonc'));
+    const deployed = calls('deploy').length;
+    await expect(
+      setup({ codeExtensions: ['sab-acme'], adopt: true }, { checkCode: checked() }),
+    ).rejects.toThrow(/id of a manifest/);
+    expect(calls('deploy')).toHaveLength(deployed);
+    expect(existsSync(join(dir, 'wrangler.deploy.jsonc'))).toBe(false);
+  });
+
+  it('stops when the database cannot be read', async () => {
+    await setup();
+    const deployed = calls('deploy').length;
+    account.broken = 'd1 execute';
+    await expect(setup({ codeExtensions: ['sab-acme'] }, { checkCode: checked() })).rejects.toThrow(
+      /Reading the database failed/,
+    );
+    expect(calls('deploy')).toHaveLength(deployed);
+  });
+
+  it('refuses the names of built-in packs and of each other, as the Worker would at its start', async () => {
+    const source = (id: string, tool: string) =>
+      `export default { apiVersion: 'storeadmin-bridge/code-v1', id: '${id}', version: '1.0.0', title: 'X (unofficial)',
+        operations: { t: { rest: 'GET /V1/acme/tags', search: {} } },
+        tools: { ${tool}: { title: 'List', description: 'Lists every tag of the invented module, for tests.',
+          input: {}, reads: { t: { fields: ['id'] } }, maxRequests: 1, storeScope: 'global', run: async () => ({}) } } };\n`;
+    const write = (name: string, text: string) => {
+      writeFileSync(join(dir, name), text);
+      return join(dir, name);
+    };
+    const refs = [
+      write('builtin.mjs', source('catalog', 'list_tags')),
+      write('one.mjs', source('acme', 'tags_list')),
+      write('two.mjs', source('acme-tags', 'list')),
+    ];
+    const [builtin, one, two] = await checkCode(dir, refs);
+    expect(builtin).toMatchObject({ problem: expect.stringContaining('catalog') });
+    expect(one).not.toHaveProperty('problem');
+    expect(two).toMatchObject({ problem: expect.stringContaining('acme_tags_list') });
+  });
+
   it('checks a module by loading it, in a process of its own', async () => {
     const broken = join(dir, 'broken.mjs');
     writeFileSync(broken, "console.log('noise'); export default { apiVersion: 'nothing' };\n");

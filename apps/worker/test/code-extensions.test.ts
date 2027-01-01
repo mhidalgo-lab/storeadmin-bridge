@@ -31,8 +31,10 @@ describe('a code extension on the Worker', () => {
     );
     const token = await w.person(['acme-bundled']);
     expect(await send('ISOLATE_CODE', token)).toContain('The code counted 21');
-    // A Worker built without it has no such tool, on the same database.
-    expect(await send('ISOLATE_A', token)).not.toContain('The code counted');
+    // A Worker built without it has no such tool, on the same database. It answers, and says there is no such one:
+    // "not the words of the code" would hold for a Worker that does not answer at all.
+    const without = await send('ISOLATE_A', token);
+    expect(without).toContain(`Tool ${TOOL} not found`);
   });
 
   it('does not start with one it cannot use, or with a changed one under the same version', async () => {
