@@ -237,7 +237,7 @@ test('the owner sets a quota with its form, and the usage page counts the call o
   expect(counted.isError, counted.text).toBe(false);
   await admin.getByRole('link', { name: 'What each person used' }).click();
   await heading(admin, 'Quota usage of Harbor shared');
-  await expect(admin.getByRole('row').filter({ hasText: GRACE.name })).toContainText('1 of 500');
+  await expect(admin.getByRole('row').filter({ hasText: GRACE.email })).toContainText('1 of 500');
   await checkPage(admin);
   owner.expectClean();
 });
