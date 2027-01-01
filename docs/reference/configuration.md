@@ -216,6 +216,7 @@ setting of the lists above stops its start, except `SAB_CALL_BUDGET`, `SAB_CONCU
 | `SAB_ALLOW_PRIVATE_ADDRESSES` | `true` allows stores with a private address, such as staging in your network | `false` |
 | `SAB_AUDIT_RETENTION_DAYS` | Days the audit log is kept | 90 |
 | `SAB_TEST_MODE` | `true` allows stores on this computer, with `http`. Only for trying it out | `false` |
+| `SAB_CODE_EXTENSIONS` | [Code extensions](../guide/code-extensions.md#on-a-team-server) of this deployment: **full paths** of files, separated by commas. Loaded once, at the start. **Their code runs with all the rights of the server** | none |
 | `SAB_WRITES` | `true` lets workspaces and people be allowed [changes to the store](../guide/self-hosting.md#changes-to-the-store) | `false` |
 | `SAB_WRITES_EXPERIMENTAL` | `true` also for stores on the Cloud Service, unverified. Needs `SAB_WRITES` | `false` |
 | `SAB_WRITE_LIMIT` | Approved changes a day for one access | 20 |
@@ -279,6 +280,8 @@ Of [telemetry](#telemetry), `SAB_OTEL_HEADERS` is a secret, the others are varia
 
 `SAB_DATABASE`, `SAB_LISTEN`, `SAB_TRUSTED_PROXIES` and `SAB_ALLOW_PRIVATE_ADDRESSES` mean nothing here and stop the
 Worker, which says why.
+
+Code extensions are not a setting of the Worker: [`pnpm cf:setup --code-extensions`](../guide/cloudflare.md#code-extensions) compiles them in.
 
 ## Checking a setup
 

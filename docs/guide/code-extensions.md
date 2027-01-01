@@ -115,6 +115,29 @@ The module is loaded once, when the server starts. One that cannot be loaded or 
 Node runs `.ts` files itself, by removing the types: do not use `enum`, `namespace` or parameter properties. It does not do
 this inside `node_modules`, so a package has to ship JavaScript.
 
+## On a team server
+
+Read this first: a team server serves many people from one loaded module. **Whatever the extension keeps between calls is shared by
+every person, workspace and store.** A cache, a counter or a "current store" in a variable can hand one team the data of another.
+The server cannot see or stop this. Keep nothing outside the functions.
+
+The code comes with the deployment. Nobody can upload or install it in the panel, through the API or with `admin`.
+
+- `serve`: `SAB_CODE_EXTENSIONS`, full paths of files, separated by commas. In a container, mount the folder read-only and name
+  the files by their path inside it. One that cannot be loaded or used stops the start.
+- Cloudflare: [compiled in by `pnpm cf:setup`](cloudflare.md#code-extensions).
+
+After the start it is in the library of the panel, marked as code. It is switched on for a workspace, granted to people and
+allowed to write like any other extension. A person with a store limit gets only its tools with `storeScope: 'global'`.
+
+**A new deployment.** With the same declaration, also under a new version number, everything goes on. With another one, the
+extension is paused in every workspace that used the old one: no tools, and changes that wait for an approval are not sent. An
+admin opens the workspace, reads the difference and accepts it. Changes stay off until an owner allows them again. A change in
+the declaration needs a new version number, or the start stops. A change of code alone shows nowhere.
+
+While an old and a new deployment run side by side, each serves only what it has and the workspace accepted, so a workspace may
+lose the tools on one of them for a moment.
+
 ## Writes
 
 A tool with `write` has `plan` in place of `run`. It returns the request to propose:

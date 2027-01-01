@@ -78,13 +78,15 @@ container, gets the SDK of the server that loads it.
 
 ### Loading
 
-- **Node** (stdio and `serve`): `code_extensions` in the file of `SAB_CONFIG`, a list of files and package names, looked up
+- **Node**: for stdio, `code_extensions` in the file of `SAB_CONFIG`, a list of files and package names, looked up
   from the folder of that file, which must be named by a full path. Or `SAB_CODE_EXTENSIONS`, **full paths of files only**:
   a relative path or a package name would be looked up in the folder the server is started in, which for many clients is the
   project that is open, so a cloned repository could supply the code. `extension check` and `test` take a relative path,
   because a person types it. Loaded once, at the start. This is another setting than `SAB_EXTENSIONS` on purpose: a name in
   a list of data can never make the server run code.
+- **`serve`** reads no configuration file, so it has `SAB_CODE_EXTENSIONS` only, with full paths.
 - **Workers**: `pnpm cf:setup --code-extensions ...` writes the imports to a file that is not in git, and the build compiles them in.
+  Without the option the Worker holds none, also when the deployment before had some, and the command says so.
 - One that cannot be loaded or is refused stops the start, as in ADR-0015. Nothing is ever installed or fetched.
 - While they are loaded, and afterwards, `console` writes to stderr: stdout is the protocol.
 - A promise that an extension leaves rejected is logged, and the server goes on.
@@ -107,6 +109,23 @@ the panel or through the API.
 - The same version number with another declaration stops the start, as does an id that an installed manifest has. A manifest with the
   id of a deployed code extension cannot be installed.
 - A change of code alone does not show in the digest. Who deploys decides what runs; the digest says what was declared.
+
+### What the team server records
+
+- A version keeps its `kind` and the declaration as written, never code. Each code version also keeps its digest for good, so one
+  number stays one declaration, also after its record is removed. An id is either of manifests or of code: both the installing of a
+  manifest and the recording of code check it in the same statement that writes.
+- Several instances may start at once: recording is one batch, and what is there already is left as it is. The start that adds a
+  version writes one audit row.
+- During a rollout an older and a newer deployment run side by side on one database. **An instance serves only what it has
+  deployed and the workspace has accepted, both with the same digest.** So an old instance gives no tools of it to a workspace that
+  accepted the new declaration, and a new one none to a workspace that did not. Acceptance names the digest that was shown, and an
+  instance takes only the one it has deployed. Nothing of this can widen what a workspace may do. A rollback is the same in reverse:
+  an admin accepts the older declaration again.
+- A paused change that a person approved is not sent. An extension that is not deployed has no tools, the panel says so, and only
+  then can an owner remove its record.
+- `admin` commands load the configured modules to show them, and never record.
+- Workers refuse before the deployment what the new Worker would not start with.
 
 ## Consequences
 
