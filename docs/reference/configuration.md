@@ -237,6 +237,9 @@ Owners move the configuration of a team server as a file ([guide](../guide/movin
 
 `file` is the text of the file. The format is `storeadmin-bridge-config`, version 1, at most 768 KiB.
 
+A server can export and import with at most 1000 people (erased ones do not count), 100 stores, 500 credentials, 200
+workspaces, 2000 grants and 100 extension versions that workspaces run.
+
 ## Sign-in with identity providers
 
 For `serve` and the Worker. Without a provider there is no panel and everything else works as before. Client secrets come

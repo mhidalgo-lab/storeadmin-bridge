@@ -34,23 +34,40 @@ and switches nothing of it on.
 - Apply needs the digest of the plan that was shown (`--plan`). The digest covers the file, the option `--update`, the
   configuration of the server and the plan. The batch that writes also checks every table it read, and fails as a whole when one
   differs.
-- Records are matched by name. Existing ones are left alone unless `--update`. What the file does not name stays.
+- Records are matched by name. Existing ones are left alone unless `--update`. Records that the file does not name stay.
+- One rule for values: a record that the file names is described in full. With `--update`, a value it leaves out (store view,
+  address of the Admin, a quota written `unlimited` or `workspace`, a store limit written `all`) is removed, and the plan shows
+  `french -> (not set)`. Removing a quota or a store limit gives more, so it needs the flag.
 - Never changed: an account (name, role, disabled), the address of a store, and the store, mode and credential of a workspace.
   What depends on a skipped store or credential is skipped with it. Credentials are never created.
-- A new store address passes the rules of one that is typed in, and so does the address of the Admin. A failure refuses the
-  whole file.
-- `--allow-switches`: customer data, changes, changes on the Cloud Service, approval in the client, changes of an extension.
+- Every store address and address of the Admin in the file that is not here as it stands passes the rules of one that is
+  typed in, also those of records that will be skipped. A failure refuses the whole file.
+- For each extension version that is new here or to a workspace, the plan shows what installing shows, from the same code:
+  requests, fields, changes to the store and warnings; for another version, the difference. Grants that get new tools by it
+  are named.
+- A grant keeps the packs its workspace does not have, as the server does when a workspace loses one. The plan says so:
+  switched on there later, they reach that person.
+- A grant gets an extension only at the version the file names.
+- E-mail addresses are written with everything outside ASCII as code points. A new address that is not ASCII, or looks like
+  another one, is pointed out. This only warns: a short list of letters, not every look-alike.
+- `--allow-switches`: customer data, changes, changes on the Cloud Service, approval in the client, changes of an extension,
+  and an extension version with tools that change the store.
 - `--allow-wider-access`: a new person, store address or grant; a new workspace on a credential of this server; more packs or
   extensions; a wider store limit; a quota raised or removed; an extension installed, switched on or at another version; a new
-  or other address of the Admin. Without the flags it needs, nothing is applied.
+  or other address of the Admin; personal data of an extension that is not marked. Without the flags it needs, nothing is
+  applied.
 - One storage batch, with one audit row `config.import` and one row for each record, under one request id.
 
 **Hostile files.** Unknown fields, a key twice, prototype keys, nesting over 8, control and direction characters, names that
-refer to nothing and more records than the caps are refused. Manifests are read as on install (no aliases, ADR-0014). No message
+refer to nothing and more records than the caps are refused. A manifest is held to the rule of installing, no more and no
+less (no aliases, ADR-0014; a byte order mark or a joiner in a comment passes), so what installs also moves. A refusal names
+the extension. No message
 repeats a value of the file, except names that passed these checks.
 
-**Limits.** 1000 people, 100 stores, 500 credentials, 200 workspaces, 2000 grants, 100 extension versions. A server with more
-moves its database instead. An import stays under 45 calls to D1 (a test on workerd checks it), with one batch for all writes (a batch is one call, and no
+**Limits.** 1000 people (erased ones do not count, disabled ones do), 100 stores, 500 credentials, 200 workspaces, 2000
+grants, 100 extension versions that workspaces run. A server with more moves its database instead; an admin who adds members
+over the limit blocks export and import until an owner erases some. An import that would take the server over a limit is
+refused in the plan. An import stays under 45 calls to D1 (a test on workerd checks it), with one batch for all writes (a batch is one call, and no
 statement nears 100 parameters), so it fits the subrequests of Free. Its CPU time on Free was not measured.
 
 ### Where this differs from mirakl-bridge
