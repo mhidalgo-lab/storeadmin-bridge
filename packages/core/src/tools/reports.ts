@@ -125,6 +125,7 @@ const reportCatalogQuality = defineStoreTool({
   title: 'Report catalogue quality',
   description: `Count the enabled, visible products with content gaps: missing description, image, weight or price, with a few examples of each. For the website of a store view, for one category or for all. To list all products by status or price use search_products. Not paged. Up to ${QUALITY.length + 2} store requests.`,
   pack: 'reports',
+  task: true,
   storeScope: 'filter',
   // The last one finds the website of the store view. With a limit it is known already.
   cost: QUALITY.length + 2,
@@ -201,6 +202,7 @@ const reportOrdersAtRisk = defineStoreTool({
   description:
     'Count the orders that are stuck or late over the whole store: on hold, in payment review, unpaid for over a day, and new or processing for more than some days, with the oldest of each. For one order use diagnose_order; for other conditions use search_orders. Not paged. Up to 6 store requests.',
   pack: 'reports',
+  task: true,
   storeScope: 'filter',
   views: 'filter',
   cost: 6,
@@ -353,6 +355,7 @@ const reportPromotionConflicts = defineStoreTool({
   title: 'Report promotion conflicts',
   description: `Find active cart price rules that get in each other's way: discounts that add up, a rule that stops the ones after it, equal priority with an undefined winner, and rules past their end date. For what one rule does use get_price_rule. Not paged. Up to ${RULE_PAGES} store requests.`,
   pack: 'reports',
+  task: true,
   storeScope: 'check',
   views: 'filter',
   cost: RULE_PAGES,
@@ -458,6 +461,7 @@ const compareStoreViews = defineStoreTool({
   title: 'Compare a product by store view',
   description: `Compare one SKU between store views and show only what differs: name, status, visibility, price and every other attribute, such as a translation that is missing. To read all values in a single store view use get_product. Not paged. Up to ${MAX_VIEWS + 1} store requests.`,
   pack: 'reports',
+  task: true,
   storeScope: 'check',
   limitView: 'any',
   cost: MAX_VIEWS + 1,

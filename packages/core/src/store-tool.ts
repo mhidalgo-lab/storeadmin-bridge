@@ -81,6 +81,8 @@ export interface StoreToolSpec<S extends z.ZodRawShape> {
   readonly needs: readonly Operation[];
   /** It looks for what is wrong now, so it never reads from the query cache. */
   readonly live?: true;
+  /** It can take long: a client that asks may run it as a task (ADR-0030). */
+  readonly task?: true;
   readonly input: S;
   readonly handler: (args: z.infer<z.ZodObject<S>>, call: StoreCall) => Promise<ToolOutput>;
 }

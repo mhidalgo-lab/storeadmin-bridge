@@ -322,6 +322,8 @@ function toolOf(made: Made): ToolDefinition {
     storeScope: tool.storeScope,
     limitView: byId ? 'one' : 'any',
     cost: tool.maxRequests,
+    // A function may read for up to its time limit.
+    task: true,
     needs,
     input: inputOf(tool, personal),
     async handler(given, call): Promise<ToolOutput> {

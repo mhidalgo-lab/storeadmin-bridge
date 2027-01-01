@@ -94,6 +94,16 @@ export {
   type StoreWriteToolSpec,
 } from './store-tool.ts';
 export {
+  isTaskCapable,
+  TASK_LIMITS,
+  TASK_STATUS,
+  type TaskControl,
+  type TaskHosting,
+  type TaskLimits,
+  type TaskWork,
+} from './tasks/common.ts';
+export { createTaskHost, type TaskBinding, type TaskHost, type TaskView } from './tasks/host.ts';
+export {
   createOtlpExporter,
   newTelemetryTally,
   type OtlpExporter,
