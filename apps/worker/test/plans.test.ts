@@ -8,6 +8,7 @@ import { builtInRegistry, createUpstreamGate, type ToolContext } from '@storeadm
 import { describe, expect, it } from 'vitest';
 import { CLAIMS } from '../../../packages/core/test/harness/extension.ts';
 import { storageWriteApprovals } from '../../../packages/http-app/src/writes.ts';
+import { bootRuntime } from '../src/boot.ts';
 import {
   D1_COST,
   derivedCallBudget,
@@ -15,6 +16,7 @@ import {
   optionalShares,
   PLANS,
   SUBREQUESTS,
+  sharedCacheCalls,
 } from '../src/plans.ts';
 import bundled from './fixtures/code-extension.ts';
 import { type World, world } from './world.ts';
@@ -105,6 +107,33 @@ describe('what one invocation costs in calls to D1', () => {
     expect(
       heaviestCall('free', PLANS.free.callBudget, PLANS.free.gate) + spareSubrequests,
     ).toBeLessThanOrEqual(SUBREQUESTS.free);
+  });
+
+  it('keeps a first start of a new declaration in the Free limit with the shared cache on', async () => {
+    const w = await world({ SAB_PLAN: 'free', SAB_CACHE: 'true' });
+    const codeModules = [{ name: 'acme-bundled', module: { default: bundled } }];
+    const start = async () => {
+      let calls = 0;
+      const runtime = await bootRuntime(w.env, {
+        codeModules,
+        onUsage: (u) => {
+          calls += u.calls;
+        },
+      });
+      return { calls, cache: runtime.deps.sharedCache };
+    };
+    const first = await start();
+    const again = await start();
+    expect(again.calls).toBe(D1_COST.perStart);
+    expect(first.calls - again.calls).toBe(D1_COST.perNewDeclaration);
+    expect(first.cache).toBeUndefined();
+    expect(again.cache).toBeDefined();
+    const { callBudget, gate } = PLANS.free;
+    for (const [extra, cache] of [
+      [D1_COST.perNewDeclaration, sharedCacheCalls(PLANS.free, [], D1_COST.perNewDeclaration)],
+      [0, sharedCacheCalls(PLANS.free)],
+    ] as const)
+      expect(heaviestCall('free', callBudget, gate) + extra + cache).toBeLessThanOrEqual(SUBREQUESTS.free);
   });
 
   it('matches the constant for a call on a grant with a quota', async () => {

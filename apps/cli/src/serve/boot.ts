@@ -220,9 +220,12 @@ export async function openRuntime(config: ServeConfig, options: OpenOptions): Pr
         `The server does not start: ${problems.length} problem(s) with what is stored.\n${problems.map((p) => `  - ${p}`).join('\n')}`,
       );
     const recordDeployment = (): Promise<void> =>
-      recordCodeExtensions(storage, codeExtensions, deps.clock.now()).catch((error: unknown) => {
-        throw asSetting(error);
-      });
+      recordCodeExtensions(storage, codeExtensions, deps.clock.now()).then(
+        () => {},
+        (error: unknown) => {
+          throw asSetting(error);
+        },
+      );
     return { deps, recordDeployment, close: () => storage.close() };
   } catch (error) {
     await storage.close().catch(() => undefined);
