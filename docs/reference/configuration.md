@@ -162,6 +162,7 @@ name one.
 | `SAB_CONCURRENCY` | Most requests to a store at the same time, 1 to 25. | 3 |
 | `SAB_LOG_LEVEL` | `debug`, `info`, `warn` or `error` | `info` |
 | `SAB_CACHE` | `true` keeps answers that [change rarely](#query-cache) for a few minutes | `false` |
+| `SAB_TASKS` | `true` offers [MCP Tasks](#mcp-tasks-experimental) (experimental) | `false` |
 | `SAB_STATE_DIR` | Folder for logins made by hand, and for what is known about each store | `~/.local/state/storeadmin-bridge`, or `%LOCALAPPDATA%` on Windows |
 
 ## Telemetry
@@ -186,6 +187,18 @@ attributes). Orders, customers, products, prices, stock, coupons, content and ev
 is all that a change is planned and checked with. An answer that used kept data says so, with its age. A change made in the
 store shows after up to that time ([ADR-0025](../adr/0025-query-cache.md)).
 
+## MCP Tasks (experimental)
+
+With `SAB_TASKS=true`, over stdio and `serve`, a client that declares the extension `io.modelcontextprotocol/tasks` on a
+call of `compare_store_views`, `report_catalog_quality`, `report_orders_at_risk`, `report_promotion_conflicts` or a reading
+tool of a code extension gets a task at once, and polls `tasks/get` or calls `tasks/cancel`. Other clients and other tools
+are answered as before, and no change to the store ever runs as a task.
+
+A task and its result are kept in the memory of the process, for 15 minutes at most: they are gone after a restart, and
+with several `serve` processes only the one that runs a task knows it. At most 3 tasks of a person and 8 of a process run
+at once, each for up to 5 minutes. The other limits and who can see a task: [ADR-0030](../adr/0030-mcp-tasks.md). The Worker
+does not offer tasks and refuses the setting. The API of the SDK behind this is experimental and may change.
+
 ## Links to the Admin
 
 The address ends at the front name of the Admin: do not copy the page and key that a browser shows after it.
@@ -201,7 +214,7 @@ decide otherwise. Without it, a page on another site can send your signed-in bro
 ## The team server
 
 `storeadmin-bridge serve` takes other settings: stores and credentials are added with its admin commands, never here. A
-setting of the lists above stops its start, except `SAB_CALL_BUDGET`, `SAB_CONCURRENCY`, `SAB_LOG_LEVEL`, `SAB_CACHE` and those of telemetry. How to run it:
+setting of the lists above stops its start, except `SAB_CALL_BUDGET`, `SAB_CONCURRENCY`, `SAB_LOG_LEVEL`, `SAB_CACHE`, `SAB_TASKS` and those of telemetry. How to run it:
 [self-hosting](../guide/self-hosting.md).
 
 | Variable | Meaning | Default |

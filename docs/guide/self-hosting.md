@@ -202,6 +202,13 @@ and made again keeps its own quotas and what was used.
 `SAB_QUOTA_EXCEEDED` with when it resets. A call is admitted only while its tool's declared requests still fit. To send traces,
 metrics and logs of the server to your collector: [observability](observability.md).
 
+### Long reports as tasks (experimental)
+
+`SAB_TASKS=true` lets a client that supports MCP Tasks start a long report or code extension, get a task at once and fetch
+the result later ([what applies](../reference/configuration.md#mcp-tasks-experimental)). Run one `serve` process, or send each
+client to the same one: a task is known only where it runs. Polling counts in the limits of requests a minute. The audit
+log holds `tasks.create.<tool>` at the start and the row of the call when its work ends.
+
 ## 10. When somebody leaves
 
 <!-- check-guide -->
