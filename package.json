@@ -23,6 +23,8 @@
     "prepare": "lefthook install || true",
     "e2e": "node e2e/stack.ts",
     "check:package": "node scripts/check-package.ts",
+    "site:build": "pnpm --filter @storeadmin-bridge/site run build",
+    "site:check": "pnpm --filter @storeadmin-bridge/site run check",
     "check:guide": "node scripts/check-guide.ts",
     "smoke:stdio": "node scripts/smoke-stdio.ts",
     "smoke:docker": "node scripts/smoke-docker.ts",

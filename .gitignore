@@ -36,3 +36,8 @@ apps/worker/code-extensions.generated.ts
 .sab-master-key*
 .wrangler/
 .dev.vars*
+
+# Documentation site: generated pages, caches and output (docs/dev/site.md)
+site/.build/
+site/.astro/
+site/astro/content/

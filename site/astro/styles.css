@@ -1,0 +1,87 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The stock theme, with what our pages need. */
+.sab-banner {
+  padding: var(--sl-nav-pad-y) var(--sl-nav-pad-x);
+  background-color: var(--sl-color-gray-6);
+  border-bottom: 1px solid var(--sl-color-hairline);
+  font-size: var(--sl-text-sm);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.sab-unofficial {
+  margin-block-start: 1.5rem;
+  color: var(--sl-color-gray-3);
+  font-size: var(--sl-text-xs);
+}
+
+/* The last column of a table is its prose: on a phone the table scrolls instead of squeezing it to one word. */
+.sl-markdown-content td:last-child {
+  min-width: 17rem;
+}
+
+/* A long value (a URL, a list of settings) breaks only where it would not fit otherwise: `anywhere` would squeeze a
+   column of short names, such as packs, to a few letters a line. */
+.sl-markdown-content td code {
+  overflow-wrap: break-word;
+}
+
+.sab-stack .sab-narrow {
+  display: none;
+}
+
+/* A table of arguments, or of two columns, on a narrow screen: a block per row, its name (and type) on a line, the
+   description below. */
+@media (max-width: 49.99rem) {
+  .sl-markdown-content table.sab-stack,
+  .sab-stack tbody {
+    display: block;
+  }
+
+  /* Read out, not shown. */
+  .sab-stack thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* Without the theme's space between siblings. */
+  .sl-markdown-content .sab-stack :is(tr, td) {
+    margin-top: 0;
+  }
+
+  .sab-stack tr {
+    display: flex;
+    row-gap: 0.25rem;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.75rem;
+    padding-block: 0.75rem;
+    border-bottom: 1px solid var(--sl-color-gray-5);
+  }
+
+  .sl-markdown-content table.sab-stack td {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .sl-markdown-content table.sab-stack td:last-child {
+    min-width: 0;
+    flex-basis: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .sab-stack .sab-wide {
+    display: none;
+  }
+
+  .sab-stack .sab-narrow {
+    display: inline;
+    font-size: var(--sl-text-xs);
+    font-weight: 600;
+  }
+}
